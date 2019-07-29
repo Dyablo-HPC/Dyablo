@@ -94,6 +94,41 @@ public:
   } // indicator_scalar_gradient
 
   /**
+   * Indicator - scalar.
+   */
+  KOKKOS_INLINE_FUNCTION
+  real_t
+  indicator_scalar (real_t qi, real_t qj) const
+  {
+    
+    real_t max = fmax ( fabs (qi)/fabs (qj), fabs (qj)/fabs (qi));
+    max = max-1.0;
+
+    if (max < 0.001) {
+      return 0;
+    }
+    
+    return fmax (fmin (max, 1.0), 0.0);
+    
+  } // indicator_scalar
+
+  /**
+   * Compute velocity from conservative variables
+   */
+  KOKKOS_INLINE_FUNCTION
+  real_t compute_velocity(real_t rhou, 
+                          real_t rhov, 
+                          real_t rhow, 
+                          real_t density) const
+  {
+
+    real_t u2 = (rhou*rhou + rhov*rhov + rhow*rhow)/(density*density);
+
+    return sqrt(u2);
+
+  } // compute_velocity
+
+  /**
    * Update epsilon with information from a given neighbor.
    *
    * \param[in] current_gradient is the current value (to be updated)
@@ -114,13 +149,45 @@ public:
 
     // default returned value
     real_t new_value = current_epsilon;
+    
+    if (this->params.refine_on_velocity) {
 
-    if (isghost_n) {
-      new_value = indicator_scalar_gradient (Udata(i,fm[ID]), 
-                                             Udata_ghost(i_n,fm[ID]));
+      // compute velocity in current cell
+      real_t u = compute_velocity(Udata(i, fm[IU]), 
+                                  Udata(i, fm[IV]), 
+                                  fm[IW]==-1 ? 0 : Udata(i, fm[IW]), 
+                                  Udata(i, fm[ID]));
+
+      // compute velocity in neighbor
+      real_t u_n = 0;
+
+      if (isghost_n) {
+        u_n = compute_velocity(Udata_ghost(i_n, fm[IU]), 
+                               Udata_ghost(i_n, fm[IV]), 
+                               fm[IW]==-1 ? 0 : Udata_ghost(i_n, fm[IW]), 
+                               Udata_ghost(i_n, fm[ID]));
+      } else {
+        u_n = compute_velocity(Udata(i_n, fm[IU]), 
+                               Udata(i_n, fm[IV]), 
+                               fm[IW]==-1 ? 0 : Udata(i_n, fm[IW]), 
+                               Udata(i_n, fm[ID]));
+      }
+
+      new_value = indicator_scalar_gradient (u, u_n);
+      //new_value = indicator_scalar (u, u_n);
+
     } else {
-      new_value = indicator_scalar_gradient (Udata(i,fm[ID]), 
-                                             Udata(i_n,fm[ID]));    
+
+      if (isghost_n) {
+        new_value = 
+          indicator_scalar_gradient (Udata(i,fm[ID]),
+                                     Udata_ghost(i_n,fm[ID]));
+      } else {
+        new_value =
+          indicator_scalar_gradient(Udata(i, fm[ID]), 
+                                    Udata(i_n, fm[ID]));
+      }
+
     }
 
     return fmax(new_value,current_epsilon);

@@ -125,6 +125,9 @@ struct HydroParams {
   //! reduce speed of sound parameter
   real_t rsst_ksi;
 
+  //! refine criterium
+  bool refine_on_velocity;
+
 #ifdef USE_MPI
 //! MPI communicator in a cartesian virtual topology
   hydroSimu::MpiComm *communicator;

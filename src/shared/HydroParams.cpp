@@ -136,6 +136,8 @@ void HydroParams::setup(ConfigMap &configMap)
   rsst_cfl_enabled = configMap.getBool("low_mach", "rsst_cfl_enabled", false);
   rsst_ksi = configMap.getFloat("low_mach", "rsst_ksi", 10.0);
 
+  refine_on_velocity = configMap.getBool("amr", "refine_on_velocity", false);
+
   debug_output = configMap.getBool("output", "debug", false);
 
   init();
