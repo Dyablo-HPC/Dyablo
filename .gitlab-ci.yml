@@ -21,7 +21,7 @@ build_openmp:
     - mkdir build_openmp
     - cd build_openmp
     - cmake -DDYABLO_ENABLE_UNIT_TESTING=ON ..
-    - make
+    - make -j `nproc`
   artifacts:
     paths:
       - build_openmp
@@ -35,6 +35,6 @@ test:
   stage: test
   tags:
     - kokkos-openmp, kokkos-cuda
-  script: "cd build_openmp; make dyablo-test"
+  script: "cd build_openmp; env CTEST_OUTPUT_ON_FAILURE=1 make dyablo-test"
   after_script:
     - date
