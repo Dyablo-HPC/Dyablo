@@ -1,5 +1,5 @@
 /**
- * \file test_CopyGhostBlockCellData.cpp
+ * \file test_CopyGhostBlockCellData_2D.cpp
  * \author Pierre Kestener, A. Durocher
  * Tests ghost cells copy for block based AMR from `CopyFaceBlockCellDataFunctor`
  * Initializes a mesh with `Implode` initial conditions and calls `CopyFaceBlockCellDataFunctor`
@@ -373,7 +373,7 @@ BOOST_AUTO_TEST_SUITE(dyablo)
 
 BOOST_AUTO_TEST_SUITE(muscl_block)
 
-BOOST_AUTO_TEST_CASE(test_CopyGhostBlockCellData)
+BOOST_AUTO_TEST_CASE(test_CopyGhostBlockCellData_2D)
 {
 
   run_test(framework::master_test_suite().argc,
