@@ -403,16 +403,16 @@ public:
       else if( dir==DIR_Z )
         coord_border = index_to_coord(index, bx, by, ghostWidth_Z);
 
-      res.pos_in_local = {coord_border[IX],
-                          coord_border[IY], 
-                          coord_border[IZ]};
+      res.pos_in_local = {(int32_t)coord_border[IX],
+                          (int32_t)coord_border[IY], 
+                          (int32_t)coord_border[IZ]};
       // shift coord to face center
       if (dir == DIR_X)
         res.pos_in_local[IX] -= ghostWidth;
       if (dir == DIR_Y)
         res.pos_in_local[IY] -= ghostWidth;
       if (dir == DIR_Z)
-        res.pos_in_local[IZ] -= ghostWidth_Z;
+        res.pos_in_local[IZ] -= ghostWidth_Z; 
 
       if ( face == FACE_RIGHT )
       {
@@ -690,10 +690,7 @@ public:
 
     get_pos_t gp = get_pos<ndim>( index, blockSizes, ghostWidth, dir, face );
     if( gp.in_domain )
-    {
-      // Scale neighbor coordinates because neighbor is larger
-      coord_t coord_neighbor = {gp.pos_in_neighbor[IX]/2,gp.pos_in_neighbor[IY]/2,gp.pos_in_neighbor[IZ]/2};
-      
+    {     
       // Offset neighbor coordinates according to position relative to neighbor      
       ComponentIndex3D dim1, dim2;
       if( dir == DIR_X )
@@ -710,7 +707,18 @@ public:
       {
         dim1 = IX;
         dim2 = IY;
-      }      
+      }
+
+      coord_t coord_neighbor; 
+      // Scale neighbor coordinates because neighbor is larger
+      coord_neighbor[dim1] = gp.pos_in_neighbor[dim1]/2;
+      coord_neighbor[dim2] = gp.pos_in_neighbor[dim2]/2;
+      // Scale distance to border for ghost dimension      
+      if(face == FACE_LEFT)
+        coord_neighbor[dir] = gp.pos_in_neighbor[dir]/2;
+      else
+        coord_neighbor[dir] = blockSizes[dir]-1 - (blockSizes[dir]-1-gp.pos_in_neighbor[dir])/2 ;
+      // Shift coordinates according to neighbor position
       if( loc & NEIGH_POS_01 ) // test neighbor position in first dimension (bit mask) 
         coord_neighbor[dim1] += blockSizes[dim1]/2;
       if( loc & NEIGH_POS_10 ) // test neighbor position in second dimension 
@@ -1079,15 +1087,15 @@ public:
     // compute first octant index after current group
     uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
 
-    const int &bx = blockSizes[IX];
-    const int &by = blockSizes[IY];    
+    const uint32_t &bx = blockSizes[IX];
+    const uint32_t &by = blockSizes[IY];    
 
     // maximun number of ghost cells to fill (per face)
     // this number will be used to set the number of working threads
     uint32_t bmax = (bx >= by ) ? bx : by ;   
     if( ndim == 3 )
     {
-      const int &bz = blockSizes[IZ];
+      const uint32_t &bz = blockSizes[IZ];
       bmax = (bmax >= bz ) ? bmax : bz ;
     }
     uint32_t nbCells = bmax*ghostWidth;
