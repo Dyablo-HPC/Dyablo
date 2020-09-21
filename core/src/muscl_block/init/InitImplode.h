@@ -213,7 +213,9 @@ public:
           // compute x,y,z for that cell (cell center)
           real_t x = x0 + ix*cellSize + cellSize/2;
           real_t y = y0 + iy*cellSize + cellSize/2;
-          real_t z = z0 + iz*cellSize + cellSize/2;
+          real_t z = 0;          
+          if( params.dimType == THREE_D) 
+            z = z0 + iz*cellSize + cellSize/2;
 
           HydroState3d val = value(params, iParams, x,y,z);
           

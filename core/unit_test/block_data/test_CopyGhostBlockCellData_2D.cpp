@@ -174,7 +174,7 @@ void run_test(int argc, char *argv[])
       std::vector<uint32_t> iOct_neighbors;
       std::vector<bool> isghost_neighbors;
       solver->amr_mesh->findNeighbours(iOct_global, face, 1, iOct_neighbors, isghost_neighbors);
-      std::cout << "has " << iOct_neighbors.size() << " neighbor(s) ";
+      std::cout << "has " << iOct_neighbors.size() << " neighbor(s) : ";
       if (iOct_neighbors.size() == 0)
       {
         std::cout << "(border)";
@@ -185,13 +185,13 @@ void run_test(int argc, char *argv[])
                     solver->amr_mesh->getLevel(solver->amr_mesh->getGhostOctant(iOct_neighbors[0])) : 
                     solver->amr_mesh->getLevel(iOct_neighbors[0]);
         if ( solver->amr_mesh->getLevel(iOct_global) > neigh_level )
-          std::cout << "(bigger)";
+          std::cout << iOct_neighbors[0] << " (bigger)";
         else
-          std::cout << "(same size)";
+          std::cout << iOct_neighbors[0] << " (same size)";
       }
       else
       {
-        std::cout << "(smaller) ";
+        std::cout << iOct_neighbors[0] << " " << iOct_neighbors[1] <<  " (smaller) ";
       }    
       std::cout << std::endl;
     };
@@ -232,7 +232,6 @@ void run_test(int argc, char *argv[])
     } 
   };
 
-
   // Octant that have a "same size" neighbor in all direction
   uint32_t iOct1 = 2;
   // Octant that have at least
@@ -244,7 +243,7 @@ void run_test(int argc, char *argv[])
 
   show_octant(iOct1);
   show_octant(iOct2);
-  show_octant(iOct3);
+  show_octant(iOct3);  
 
   // first copy inner cells
   CopyInnerBlockCellDataFunctor::apply(configMap, params, fm, 
@@ -273,10 +272,12 @@ void run_test(int argc, char *argv[])
     
     show_octant_group(iOct1);
     show_octant_group(iOct2);
-    show_octant_group(iOct3);       
+    show_octant_group(iOct3);   
     
+    using NEIGH_SIZE = dyablo::muscl_block::CopyFaceBlockCellDataFunctor::NEIGH_SIZE;
+    NEIGH_SIZE LARGER = NEIGH_SIZE::NEIGH_IS_LARGER;
     // Fetch values from initial conditions and compare to actual value 
-    auto check_cell = [&](uint32_t iOct_local, uint32_t ix, uint32_t iy)
+    auto check_cell = [&](uint32_t iOct_local, uint32_t ix, uint32_t iy,  NEIGH_SIZE neighbor_size = NEIGH_SIZE::NEIGH_IS_SAME_SIZE )
     { 
       ImplodeParams iParams(configMap);
       uint32_t iOct_global = iOct_local + iGroup * nbOctsPerGroup;
@@ -284,19 +285,43 @@ void run_test(int argc, char *argv[])
       const real_t cellSize = octSize/bx;
       const real_t x0 = solver->amr_mesh->getNode(iOct_global, 0)[IX];
       const real_t y0 = solver->amr_mesh->getNode(iOct_global, 0)[IY];
-      const real_t z0 = solver->amr_mesh->getNode(iOct_global, 0)[IZ];
       real_t x = x0 + ix*cellSize - ghostWidth*cellSize + cellSize/2;
       real_t y = y0 + iy*cellSize - ghostWidth*cellSize + cellSize/2;
-      real_t z = z0 + cellSize/2;
+      real_t z = 0;      
+
+      real_t expected;
+      if( neighbor_size == LARGER )
+      {
+        // Works because ghostWidth and blockSizes are pair
+        uint32_t ix_larger = (ix/2)*2 + 1;
+        uint32_t iy_larger = (iy/2)*2 + 1;
+        real_t x_larger = x0 + ix_larger*cellSize - ghostWidth*cellSize;
+        real_t y_larger = y0 + iy_larger*cellSize - ghostWidth*cellSize;
+        expected = InitImplodeDataFunctor::value( params, iParams, x_larger, y_larger, z )[IP];
+        // std::cout << "LARGER neighbor at iOct : " << iOct_global << " pos ghosted : "
+        //             "(" << ix_larger << "," << iy_larger << ") = "
+        //             "(" << x_larger << "," << y_larger << "," << z << ") :" << std::endl;
+      }
+      else
+      {
+        expected = InitImplodeDataFunctor::value( params, iParams, x,y,z )[IP];
+      }
+      
       uint32_t index = ix + bx_g * iy;
-      BOOST_CHECK_CLOSE(Ugroup(index, fm[IP], iOct_local), InitImplodeDataFunctor::value( params, iParams, x,y,z )[IP], 0.1);
+      real_t& actual = Ugroup(index, fm[IP], iOct_local);
+
+      BOOST_CHECK_CLOSE(actual, 
+                        expected, 0.001);
 
       //// ---------------------- Debug prints ------------------------
-      // std::cout << "Value at iOct : " << iOct_global << " pos ghosted : "
-      //             "(" << ix << "," << iy << ") = "
-      //             "(" << x << "," << y << "," << z << ") :" << std::endl;
-      // std::cout << "  Should be (implode) : " <<  InitImplodeDataFunctor::value( params, iParams, x,y,z )[IP] << std::endl;
-      // std::cout << "  Is                  : " <<  Ugroup(index, fm[IP], iOct_local) << std::endl;
+      // if( actual != expected )
+      // {
+      //   std::cout << "Value at iOct : " << iOct_global << " pos ghosted : "
+      //               "(" << ix << "," << iy << ") = "
+      //               "(" << x << "," << y << "," << z << ") :" << std::endl;
+      //   std::cout << "  Should be (implode) : " << expected << std::endl;
+      //   std::cout << "  Is                  : " << actual << std::endl;
+      // }
       //// ---------------------- Debug prints ------------------------
     };
 
@@ -328,14 +353,14 @@ void run_test(int argc, char *argv[])
     check_cell(iOct2,0,3); check_cell(iOct2,1,3);
     check_cell(iOct2,0,4); check_cell(iOct2,1,4);
     check_cell(iOct2,0,5); check_cell(iOct2,1,5);
-    // Check right border
-    check_cell(iOct2,6,2); check_cell(iOct2,7,2);
-    check_cell(iOct2,6,3); check_cell(iOct2,7,3);
-    check_cell(iOct2,6,4); check_cell(iOct2,7,4);
-    check_cell(iOct2,6,5); check_cell(iOct2,7,5);
+    // // Check right border
+    check_cell(iOct2,6,2,LARGER); check_cell(iOct2,7,2,LARGER);
+    check_cell(iOct2,6,3,LARGER); check_cell(iOct2,7,3,LARGER);
+    check_cell(iOct2,6,4,LARGER); check_cell(iOct2,7,4,LARGER);
+    check_cell(iOct2,6,5,LARGER); check_cell(iOct2,7,5,LARGER);
     // Check bottom border
-    check_cell(iOct2,2,6); check_cell(iOct2,3,6); check_cell(iOct2,4,6); check_cell(iOct2,5,6);
-    check_cell(iOct2,2,7); check_cell(iOct2,3,7); check_cell(iOct2,4,7); check_cell(iOct2,5,7);
+    check_cell(iOct2,2,6,LARGER); check_cell(iOct2,3,6,LARGER); check_cell(iOct2,4,6,LARGER); check_cell(iOct2,5,6,LARGER);
+    check_cell(iOct2,2,7,LARGER); check_cell(iOct2,3,7,LARGER); check_cell(iOct2,4,7,LARGER); check_cell(iOct2,5,7,LARGER);
 
     // chose an octant which should have at least
     // an interface with "smaller size" neighbor in one direction and a periodic boundary
