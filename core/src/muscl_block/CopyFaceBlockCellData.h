@@ -715,9 +715,9 @@ public:
       coord_neighbor[dim2] = gp.pos_in_neighbor[dim2]/2;
       // Scale distance to border for ghost dimension      
       if(face == FACE_LEFT)
-        coord_neighbor[dir] = gp.pos_in_neighbor[dir]/2;
-      else
         coord_neighbor[dir] = blockSizes[dir]-1 - (blockSizes[dir]-1-gp.pos_in_neighbor[dir])/2 ;
+      else
+        coord_neighbor[dir] = gp.pos_in_neighbor[dir]/2;        
       // Shift coordinates according to neighbor position
       if( loc & NEIGH_POS_01 ) // test neighbor position in first dimension (bit mask) 
         coord_neighbor[dim1] += blockSizes[dim1]/2;
