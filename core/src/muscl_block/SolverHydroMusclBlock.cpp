@@ -33,6 +33,7 @@
 #include "muscl_block/CopyInnerBlockCellData.h"
 #include "muscl_block/CopyFaceBlockCellData.h"
 #include "muscl_block/CopyCornerBlockCellData.h"
+#include "muscl_block/UserPolicies.h"
 
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataComm.h"
@@ -1213,7 +1214,7 @@ void SolverHydroMusclBlock::fill_block_data_ghost(DataArrayBlock data_in,
   auto fm = fieldMgr.get_id2index();
 
   // Faces
-  CopyFaceBlockCellDataFunctor::apply(amr_mesh,
+  CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>::apply(amr_mesh,
                                       configMap,
                                       params,
                                       fm,

@@ -54,6 +54,7 @@ namespace muscl_block
  * \sa functor CopyInnerBlockCellDataFunctor
  *
  */
+template < typename BoundaryPolicy >
 class CopyFaceBlockCellDataFunctor
 {
 
@@ -317,7 +318,6 @@ public:
                                           DIR_ID   dir,
                                           FACE_ID  face) const
   {
-
     const int &bx = blockSizes[IX];
     const int &by = blockSizes[IY];
 
@@ -356,88 +356,12 @@ public:
         if (dir == DIR_Y)
           coord_cur[IY] += (by+ghostWidth);
       }
-      
-      // compute corresponding index in the ghosted block (current octant) 
-      uint32_t index_cur = coord_cur[IX] + (bx+2*ghostWidth)*coord_cur[IY];
 
-      // normal momentum sign
-      real_t sign_u = 1.0;
-      real_t sign_v = 1.0;
-      //real_t sign_w = 1.0;
-
-      coord_t coord_in = {coord_cur[IX],
-                          coord_cur[IY],
-                          0};
-
-      // absorbing border : we just copy/mirror data 
-      // from the last inner cells into ghost cells
-      if ( (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
-           (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) ) 
-      {
-
-        if (dir == DIR_X and face == FACE_LEFT)
-          coord_in[IX] = ghostWidth;
-        if (dir == DIR_X and face == FACE_RIGHT)
-          coord_in[IX] = bx + ghostWidth - 1;
-        if (dir == DIR_Y and face == FACE_LEFT)
-          coord_in[IY] = ghostWidth;
-        if (dir == DIR_Y and face == FACE_RIGHT)
-          coord_in[IY] = by + ghostWidth - 1;
-      } // end ABSORBING
-
-
-      // reflecting border : we just copy/mirror data 
-      // from inner cells into ghost cells, and invert
-      // normal momentum
-      if ( (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
-           (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) ) 
-      {
-
-        if (dir == DIR_X and face == FACE_LEFT) {
-          coord_in[IX] = 2 * ghostWidth - 1 - coord_cur[IX];
-          sign_u = -1.0;
-        }
-        if (dir == DIR_X and face == FACE_RIGHT) {
-          coord_in[IX] = 2 * bx + 2 * ghostWidth - 1 - coord_cur[IX];
-          sign_u = -1.0;
-        }
-        if (dir == DIR_Y and face == FACE_LEFT) {
-          coord_in[IY] = 2 * ghostWidth - 1 - coord_cur[IY];
-          sign_v = -1.0;
-        }
-        if (dir == DIR_Y and face == FACE_RIGHT) {
-          coord_in[IY] = 2 * by + 2 * ghostWidth - 1 - coord_cur[IY];
-          sign_v = -1.0;
-        }
-      } // end REFLECTING
-
-      // index from which data will be copied
-      // convert coord_in into an index
-
-      // version 1 : use global array U
-      // uint32_t index = (coord_in[IX]-ghostWidth) + bx*(coord_in[IY]-ghostWidth);
-      // Ugroup(index_cur, fm[ID], iOct_local) = U(index, fm[ID], iOct);
-      // Ugroup(index_cur, fm[IP], iOct_local) = U(index, fm[IP], iOct);
-      // Ugroup(index_cur, fm[IU], iOct_local) = U(index, fm[IU], iOct) * sign_u;
-      // Ugroup(index_cur, fm[IV], iOct_local) = U(index, fm[IV], iOct) * sign_v;
-
-      // version 2 : use array Ugroup and
-      // assume inner cells have already been copied 
-      uint32_t index = coord_in[IX] + (bx+2*ghostWidth)*coord_in[IY];
-      Ugroup(index_cur, fm[ID], iOct_local) = Ugroup(index, fm[ID], iOct_local);
-      Ugroup(index_cur, fm[IP], iOct_local) = Ugroup(index, fm[IP], iOct_local);
-      Ugroup(index_cur, fm[IU], iOct_local) = Ugroup(index, fm[IU], iOct_local) * sign_u;
-      Ugroup(index_cur, fm[IV], iOct_local) = Ugroup(index, fm[IV], iOct_local) * sign_v;
-
-      if (copy_gravity) {
-          Ugroup(index_cur, fm[IGX], iOct_local) = Ugroup(index, fm[IGX], iOct_local);
-          Ugroup(index_cur, fm[IGY], iOct_local) = Ugroup(index, fm[IGY], iOct_local);
-      } // end if copy
-      
+      typename BoundaryPolicy::CellCoord cc = {
+        iOct_local : iOct_local,
+        coord_ghosted : coord_cur
+      };
+      BoundaryPolicy::copyBoundaryCell(cc, *this, dir, face);      
     } // end if admissible values
 
   } // fill_ghost_face_2d_external_border

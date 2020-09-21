@@ -29,6 +29,7 @@
 #include "muscl_block/CopyInnerBlockCellData.h"
 #include "muscl_block/CopyFaceBlockCellData.h"
 #include "muscl_block/ConvertToPrimitivesHydroFunctor.h"
+#include "muscl_block/UserPolicies.h"
 
 using Device = Kokkos::DefaultExecutionSpace;
 
@@ -202,7 +203,7 @@ void run_test(int argc, char *argv[])
   std::cout << "==========================================";
   std::cout << "Testing CopyFaceBlockCellDataFunctor....\n";
   {
-    CopyFaceBlockCellDataFunctor::apply(solver->amr_mesh,
+    CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>::apply(solver->amr_mesh,
                                         configMap,
                                         params, 
                                         fm,
