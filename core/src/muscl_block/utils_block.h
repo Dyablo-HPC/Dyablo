@@ -6,6 +6,7 @@
 #define MUSCL_BLOCK_UTILS_H_
 
 #include "shared/kokkos_shared.h"
+#include "shared/enums.h"
 
 namespace dyablo { namespace muscl_block {
 

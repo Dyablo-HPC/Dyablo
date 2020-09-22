@@ -7,12 +7,14 @@
 
 #include "shared/FieldManager.h"
 #include "shared/kokkos_shared.h"
+#include "shared/bitpit_common.h"
 
 // utils hydro
 #include "shared/utils_hydro.h"
 
 // utils block
 #include "muscl_block/utils_block.h"
+
 
 namespace dyablo
 {

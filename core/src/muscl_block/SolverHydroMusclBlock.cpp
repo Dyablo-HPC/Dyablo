@@ -1214,7 +1214,7 @@ void SolverHydroMusclBlock::fill_block_data_ghost(DataArrayBlock data_in,
   auto fm = fieldMgr.get_id2index();
 
   // Faces
-  CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>::apply(amr_mesh,
+  Policy_factory<BoundaryPolicy_Base>::get_policy("default")->CopyFaceBlockCellDataFunctor_apply(amr_mesh,
                                       configMap,
                                       params,
                                       fm,
