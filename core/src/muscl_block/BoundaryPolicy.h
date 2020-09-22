@@ -101,7 +101,8 @@ class BoundaryPolicy_impl : public BoundaryPolicy_Base {
                                 U_ghost,
                                 Ugroup,
                                 iGroup,
-                                Interface_flags);
+                                Interface_flags,
+                                *static_cast<const BoundaryPolicy*>(this));
     }
 
     /**
@@ -114,7 +115,7 @@ class BoundaryPolicy_impl : public BoundaryPolicy_Base {
      * This method has to be implemented by user defined BoundaryPolicy_*
      * \note be careful : it is not virtual, so nothing guarantees that this function and BoundaryPolicy_*::copyBoundaryCell have the same prototype
      **/
-    static void copyBoundaryCell( const CellCoord& cell, const CopyFaceBlockCellDataFunctor<BoundaryPolicy>& d, DIR_ID dir, FACE_ID face);
+    void copyBoundaryCell( const CellCoord& cell, const CopyFaceBlockCellDataFunctor<BoundaryPolicy>& d, DIR_ID dir, FACE_ID face) const;
 };
 
 /**
@@ -122,8 +123,13 @@ class BoundaryPolicy_impl : public BoundaryPolicy_Base {
  **/
 class BoundaryPolicy_default : public BoundaryPolicy_impl<BoundaryPolicy_default>
 {
+    const HydroParams& m_params;
+
 public:
-    static void copyBoundaryCell( const CellCoord& cell, const CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>& d, DIR_ID dir, FACE_ID face)
+    BoundaryPolicy_default(const HydroParams& params) : m_params(params)
+    {}
+
+    void copyBoundaryCell( const CellCoord& cell, const CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>& d, DIR_ID dir, FACE_ID face) const
     {
         const uint32_t iOct_local = cell.iOct_local;
 

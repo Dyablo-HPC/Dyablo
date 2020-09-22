@@ -78,7 +78,7 @@ void run_test(int argc, char *argv[]) {
   }
 
   // anyway create the right solver
-  muscl_block::UserPolicy userPolicy("default");
+  muscl_block::UserPolicy userPolicy("default", params);
   SolverHydroMusclBlock* solver = new SolverHydroMusclBlock(params, configMap, userPolicy);
 
   // by now, init condition must have been called
@@ -198,7 +198,8 @@ void run_test(int argc, char *argv[]) {
                                        iGroup);
 
   {
-    CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>::apply(solver->amr_mesh,
+    userPolicy.boundaryPolicy->CopyFaceBlockCellDataFunctor_apply(
+                                        solver->amr_mesh,
                                         configMap,
                                         params, 
                                         fm,

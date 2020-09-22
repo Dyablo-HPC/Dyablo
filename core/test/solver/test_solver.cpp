@@ -108,7 +108,7 @@ int main(int argc, char *argv[])
   SolverBase *solver;
   if (solver_name.find("Muscl_Block") != std::string::npos) {
     std::string boundaryPolicy_name = configMap.getString("boundary", "policy", "default");
-    muscl_block::UserPolicy userPolicy( boundaryPolicy_name );
+    muscl_block::UserPolicy userPolicy( boundaryPolicy_name, params );
     solver = muscl_block::SolverHydroMusclBlock::create(params, configMap, userPolicy);
   } else {
     solver = muscl::SolverHydroMuscl::create(params, configMap);

@@ -119,7 +119,8 @@ public:
                                DataArrayBlock U_ghost,
                                DataArrayBlock Ugroup,
                                uint32_t iGroup,
-                               FlagArrayBlock Interface_flags) :
+                               FlagArrayBlock Interface_flags,
+                               const BoundaryPolicy& boundaryPolicy) :
     pmesh(pmesh), params(params), 
     fm(fm), blockSizes(blockSizes), 
     ghostWidth(ghostWidth),
@@ -128,7 +129,9 @@ public:
     U_ghost(U_ghost),
     Ugroup(Ugroup), 
     iGroup(iGroup),
-    Interface_flags(Interface_flags)
+    Interface_flags(Interface_flags),
+    //Static cast is OK because boundaryPolicy is of type BoundaryPolicy* by construction
+    m_boundaryPolicy(boundaryPolicy)
   {
 
     // in 2d, bz and bz_g are not used
@@ -154,7 +157,8 @@ public:
                     DataArrayBlock U_ghost,
                     DataArrayBlock Ugroup,
                     uint32_t iGroup,
-                    FlagArrayBlock Interface_flags)
+                    FlagArrayBlock Interface_flags,
+                    const BoundaryPolicy& boundaryPolicy)
   {
 
     CopyFaceBlockCellDataFunctor functor(pmesh, params, fm, 
@@ -162,7 +166,7 @@ public:
                                          nbOctsPerGroup, 
                                          U, U_ghost, Ugroup,
                                          iGroup,
-                                         Interface_flags);
+                                         Interface_flags, boundaryPolicy);
 
     /*
      * using kokkos team execution policy
@@ -363,7 +367,7 @@ public:
         iOct_local : iOct_local,
         coord_ghosted : coord_cur
       };
-      BoundaryPolicy::copyBoundaryCell(cc, *this, dir, face);      
+      m_boundaryPolicy.copyBoundaryCell(cc, *this, dir, face);      
     } // end if admissible values
 
   } // fill_ghost_face_2d_external_border
@@ -1038,6 +1042,8 @@ public:
 
   // number of dimensions for gravity
   int ndim;
+
+  const BoundaryPolicy& m_boundaryPolicy; 
 
 }; // CopyFaceBlockCellDataFunctor
 
