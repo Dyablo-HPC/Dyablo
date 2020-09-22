@@ -107,7 +107,9 @@ int main(int argc, char *argv[])
   // initialize workspace memory (U, U2, ...)
   SolverBase *solver;
   if (solver_name.find("Muscl_Block") != std::string::npos) {
-    solver = muscl_block::SolverHydroMusclBlock::create(params, configMap);
+    std::string boundaryPolicy_name = configMap.getString("boundary", "policy", "default");
+    muscl_block::UserPolicy userPolicy( boundaryPolicy_name );
+    solver = muscl_block::SolverHydroMusclBlock::create(params, configMap, userPolicy);
   } else {
     solver = muscl::SolverHydroMuscl::create(params, configMap);
   }

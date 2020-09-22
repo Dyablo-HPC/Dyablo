@@ -54,8 +54,10 @@ namespace dyablo { namespace muscl_block {
  * \brief SolverHydroMusclBlock's constructor
  */
 SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
-                                             ConfigMap& configMap) :
+                                             ConfigMap& configMap,
+                                             const UserPolicy& userPolicy) :
   SolverBase(params, configMap),
+  m_userPolicy(userPolicy),
   U(), Uhost(), U2(), Ughost(), 
   Ugroup(), 
   Qgroup(),
@@ -1214,7 +1216,7 @@ void SolverHydroMusclBlock::fill_block_data_ghost(DataArrayBlock data_in,
   auto fm = fieldMgr.get_id2index();
 
   // Faces
-  Policy_factory<BoundaryPolicy_Base>::get_policy("default")->CopyFaceBlockCellDataFunctor_apply(amr_mesh,
+  m_userPolicy.boundaryPolicy->CopyFaceBlockCellDataFunctor_apply(amr_mesh,
                                       configMap,
                                       params,
                                       fm,

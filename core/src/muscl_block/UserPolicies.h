@@ -5,10 +5,6 @@
 namespace dyablo{
 namespace muscl_block{
 
-struct UserPolicy{
-    std::unique_ptr<const BoundaryPolicy_Base> boundaryPolicy;
-};
-
 template <typename Policy>
 class Policy_factory{
 private:
@@ -35,6 +31,14 @@ std::map< std::string, std::unique_ptr<Policy> > Policy_factory<Policy>::policie
 
 #define REGISTER_BOUNDARYPOLICY(name, type) bool type##_registered = Policy_factory<BoundaryPolicy_Base>::register_policy<type>(name);
 
+struct UserPolicy{
+    UserPolicy( const std::string& boundaryPolicy_name )
+    {
+        boundaryPolicy = Policy_factory<BoundaryPolicy_Base>::get_policy(boundaryPolicy_name);
+    }
+
+    const BoundaryPolicy_Base* boundaryPolicy;
+};
 
 
 } //namespace dyablo

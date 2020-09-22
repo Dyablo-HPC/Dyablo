@@ -23,6 +23,7 @@
 #include "shared/kokkos_shared.h"
 #include "shared/FieldManager.h"
 #include "muscl_block/utils_block.h"
+#include "muscl_block/UserPolicies.h"
 
 // for IO
 #include <shared/HDF5_IO.h>
@@ -62,18 +63,20 @@ private:
 
 public:
 
-  SolverHydroMusclBlock(HydroParams& params, ConfigMap& configMap);
+  SolverHydroMusclBlock(HydroParams& params, ConfigMap& configMap, const UserPolicy& userPolicy);
   virtual ~SolverHydroMusclBlock();
   
   /**
    * Static creation method called by the solver factory.
    */
-  static SolverBase* create(HydroParams& params, ConfigMap& configMap)
+  static SolverBase* create(HydroParams& params, ConfigMap& configMap, const UserPolicy& userPolicy)
   {
-    SolverHydroMusclBlock* solver = new SolverHydroMusclBlock(params, configMap);
+    SolverHydroMusclBlock* solver = new SolverHydroMusclBlock(params, configMap, userPolicy);
 
     return solver;
   }
+
+  UserPolicy m_userPolicy;
 
   //! hydrodynamics conservative variables arrays at t_n - no ghost
   DataArrayBlock     U;
