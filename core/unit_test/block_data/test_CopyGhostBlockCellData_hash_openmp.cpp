@@ -86,7 +86,7 @@ void run_test(int argc, char *argv[])
   }
 
   // anyway create the right solver
-  muscl_block::UserPolicy userPolicy("default", params);
+  muscl_block::UserPolicy userPolicy(configMap);
   SolverHydroMusclBlock* solver = new SolverHydroMusclBlock(params, configMap, userPolicy);
 
   // by now, init condition must have been called

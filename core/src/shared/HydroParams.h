@@ -95,13 +95,6 @@ struct HydroParams {
   real_t dx;   /*!< x resolution */
   real_t dy;   /*!< y resolution */
   real_t dz;   /*!< z resolution */
-  
-  BoundaryConditionType boundary_type_xmin; /*!< boundary condition */
-  BoundaryConditionType boundary_type_xmax; /*!< boundary condition */
-  BoundaryConditionType boundary_type_ymin; /*!< boundary condition */
-  BoundaryConditionType boundary_type_ymax; /*!< boundary condition */
-  BoundaryConditionType boundary_type_zmin; /*!< boundary condition */
-  BoundaryConditionType boundary_type_zmax; /*!< boundary condition */
 
   // Update type for the hydro solver
   
@@ -171,12 +164,6 @@ struct HydroParams {
     isize(0), jsize(0), ksize(0),
     xmin(0.0), xmax(1.0), ymin(0.0), ymax(1.0), zmin(0.0), zmax(1.0),
     dx(0.0), dy(0.0), dz(0.0),
-    boundary_type_xmin(BC_UNDEFINED),
-    boundary_type_xmax(BC_UNDEFINED),
-    boundary_type_ymin(BC_UNDEFINED),
-    boundary_type_ymax(BC_UNDEFINED),
-    boundary_type_zmin(BC_UNDEFINED),
-    boundary_type_zmax(BC_UNDEFINED),
     output_vtk_enabled(true), 
     output_hdf5_enabled(false), 
     debug_output(false),

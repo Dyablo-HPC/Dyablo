@@ -123,11 +123,23 @@ class BoundaryPolicy_impl : public BoundaryPolicy_Base {
  **/
 class BoundaryPolicy_default : public BoundaryPolicy_impl<BoundaryPolicy_default>
 {
-    const HydroParams& m_params;
+    BoundaryConditionType boundary_type_xmin;
+    BoundaryConditionType boundary_type_xmax;
+    BoundaryConditionType boundary_type_ymin;
+    BoundaryConditionType boundary_type_ymax;
+    BoundaryConditionType boundary_type_zmin;
+    BoundaryConditionType boundary_type_zmax;    
 
 public:
-    BoundaryPolicy_default(const HydroParams& params) : m_params(params)
-    {}
+    BoundaryPolicy_default(const ConfigMap& configMap)
+    {
+        boundary_type_xmin  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_xmin", BC_ABSORBING));
+        boundary_type_xmax  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_xmax", BC_ABSORBING));
+        boundary_type_ymin  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_ymin", BC_ABSORBING));
+        boundary_type_ymax  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_ymax", BC_ABSORBING));
+        boundary_type_zmin  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_zmin", BC_ABSORBING));
+        boundary_type_zmax  = static_cast<BoundaryConditionType>(configMap.getInteger("mesh","boundary_type_zmax", BC_ABSORBING));
+    }
 
     void copyBoundaryCell( const CellCoord& cell, const CopyFaceBlockCellDataFunctor<BoundaryPolicy_default>& d, DIR_ID dir, FACE_ID face) const
     {
@@ -136,7 +148,6 @@ public:
         const int &bx = d.blockSizes[IX];
         const int &by = d.blockSizes[IY];
         const uint32_t ghostWidth = d.ghostWidth;
-        const HydroParams& params = d.params;
         bool copy_gravity = d.copy_gravity;
         const id2index_t& fm = d.fm;
         const DataArrayBlock& Ugroup = d.Ugroup;
@@ -155,10 +166,10 @@ public:
 
         // absorbing border : we just copy/mirror data 
         // from the last inner cells into ghost cells
-        if ((params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
-            (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
-            (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
-            (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) ) 
+        if ((boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
+            (boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
+            (boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
+            (boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) ) 
         {
 
             if (dir == DIR_X and face == FACE_LEFT)
@@ -175,10 +186,10 @@ public:
         // reflecting border : we just copy/mirror data 
         // from inner cells into ghost cells, and invert
         // normal momentum
-        if ((params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
-            (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
-            (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
-            (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) ) 
+        if ((boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
+            (boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
+            (boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
+            (boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) ) 
         {
 
             if (dir == DIR_X and face == FACE_LEFT) {

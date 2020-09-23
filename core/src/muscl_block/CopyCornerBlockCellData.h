@@ -339,38 +339,40 @@ public:
     real_t sign_u = 1.0;
     real_t sign_v = 1.0;
 
-    if (dir == DIR_X) {
-      // Absorbing conditions
-      if (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT)
-	      coord_copy[IX] = ghostWidth;
-      else if (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT)
-	      coord_copy[IX] = gx_offset-1;
-      // Reflexive conditions
-      else if (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) {
-	      coord_copy[IX] = 2*ghostWidth-1-x;
-	      sign_u = -1.0;
-      }
-      else if (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) {
-        coord_copy[IX] = bx+ghostWidth-1-x;
-        sign_u = -1.0;
-      }
-    }
-    else { // DIR_Y
-      // Absorbing conditions
-      if (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT)
-	      coord_copy[IY] = ghostWidth;
-      else if (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT)
-	      coord_copy[IY] = gy_offset-1;
-      // Reflexive conditions
-      else if (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) {
-	      coord_copy[IY] = 2*ghostWidth-1-y;
-	      sign_v = -1.0;
-      }
-      else if (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) {
-	      coord_copy[IY] = by+ghostWidth-1-y;
-	      sign_v = -1.0;
-      }
-    } // end if dir
+    // if (dir == DIR_X) {
+    //   // Absorbing conditions
+    //   if (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT)
+	  //     coord_copy[IX] = ghostWidth;
+    //   else if (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT)
+	  //     coord_copy[IX] = gx_offset-1;
+    //   // Reflexive conditions
+    //   else if (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) {
+	  //     coord_copy[IX] = 2*ghostWidth-1-x;
+	  //     sign_u = -1.0;
+    //   }
+    //   else if (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) {
+    //     coord_copy[IX] = bx+ghostWidth-1-x;
+    //     sign_u = -1.0;
+    //   }
+    // }
+    // else { // DIR_Y
+    //   // Absorbing conditions
+    //   if (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT)
+	  //     coord_copy[IY] = ghostWidth;
+    //   else if (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT)
+	  //     coord_copy[IY] = gy_offset-1;
+    //   // Reflexive conditions
+    //   else if (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) {
+	  //     coord_copy[IY] = 2*ghostWidth-1-y;
+	  //     sign_v = -1.0;
+    //   }
+    //   else if (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) {
+	  //     coord_copy[IY] = by+ghostWidth-1-y;
+	  //     sign_v = -1.0;
+    //   }
+    // } // end if dir
+
+    throw std::runtime_error("not implemented : Corner boundary conditions have to be added to BoundaryPolicy");
 
     uint32_t index_ghost = coord_ghost[IX] + (bx_g)*coord_ghost[IY];
     uint32_t index_copy  = coord_copy[IX]  + (bx_g)*coord_copy[IY];

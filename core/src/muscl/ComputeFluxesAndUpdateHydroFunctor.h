@@ -702,53 +702,55 @@ public:
         const double &x = xyz_c[IX];
         const double &y = xyz_c[IY];
         
-        if ( is_at_border<XMIN>(dx,x) and iface == 0 ) {
-          if (params.boundary_type_xmin == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_xmin == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IU] = -qr_n[IU];
-          }
-        }
+        throw std::runtime_error("not implemented : Flux computation boundary conditions have to be added to BoundaryPolicy");
+
+        // if ( is_at_border<XMIN>(dx,x) and iface == 0 ) {
+        //   if (params.boundary_type_xmin == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_xmin == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IU] = -qr_n[IU];
+        //   }
+        // }
         
-        if ( is_at_border<XMAX>(dx,x) and iface == 1 ) {
-          if (params.boundary_type_xmax == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_xmax == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IU] = -qr_n[IU];
-          }
-        }
+        // if ( is_at_border<XMAX>(dx,x) and iface == 1 ) {
+        //   if (params.boundary_type_xmax == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_xmax == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IU] = -qr_n[IU];
+        //   }
+        // }
           
-        if ( is_at_border<YMIN>(dx,y) and iface == 2 ) {
-          if (params.boundary_type_ymin == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_ymin == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IV] = -qr_n[IV];
-          }
-        }
+        // if ( is_at_border<YMIN>(dx,y) and iface == 2 ) {
+        //   if (params.boundary_type_ymin == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_ymin == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IV] = -qr_n[IV];
+        //   }
+        // }
         
-        if ( is_at_border<YMAX>(dx,y) and iface == 3 ) {
-          if (params.boundary_type_ymax == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_ymax == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IV] = -qr_n[IV];
-          }
-        }
+        // if ( is_at_border<YMAX>(dx,y) and iface == 3 ) {
+        //   if (params.boundary_type_ymax == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_ymax == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IV] = -qr_n[IV];
+        //   }
+        // }
 
         // 2. we now have "qleft / qright" state ready to solver Riemann problem
         HydroState2d flux;
@@ -969,77 +971,79 @@ public:
         const double &y = xyz_c[IY];
         const double &z = xyz_c[IZ];
 
-        if ( is_at_border<XMIN>(dx,x) and iface == 0 ) {
-          if (params.boundary_type_xmin == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_xmin == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IU] = -qr_n[IU];
-          }
-        }
+        // if ( is_at_border<XMIN>(dx,x) and iface == 0 ) {
+        //   if (params.boundary_type_xmin == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_xmin == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IU] = -qr_n[IU];
+        //   }
+        // }
         
-        if ( is_at_border<XMAX>(dx,x) and iface == 1 ) {
-          if (params.boundary_type_xmax == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_xmax == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IU] = -qr_n[IU];
-          }
-        }
+        // if ( is_at_border<XMAX>(dx,x) and iface == 1 ) {
+        //   if (params.boundary_type_xmax == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_xmax == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IU] = -qr_n[IU];
+        //   }
+        // }
           
-        if ( is_at_border<YMIN>(dx,y) and iface == 2 ) {
-          if (params.boundary_type_ymin == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_ymin == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IV] = -qr_n[IV];
-          }
-        }
+        // if ( is_at_border<YMIN>(dx,y) and iface == 2 ) {
+        //   if (params.boundary_type_ymin == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_ymin == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IV] = -qr_n[IV];
+        //   }
+        // }
         
-        if ( is_at_border<YMAX>(dx,y) and iface == 3 ) {
-          if (params.boundary_type_ymax == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_ymax == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IV] = -qr_n[IV];
-          }
-        }
+        // if ( is_at_border<YMAX>(dx,y) and iface == 3 ) {
+        //   if (params.boundary_type_ymax == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_ymax == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IV] = -qr_n[IV];
+        //   }
+        // }
 
-        if ( is_at_border<ZMIN>(dx,z) and iface == 4 ) {
-          if (params.boundary_type_zmin == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_zmin == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IW] = -qr_n[IW];
-          }
-        }
+        // if ( is_at_border<ZMIN>(dx,z) and iface == 4 ) {
+        //   if (params.boundary_type_zmin == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_zmin == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IW] = -qr_n[IW];
+        //   }
+        // }
         
-        if ( is_at_border<ZMAX>(dx,z) and iface == 5 ) {
-          if (params.boundary_type_zmax == BC_ABSORBING) {
-            qr_n = qprim;
-            qr_c = qprim;
-          }
-          if (params.boundary_type_zmax == BC_REFLECTING) {
-            qr_n = qprim;
-            qr_c = qprim;
-            qr_n[IW] = -qr_n[IW];
-          }
-        }
+        // if ( is_at_border<ZMAX>(dx,z) and iface == 5 ) {
+        //   if (params.boundary_type_zmax == BC_ABSORBING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //   }
+        //   if (params.boundary_type_zmax == BC_REFLECTING) {
+        //     qr_n = qprim;
+        //     qr_c = qprim;
+        //     qr_n[IW] = -qr_n[IW];
+        //   }
+        // }
+
+        assert(false); // Add flux computation un BoundaryPolicy
 
         // 2. we now have "qleft / qright" state ready to solver Riemann problem
         HydroState3d flux;

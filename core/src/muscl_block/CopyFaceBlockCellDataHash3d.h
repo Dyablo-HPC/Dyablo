@@ -261,73 +261,75 @@ public:
                           coord_cur[IY],
                           coord_cur[IZ]};
 
-      // absorbing border : we just copy/mirror data 
-      // from the last inner cells into ghost cells
-      if ( (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
-           (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) or
-           (params.boundary_type_zmin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_zmax == BC_ABSORBING and face == FACE_RIGHT) ) 
-      {
+      // // absorbing border : we just copy/mirror data 
+      // // from the last inner cells into ghost cells
+      // if ( (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
+      //      (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
+      //      (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
+      //      (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) or
+      //      (params.boundary_type_zmin == BC_ABSORBING and face == FACE_LEFT) or
+      //      (params.boundary_type_zmax == BC_ABSORBING and face == FACE_RIGHT) ) 
+      // {
 
-        if (dir == DIR_X and face == FACE_LEFT)
-          coord_in[IX] = ghostWidth;
-        if (dir == DIR_X and face == FACE_RIGHT)
-          coord_in[IX] = bx + ghostWidth - 1;
+      //   if (dir == DIR_X and face == FACE_LEFT)
+      //     coord_in[IX] = ghostWidth;
+      //   if (dir == DIR_X and face == FACE_RIGHT)
+      //     coord_in[IX] = bx + ghostWidth - 1;
 
-        if (dir == DIR_Y and face == FACE_LEFT)
-          coord_in[IY] = ghostWidth;
-        if (dir == DIR_Y and face == FACE_RIGHT)
-          coord_in[IY] = by + ghostWidth - 1;
+      //   if (dir == DIR_Y and face == FACE_LEFT)
+      //     coord_in[IY] = ghostWidth;
+      //   if (dir == DIR_Y and face == FACE_RIGHT)
+      //     coord_in[IY] = by + ghostWidth - 1;
 
-        if (dir == DIR_Z and face == FACE_LEFT)
-          coord_in[IZ] = ghostWidth;
-        if (dir == DIR_Z and face == FACE_RIGHT)
-          coord_in[IZ] = bz + ghostWidth - 1;
+      //   if (dir == DIR_Z and face == FACE_LEFT)
+      //     coord_in[IZ] = ghostWidth;
+      //   if (dir == DIR_Z and face == FACE_RIGHT)
+      //     coord_in[IZ] = bz + ghostWidth - 1;
 
-      } // end ABSORBING
+      // } // end ABSORBING
 
 
-      // reflecting border : we just copy/mirror data 
-      // from inner cells into ghost cells, and invert
-      // normal momentum
-      if ( (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
-           (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) or
-           (params.boundary_type_zmin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_zmax == BC_REFLECTING and face == FACE_RIGHT) ) 
-      {
+      // // reflecting border : we just copy/mirror data 
+      // // from inner cells into ghost cells, and invert
+      // // normal momentum
+      // if ( (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
+      //      (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
+      //      (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
+      //      (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) or
+      //      (params.boundary_type_zmin == BC_REFLECTING and face == FACE_LEFT) or
+      //      (params.boundary_type_zmax == BC_REFLECTING and face == FACE_RIGHT) ) 
+      // {
 
-        if (dir == DIR_X and face == FACE_LEFT) {
-          coord_in[IX] = 2 * ghostWidth - 1 - coord_cur[IX];
-          sign_u = -1.0;
-        }
-        if (dir == DIR_X and face == FACE_RIGHT) {
-          coord_in[IX] = 2 * bx + 2 * ghostWidth - 1 - coord_cur[IX];
-          sign_u = -1.0;
-        }
+      //   if (dir == DIR_X and face == FACE_LEFT) {
+      //     coord_in[IX] = 2 * ghostWidth - 1 - coord_cur[IX];
+      //     sign_u = -1.0;
+      //   }
+      //   if (dir == DIR_X and face == FACE_RIGHT) {
+      //     coord_in[IX] = 2 * bx + 2 * ghostWidth - 1 - coord_cur[IX];
+      //     sign_u = -1.0;
+      //   }
 
-        if (dir == DIR_Y and face == FACE_LEFT) {
-          coord_in[IY] = 2 * ghostWidth - 1 - coord_cur[IY];
-          sign_v = -1.0;
-        }
-        if (dir == DIR_Y and face == FACE_RIGHT) {
-          coord_in[IY] = 2 * by + 2 * ghostWidth - 1 - coord_cur[IY];
-          sign_v = -1.0;
-        }
+      //   if (dir == DIR_Y and face == FACE_LEFT) {
+      //     coord_in[IY] = 2 * ghostWidth - 1 - coord_cur[IY];
+      //     sign_v = -1.0;
+      //   }
+      //   if (dir == DIR_Y and face == FACE_RIGHT) {
+      //     coord_in[IY] = 2 * by + 2 * ghostWidth - 1 - coord_cur[IY];
+      //     sign_v = -1.0;
+      //   }
 
-        if (dir == DIR_Z and face == FACE_LEFT) {
-          coord_in[IZ] = 2 * ghostWidth - 1 - coord_cur[IZ];
-          sign_w = -1.0;
-        }
-        if (dir == DIR_Z and face == FACE_RIGHT) {
-          coord_in[IZ] = 2 * bz + 2 * ghostWidth - 1 - coord_cur[IZ];
-          sign_w = -1.0;
-        }
+      //   if (dir == DIR_Z and face == FACE_LEFT) {
+      //     coord_in[IZ] = 2 * ghostWidth - 1 - coord_cur[IZ];
+      //     sign_w = -1.0;
+      //   }
+      //   if (dir == DIR_Z and face == FACE_RIGHT) {
+      //     coord_in[IZ] = 2 * bz + 2 * ghostWidth - 1 - coord_cur[IZ];
+      //     sign_w = -1.0;
+      //   }
 
-      } // end REFLECTING
+      // } // end REFLECTING
+
+      throw std::runtime_error("Not implemented : BoundaryPolicy in CopyFaceBlockCellDataHash3d");
 
       // index from which data will be copied
       // convert coord_in into an index
