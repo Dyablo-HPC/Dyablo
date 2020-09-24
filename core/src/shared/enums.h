@@ -248,9 +248,9 @@ enum FACE_ID : uint8_t {
 };
 
 enum DIR_ID : uint8_t {
-  DIR_X = 0,
-  DIR_Y = 1,
-  DIR_Z = 2
+  DIR_X = IX,
+  DIR_Y = IY,
+  DIR_Z = IZ
 };
 
 // TODO: refactor this for 3d: Clearer names for enum ?

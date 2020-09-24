@@ -67,9 +67,6 @@ void CopyGhostBlockCellDataFunctor::apply(
                        functor);
 }
 
-// } // namespace muscl_block
-// } // namespace dyablo
-
 namespace{
 
 using Functor = CopyGhostBlockCellDataFunctor;
@@ -368,6 +365,64 @@ CellData get_cell_data_smaller( const Functor& f, const std::vector<uint32_t>& i
 }
 
 template < int ndim, DIR_ID dir >
+CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t pos_in_local)
+{
+    //TODO : boundary conditions for corners
+
+    // normal momentum sign
+    real_t sign[3] = {1,1,1};
+
+    BoundaryConditionType bt_min[3], bt_max[3];
+    bt_min[IX] = f.params.boundary_type_xmin;
+    bt_max[IX] = f.params.boundary_type_xmax;
+    bt_min[IY] = f.params.boundary_type_ymin;
+    bt_max[IY] = f.params.boundary_type_ymax;
+    bt_min[IZ] = f.params.boundary_type_zmin;
+    bt_max[IZ] = f.params.boundary_type_zmax;
+
+    ComponentIndex3D dim_ghost = (dir == DIR_X) ? IX : ( (dir == DIR_Y) ? IY : IZ ) ;
+
+    bool is_face_left = pos_in_local[dim_ghost] < 0;
+    bool is_face_right = pos_in_local[dim_ghost] >= f.blockSizes[dim_ghost];
+
+    // absorbing border : we just copy/mirror data 
+    // from the last inner cells into ghost cell
+    if ( bt_min[dim_ghost] == BC_ABSORBING && is_face_left ) 
+        pos_in_local[dim_ghost] = 0;
+    if ( bt_max[dim_ghost] == BC_ABSORBING && is_face_right ) 
+        pos_in_local[dim_ghost] = f.blockSizes[dim_ghost]-1;
+
+    // reflecting border : we just copy/mirror data 
+    // from inner cells into ghost cells, and invert
+    // normal momentum
+    if ( bt_min[dim_ghost] == BC_REFLECTING && is_face_left ) 
+    {
+        pos_in_local[dim_ghost] = f.ghostWidth - 1 - pos_in_local[dim_ghost];
+        sign[dim_ghost] = -1;
+    }
+    if ( bt_max[dim_ghost] == BC_REFLECTING && is_face_right ) 
+    {
+        pos_in_local[dim_ghost] =  2 * f.blockSizes[dim_ghost] + f.ghostWidth - 1 - pos_in_local[dim_ghost];
+        sign[dim_ghost] = -1;
+    }
+
+    uint32_t index = coord_g_to_index<ndim>( pos_in_local, f.blockSizes, f.ghostWidth );
+    CellData res;
+    res[ID] = f.Ugroup(index, f.fm[ID], iOct_local);
+    res[IP] = f.Ugroup(index, f.fm[IP], iOct_local);
+    res[IU] = f.Ugroup(index, f.fm[IU], iOct_local) * sign[IX];
+    res[IV] = f.Ugroup(index, f.fm[IV], iOct_local) * sign[IY];
+    if(ndim == 3)
+        res[IW] = f.Ugroup(index, f.fm[IW], iOct_local) * sign[IZ];
+
+    // if (copy_gravity) {
+    //     Ugroup(index_cur, fm[IGX], iOct_local) = Ugroup(index, fm[IGX], iOct_local);
+    //     Ugroup(index_cur, fm[IGY], iOct_local) = Ugroup(index, fm[IGY], iOct_local);
+    // } // end if copy
+    return res;
+}
+
+template < int ndim, DIR_ID dir >
 CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbor, coord_t pos_in_neighbor, coord_g_t pos_in_local )
 {
     uint32_t iOct_global = iOct_local + f.iGroup * f.nbOctsPerGroup;
@@ -384,15 +439,6 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
         oct_origin[IY] + pos_in_local[IY] * cell_size[IY] + cell_size[IY]/2,
         (ndim == 2) ? 0 : oct_origin[IZ] + pos_in_local[IZ] * cell_size[IZ] + cell_size[IZ]/2
     };
-
-    // GLITCHY : is f.params.xmin actually correlated to the octree coordinates?
-    if( cellPos[IX] < f.params.xmin || cellPos[IX] > f.params.xmax
-     || cellPos[IY] < f.params.ymin || cellPos[IY] > f.params.ymax
-     || (ndim == 2 && (cellPos[IZ] < f.params.zmin || cellPos[IZ] > f.params.zmax) ) )
-    {
-        //TODO : boundarycondition
-        return CellData({0,8.88});
-    }
     
     // Determine codimension
     int count_dims = 0;
@@ -404,8 +450,17 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
     constexpr uint8_t CODIM_EDGE = 2;
     constexpr uint8_t CODIM_NODE = 3;   
     uint8_t pablo_codim = count_dims;
+
+    if(pablo_codim != 1) return CellData({0,3.33}); //TODO : fill other codimensions (edges+corners)
+    // GLITCHY : is f.params.xmin actually correlated to the octree coordinates?
+    if( cellPos[IX] < f.params.xmin || cellPos[IX] > f.params.xmax
+     || cellPos[IY] < f.params.ymin || cellPos[IY] > f.params.ymax
+     || (ndim == 2 && (cellPos[IZ] < f.params.zmin || cellPos[IZ] > f.params.zmax) ) )
+    {
+        return get_cell_data_border<ndim, dir>(f, iOct_global, pos_in_local);
+    }
     
-    //TODO : fill edges
+    // TODO : fill edges
     // table : relative neighbor position -> "iface" parameter for findNeighbors() ( in fact iface+1 )
     constexpr uint8_t iface_from_pos[3][3][3] = {
                                        {{ 1, 1, 2 },
@@ -425,9 +480,9 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
 
     uint32_t oct_level = f.pmesh->getLevel(iOct_global);
 
-    if(pablo_codim != 1) return CellData({0,3.33});
     if(iOct_neighbors.size() == 0) 
     {
+        //TODO : find a solution when no neighbor ( probably when larger face neighbor is also edge/node neighbor )
         return CellData({0,1.11});
     }
     
