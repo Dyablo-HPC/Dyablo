@@ -124,6 +124,11 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
     ComponentIndex3D dim_ghosts; // Ghost dimension
     ComponentIndex3D dim1, dim2; // Other dimensions (in ordrer X < Y < Z)
     uint32_t b1, b2;
+    // Border origin differs if DIR_X, DIR_Y, DIR_Z because of corners
+    coord_g_t borderOrigin;
+    borderOrigin[IX] = -f.ghostWidth;
+    borderOrigin[IY] = -f.ghostWidth;
+    borderOrigin[IZ] = -f.ghostWidth;
     // using the axies (dim_ghosts, dim1, dim2),
     // border cells are inside [(0,0,0), (ghostWidth,b1,b2)[ 
     if( dir == DIR_X )
@@ -132,7 +137,10 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
         dim1        = IY;
         dim2        = IZ;
         b1 = f.blockSizes[dim1];
-        b2 = f.blockSizes[dim2];;
+        b2 = f.blockSizes[dim2];
+        // Set origin without corner in dimensions Y and Z
+        borderOrigin[dim1] = 0;
+        borderOrigin[dim2] = 0;
     }
     else if( dir == DIR_Y )
     {
@@ -142,6 +150,8 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
         // b1 is larger than for DIM_X to take corners into account
         b1 = f.blockSizes[dim1] + 2 * f.ghostWidth;
         b2 = f.blockSizes[dim2];
+        // Set origin without corner in dimensions Z
+        borderOrigin[dim2] = 0; 
     }
     else //if( dir == DIR_Z )
     {
@@ -162,7 +172,7 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
     ghostWidths[IY] = f.ghostWidth;
     ghostWidths[IZ] = (ndim == 2) ? 0 : f.ghostWidth;
 
-    // Skip cell if outside current border (too many compute units)
+    // Skip cell if outside current border (too many compute units in team)
     if( index < nbcells_face*2 )
     {
         res.in_domain = true;
@@ -178,12 +188,12 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
         coord_t pos_in_border = index_to_coord(index, borderSizes[IX], borderSizes[IY], borderSizes[IZ] );
 
         // -- Compute position in local grid
-        // GLITCHY : unsigned to signed
+        // GLITCHY : unsigned to signed (result should be positive)
         // FACE_LEFT borders originates from (-ghostWidth,-ghostWidth,-ghostWidth)
         res.pos_in_local = {
-            static_cast<int32_t>(pos_in_border[IX]) - ghostWidths[IX],
-            static_cast<int32_t>(pos_in_border[IY]) - ghostWidths[IY],
-            static_cast<int32_t>(pos_in_border[IZ]) - ghostWidths[IZ]
+            static_cast<int32_t>(pos_in_border[IX]) + borderOrigin[IX],
+            static_cast<int32_t>(pos_in_border[IY]) + borderOrigin[IY],
+            static_cast<int32_t>(pos_in_border[IZ]) + borderOrigin[IZ]
         };
         // Shift coordinates in `dim_ghosts` dimensions for FACE_RIGHT
         if( face == FACE_RIGHT )
@@ -225,25 +235,219 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
 }
 
 using CellData = HydroState3d;
-template <int ndim>
-CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbor, coord_t pos_in_neighbor )
-{
-    
 
+template <int ndim>
+CellData get_cell_data_same_size( const Functor& f, uint32_t iOct_neigh, coord_t pos_in_neighbor, bool is_ghost)
+{
+    CellData res;
+    uint32_t index_in_neighbor = coord_to_index_g<ndim>( pos_in_neighbor, f.blockSizes, 0 );
+    if (is_ghost)
+    {
+        res[ID] = f.U_ghost(index_in_neighbor, f.fm[ID], iOct_neigh);
+        res[IP] = f.U_ghost(index_in_neighbor, f.fm[IP], iOct_neigh);
+        res[IU] = f.U_ghost(index_in_neighbor, f.fm[IU], iOct_neigh);
+        res[IV] = f.U_ghost(index_in_neighbor, f.fm[IV], iOct_neigh);
+        if( ndim == 3 ) res[IW] = f.U_ghost(index_in_neighbor, f.fm[IW], iOct_neigh);        
+        // TODO : copy gravity
+        // if (copy_gravity) { 
+        //     Ugroup(index_cur, fm[IGX], iOct_local) = U_ghost(index_border, fm[IGX], iOct_neigh);
+        //     Ugroup(index_cur, fm[IGY], iOct_local) = U_ghost(index_border, fm[IGY], iOct_neigh);
+        // }
+    } 
+    else
+    {
+        res[ID] = f.U(index_in_neighbor, f.fm[ID], iOct_neigh);
+        res[IP] = f.U(index_in_neighbor, f.fm[IP], iOct_neigh);
+        res[IU] = f.U(index_in_neighbor, f.fm[IU], iOct_neigh);
+        res[IV] = f.U(index_in_neighbor, f.fm[IV], iOct_neigh);
+        if( ndim == 3 ) res[IW] = f.U(index_in_neighbor, f.fm[IW], iOct_neigh);
+        // TODO : copy gravity
+        // if (copy_gravity) { 
+        //     Ugroup(index_cur, fm[IGX], iOct_local) = U(index_border, fm[IGX], iOct_neigh);
+        //     Ugroup(index_cur, fm[IGY], iOct_local) = U(index_border, fm[IGY], iOct_neigh);
+        // }
+    }
+    return res;
+}
+
+template <int ndim >
+CellData get_cell_data_larger( const Functor& f, uint32_t iOct_neigh, coord_t pos_in_neighbor, bool is_ghost, real_t cell_physical_pos[3])
+{
+    bitpit::darray3 neighbor_center = is_ghost ? f.pmesh->getCenter(f.pmesh->getGhostOctant(iOct_neigh)) : f.pmesh->getCenter(iOct_neigh);
+
+    for( ComponentIndex3D current_dim : {IX, IY, IZ} )
+    {
+        // Scale because neighbor is bigger 
+        pos_in_neighbor[current_dim] /= 2;
+        // Shift according to cell position inside neighbor octant
+        if( cell_physical_pos[current_dim] > neighbor_center[current_dim] ) 
+            pos_in_neighbor[current_dim] += f.blockSizes[current_dim]/2;
+    }
+
+    return get_cell_data_same_size<ndim>( f, iOct_neigh, pos_in_neighbor, is_ghost );
+}
+
+template< int ndim >
+int neighbor_count = (ndim == 2) ? 2 : 4;
+
+template <int ndim>
+CellData get_cell_data_smaller( const Functor& f, const std::vector<uint32_t>& iOcts_neigh, coord_t pos_in_neighbor, const std::vector<bool>& is_ghost, real_t cell_physical_pos[3])
+{                
+    // Get position of first cell in neighbor (as if it was same size)
+    coord_t c0_neighbor = pos_in_neighbor; 
+    // Scale in all dimensions because neighbor is smaller
+    c0_neighbor[IX] = c0_neighbor[IX] * 2;
+    c0_neighbor[IY] = c0_neighbor[IY] * 2;
+    c0_neighbor[IZ] = c0_neighbor[IZ] * 2;
+
+    // We Assume block size is pair : copy from only one neighbor suboctant
+    assert( f.blockSizes[IX]%2 == 0 && f.blockSizes[IY]%2 == 0 && ( ndim ==2 || f.blockSizes[IZ]%2 == 0 )  );
+    // Find which sub-octant contains the cell to fill
+    int8_t suboctant = -1;
+    for( int8_t i=0; i<neighbor_count<ndim>; i++ )
+    {
+        bitpit::darray3 neighbor_min = is_ghost[i] ? f.pmesh->getCoordinates(f.pmesh->getGhostOctant(iOcts_neigh[i])) : f.pmesh->getCoordinates(iOcts_neigh[i]);
+        double neighbor_size = is_ghost[i] ? f.pmesh->getSize(f.pmesh->getGhostOctant(iOcts_neigh[i])) : f.pmesh->getSize(iOcts_neigh[i]);
+
+        if(   ( neighbor_min[IX] < cell_physical_pos[IX] &&  cell_physical_pos[IX] < neighbor_min[IX] + neighbor_size )
+          and ( neighbor_min[IY] < cell_physical_pos[IY] &&  cell_physical_pos[IY] < neighbor_min[IY] + neighbor_size )
+          and ( (ndim==2) || (neighbor_min[IZ] < cell_physical_pos[IZ] &&  cell_physical_pos[IZ] < neighbor_min[IZ] + neighbor_size )) )
+        {
+            suboctant = i;
+            break;
+        }        
+    }
+    assert( suboctant != -1 ); // Could not find suboctant
+
+    CellData res = {};
+
+    int dimz_size = ndim - 1;
+      // loop inside neighbor block(s) (smaller octant) to accumulate values
+    for (int8_t iz = 0; iz < dimz_size; ++iz)
+    {
+        for (int8_t iy = 0; iy < 2; ++iy)
+        {
+            for (int8_t ix = 0; ix < 2; ++ix)
+            {               
+                coord_t pos_in_smaller;
+                pos_in_smaller[IX] = c0_neighbor[IX] + ix; 
+                pos_in_smaller[IY] = c0_neighbor[IY] + iy;
+                pos_in_smaller[IZ] = c0_neighbor[IZ] + iz;
+                // Offset neighbor coordinates according to position relative to neighbor
+                for( ComponentIndex3D current_dim : {IX, IY, IZ} )
+                {
+                    if( pos_in_smaller[current_dim] >= f.blockSizes[current_dim] ) 
+                    {
+                        pos_in_smaller[current_dim] -= f.blockSizes[current_dim];
+                    }
+                }
+
+                // TODO : compute suboctant here to allow odd block sizes
+                // and determine which neighbor to copy from.
+                // note : Copy from multiple neighbors could be needed if blocksize is odd
+                //   _____    ___ __...
+                // N|_|_|_|  |   |
+                // 0|_|_|_|  |___|_...
+                // 1|_|_|_|->|   |
+
+                // N|_|_|_|->|___|_...
+                // 0|_|_|_|  |   |
+                // 2|_|_|_|  |___|_...
+
+                CellData d = get_cell_data_same_size<ndim>( f, iOcts_neigh[suboctant], pos_in_smaller, is_ghost[suboctant] );
+
+                for( size_t i=0; i<res.size(); i++ )
+                    res[i] += d[i];
+            }
+        }
+    }
+
+    for( size_t i=0; i<res.size(); i++ )
+        res[i] /= dimz_size*4;
+    return res;
+}
+
+template < int ndim, DIR_ID dir >
+CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbor, coord_t pos_in_neighbor, coord_g_t pos_in_local )
+{
     uint32_t iOct_global = iOct_local + f.iGroup * f.nbOctsPerGroup;
+
+    bitpit::darray3 oct_origin = f.pmesh->getCoordinates(iOct_global);
+    real_t oct_size = f.pmesh->getSize(iOct_global);
+    real_t cell_size[3] = {
+        oct_size/f.blockSizes[IX],
+        oct_size/f.blockSizes[IY],
+        oct_size/f.blockSizes[IZ]
+    };
+    real_t cellPos[3] = {
+        oct_origin[IX] + pos_in_local[IX] * cell_size[IX] + cell_size[IX]/2,
+        oct_origin[IY] + pos_in_local[IY] * cell_size[IY] + cell_size[IY]/2,
+        (ndim == 2) ? 0 : oct_origin[IZ] + pos_in_local[IZ] * cell_size[IZ] + cell_size[IZ]/2
+    };
+
+    // GLITCHY : is f.params.xmin actually correlated to the octree coordinates?
+    if( cellPos[IX] < f.params.xmin || cellPos[IX] > f.params.xmax
+     || cellPos[IY] < f.params.ymin || cellPos[IY] > f.params.ymax
+     || (ndim == 2 && (cellPos[IZ] < f.params.zmin || cellPos[IZ] > f.params.zmax) ) )
+    {
+        //TODO : boundarycondition
+        return CellData({0,8.88});
+    }
     
     // Determine codimension
-    int count_dims;
+    int count_dims = 0;
     count_dims += std::abs(neighbor[IX]);
     count_dims += std::abs(neighbor[IY]);
     count_dims += std::abs(neighbor[IZ]);
+    
     constexpr uint8_t CODIM_FACE = 1;
-    constexpr uint8_t CODIM_CORNER = 2;
-    uint8_t pablo_codim = (count_dims == 1) ? CODIM_FACE : CODIM_CORNER;
+    constexpr uint8_t CODIM_EDGE = 2;
+    constexpr uint8_t CODIM_NODE = 3;   
+    uint8_t pablo_codim = count_dims;
+    
+    //TODO : fill edges
+    // table : relative neighbor position -> "iface" parameter for findNeighbors() ( in fact iface+1 )
+    constexpr uint8_t iface_from_pos[3][3][3] = {
+                                       {{ 1, 1, 2 },
+                                        { 2, 5, 3 },
+                                        { 3, 4, 4 }},
+                                       {{ 5, 3, 6 },
+                                        { 1, 0, 2 },
+                                        { 7, 4, 8 }},
+                                       {{ 5, 9, 6 },
+                                        { 10, 6, 11 },
+                                        { 7, 12, 8 }}};
+    uint8_t pablo_iface = iface_from_pos[neighbor[IZ]+1][neighbor[IY]+1][neighbor[IX]+1] - 1;
 
-    solver->amr_mesh->findNeighbours(iOct_global, face, 1, iOct_neighbors, isghost_neighbors);
+    std::vector<uint32_t> iOct_neighbors;
+    std::vector<bool> isghost_neighbors;
+    f.pmesh->findNeighbours(iOct_global, pablo_iface, pablo_codim, iOct_neighbors, isghost_neighbors);
 
-    return CellData();
+    uint32_t oct_level = f.pmesh->getLevel(iOct_global);
+
+    if(pablo_codim != 1) return CellData({0,3.33});
+    if(iOct_neighbors.size() == 0) 
+    {
+        return CellData({0,1.11});
+    }
+    
+    assert(iOct_neighbors.size() > 0); //Should have at least one neighbor (Boundaries already taken care of)
+
+    // All neighbors are on same level as neighbor[0]
+    uint32_t neigh_level = isghost_neighbors[0] ? f.pmesh->getLevel(f.pmesh->getGhostOctant(iOct_neighbors[0])) : f.pmesh->getLevel(iOct_neighbors[0]);
+
+    if( neigh_level == oct_level ) 
+    {
+        return get_cell_data_same_size<ndim>(f, iOct_neighbors[0], pos_in_neighbor, isghost_neighbors[0]);
+    }
+    else if( neigh_level > oct_level ) 
+    {
+        return get_cell_data_smaller<ndim>(f, iOct_neighbors, pos_in_neighbor, isghost_neighbors, cellPos);
+    }
+    else //if( neigh_level < oct_level ) 
+    {
+        return get_cell_data_larger<ndim>(f, iOct_neighbors[0], pos_in_neighbor, isghost_neighbors[0], cellPos);
+    }
 }
 
 template <int ndim>
@@ -274,7 +478,7 @@ void fill_ghost_faces( const Functor& f, uint32_t iOct_g, Functor::index_t index
     if( p.in_domain )
     {
         // Get data from neighbor position + position inside neighbor
-        CellData data = get_cell_data<ndim>( f, iOct_g, p.neighbor_pos, p.pos_in_neighbor );
+        CellData data = get_cell_data<ndim, dir>( f, iOct_g, p.neighbor_pos, p.pos_in_neighbor, p.pos_in_local );
 
         // Write data to local cell
         write_cell_data<ndim>( f, iOct_g, p.pos_in_local, data );
@@ -290,7 +494,7 @@ void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
     const uint32_t nbOctsPerGroup = f.nbOctsPerGroup;
     const uint32_t bx = f.blockSizes[IX];
     const uint32_t by = f.blockSizes[IY];
-    const uint32_t bz = ndim == 2 ? 1 : f.blockSizes[IZ];
+    const uint32_t bz = f.blockSizes[IZ];
     const uint32_t ghostWidth = f.ghostWidth;
     const uint32_t nbTeams = f.nbTeams;
 
@@ -304,8 +508,8 @@ void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
     uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;   
 
     uint32_t nbcells_face_X = ghostWidth*by*bz;
-    uint32_t nbcells_face_Y = bx*ghostWidth*bz;
-    uint32_t nbcells_face_Z = ghostWidth*by*bz;
+    uint32_t nbcells_face_Y = f.bx_g*ghostWidth*bz;
+    uint32_t nbcells_face_Z = (ndim==2) ? 0 : f.bx_g*f.by_g*ghostWidth;
     uint32_t nbCells = 2*max_n(nbcells_face_X, nbcells_face_Y, nbcells_face_Z);
 
     while (iOct < iOctNextGroup and iOct < nbOcts)
