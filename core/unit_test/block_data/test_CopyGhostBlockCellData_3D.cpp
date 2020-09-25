@@ -219,15 +219,38 @@ void run_test(int argc, char *argv[])
     double y = solver->amr_mesh->getY(iOct_global);
     double z = solver->amr_mesh->getZ(iOct_global);
     std::cout << "Octant location : x=" << x << " y=" << y << " z=" << z << "\n";
-    auto print_neighbor_status = [&]( FACE_ID face)
+    auto print_neighbor_status = [&]( int x, int y, int z)
     { 
+      constexpr uint8_t iface_from_pos[3][3][3] = {
+                            {{ 1, 3, 2 },
+                             { 1, 5, 2 },
+                             { 3, 4, 4 }},
+                            {{ 5, 3, 6 },
+                             { 1, 0, 2 },
+                             { 7, 4, 8 }},
+                            {{ 5, 11, 6 },
+                             { 9, 6, 10 },
+                             { 7, 12, 8 }}};
+      constexpr uint8_t codim_from_pos[3][3][3] = {
+                            {{ 3, 2, 3 },
+                             { 2, 1, 2 },
+                             { 3, 2, 3 }},
+                            {{ 2, 1, 2 },
+                             { 1, 0, 1 },
+                             { 2, 1, 2 }},
+                            {{ 3, 2, 3 },
+                             { 2, 1, 2 },
+                             { 3, 2, 3 }}};
+
+      int iface = iface_from_pos[z][y][x];
+      int codim = codim_from_pos[z][y][x];
+
       std::vector<uint32_t> iOct_neighbors;
       std::vector<bool> isghost_neighbors;
-      solver->amr_mesh->findNeighbours(iOct_global, face, 1, iOct_neighbors, isghost_neighbors);
-      std::cout << "has " << iOct_neighbors.size() << " neighbor(s) ";
+      solver->amr_mesh->findNeighbours(iOct_global, iface, codim, iOct_neighbors, isghost_neighbors);
       if (iOct_neighbors.size() == 0)
       {
-        std::cout << "(border)";
+        std::cout <<    "( nothing ) ";
       }
       else if(iOct_neighbors.size() == 1)
       {
@@ -235,23 +258,28 @@ void run_test(int argc, char *argv[])
                     solver->amr_mesh->getLevel(solver->amr_mesh->getGhostOctant(iOct_neighbors[0])) : 
                     solver->amr_mesh->getLevel(iOct_neighbors[0]);
         if ( solver->amr_mesh->getLevel(iOct_global) > neigh_level )
-          std::cout << "(bigger)";
+          std::cout << "( bigger  ) ";
         else
-          std::cout << "(same size)";
+          std::cout << "(same size) ";
       }
       else
-      {
-        std::cout << "(smaller) ";
-      }    
-      std::cout << std::endl;
+        std::cout << "( smaller ) ";  
     };
     std::cout << "Octant neighbors :" << std::endl;
-    std::cout << "  FACE_LEFT   "; print_neighbor_status(FACE_LEFT);
-    std::cout << "  FACE_RIGHT  "; print_neighbor_status(FACE_RIGHT);
-    std::cout << "  FACE_TOP    "; print_neighbor_status(FACE_TOP);
-    std::cout << "  FACE_BOTTOM "; print_neighbor_status(FACE_BOTTOM);
-    std::cout << "  FACE_FRONT  "; print_neighbor_status(FACE_FRONT);
-    std::cout << "  FACE_BACK   "; print_neighbor_status(FACE_REAR);
+    
+    for (uint32_t iz=0; iz<3; ++iz) 
+    {
+      for (uint32_t iy=0; iy<3; ++iy)
+      {
+        for (uint32_t ix=0; ix<3; ++ix)
+        {
+          print_neighbor_status( ix, iy, iz );
+        }
+        std::cout << std::endl;
+      }
+      std::cout << std::endl;
+    }
+    std::cout << std::endl;
 
     std::cout << "Printing U data from iOct = " << iOct_global << "\n";
     for (uint32_t iz=0; iz<bz; ++iz) 
@@ -445,8 +473,8 @@ void run_test(int argc, char *argv[])
         }
 
 
-    //show_octant_group(iOct1);
-    //show_octant_group(iOct2);
+    show_octant_group(iOct1);
+    show_octant_group(iOct2);
     show_octant_group(iOct3);
 
     // // chose an octant which should have a "same size" neighbor in all direction

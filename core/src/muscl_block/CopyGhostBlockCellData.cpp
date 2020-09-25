@@ -479,9 +479,6 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
     // constexpr uint8_t CODIM_EDGE = 2;
     // constexpr uint8_t CODIM_NODE = 3;   
     uint8_t pablo_codim = count_dims;
-
-    if(pablo_codim > 1) 
-        return CellData({0,pablo_codim+.33}); //TODO : fill other codimensions (edges+corners)
         
     if( cellPos[IX] < f.tree_min[IX] || cellPos[IX] > f.tree_max[IX]
      || cellPos[IY] < f.tree_min[IY] || cellPos[IY] > f.tree_max[IY]
@@ -493,6 +490,7 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
     // TODO : fill edges
     // table : relative neighbor position -> "iface" parameter for findNeighbors() ( in fact iface+1 )
     // From dyablo/core/test/pablo/pablo_iface_ids.cpp
+    // 2D is iface_from_pos[0][*][*]
     constexpr uint8_t iface_from_pos[3][3][3] = {
                             {{ 1, 3, 2 },
                              { 1, 5, 2 },
@@ -504,7 +502,8 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
                              { 9, 6, 10 },
                              { 7, 12, 8 }}};
 
-    uint8_t pablo_iface = iface_from_pos[neighbor[IZ]+1][neighbor[IY]+1][neighbor[IX]+1] - 1;
+    int neighbor_pos_z = (ndim==2) ? 0 : neighbor[IZ]+1;
+    uint8_t pablo_iface = iface_from_pos[neighbor_pos_z][neighbor[IY]+1][neighbor[IX]+1] - 1;
 
     std::vector<uint32_t> iOct_neighbors;
     std::vector<bool> isghost_neighbors;
