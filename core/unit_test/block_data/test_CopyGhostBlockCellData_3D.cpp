@@ -33,6 +33,7 @@
 
 #include "muscl_block/CopyInnerBlockCellData.h"
 #include "muscl_block/CopyFaceBlockCellData.h"
+#include "muscl_block/CopyGhostBlockCellData.h"
 #include "muscl_block/ConvertToPrimitivesHydroFunctor.h"
 
 using Device = Kokkos::DefaultExecutionSpace;
@@ -312,7 +313,7 @@ void run_test(int argc, char *argv[])
   std::cout << "==========================================";
   std::cout << "Testing CopyFaceBlockCellDataFunctor....\n";
   {
-    CopyFaceBlockCellDataFunctor::apply(solver->amr_mesh,
+    CopyGhostBlockCellDataFunctor::apply(solver->amr_mesh,
                                         configMap,
                                         params, 
                                         fm,
@@ -323,7 +324,19 @@ void run_test(int argc, char *argv[])
                                         solver->Ughost, 
                                         Ugroup, 
                                         iGroup,
-                                        Interface_flags);      
+                                        Interface_flags);   
+  // CopyFaceBlockCellDataFunctor::apply(solver->amr_mesh,
+  //                                       configMap,
+  //                                       params, 
+  //                                       fm,
+  //                                       blockSizes,
+  //                                       ghostWidth,
+  //                                       nbOctsPerGroup,
+  //                                       solver->U, 
+  //                                       solver->Ughost, 
+  //                                       Ugroup, 
+  //                                       iGroup,
+  //                                       Interface_flags);    
     
     using NEIGH_SIZE = dyablo::muscl_block::CopyFaceBlockCellDataFunctor::NEIGH_SIZE;
     NEIGH_SIZE LARGER = NEIGH_SIZE::NEIGH_IS_LARGER;
@@ -366,7 +379,7 @@ void run_test(int argc, char *argv[])
               real_t z_smaller = z - cellSize/4 + dz*(cellSize/2);
               expected += InitImplodeDataFunctor::value( params, iParams, x_smaller ,y_smaller ,z_smaller  )[IP];
             }
-        expected = expected/4; 
+        expected = expected/8; 
       }
       else
       {
@@ -394,9 +407,9 @@ void run_test(int argc, char *argv[])
     };
 
 
-    for(int ig=0; ig<ghostWidth; ig++)
-      for( int i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( int i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+    for( uint32_t ig=0; ig<ghostWidth; ig++)
+      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
         {
           check_cell(iOct1,ig,i1,i2);                 //Left
           check_cell(iOct1,bx+ghostWidth+ig,i1,i2);   //Right
@@ -406,9 +419,9 @@ void run_test(int argc, char *argv[])
           check_cell(iOct1,i1,i2,ig+ghostWidth+bz);   // back
         }
 
-    for(int ig=0; ig<ghostWidth; ig++)
-      for( int i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( int i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+    for( uint32_t ig=0; ig<ghostWidth; ig++)
+      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
         {
           check_cell(iOct2,ig,i1,i2);                       // Left
           check_cell(iOct2,bx+ghostWidth+ig,i1,i2,LARGER);  // Right
@@ -418,14 +431,14 @@ void run_test(int argc, char *argv[])
           check_cell(iOct2,i1,i2,ig+ghostWidth+bz,LARGER);  // Back
         }
 
-    //TODO check smaller
-    for(int ig=0; ig<ghostWidth; ig++)
-      for( int i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( int i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+    //TODO check border
+    for( uint32_t ig=0; ig<ghostWidth; ig++)
+      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
         {
           check_cell(iOct3,ig,i1,i2, SMALLER);       // Left
           check_cell(iOct3,bx+ghostWidth+ig,i1,i2);  // Right
-          //check_cell(iOct3,i1,ig,i2, SMALLER);     // Bottom (print up)
+          check_cell(iOct3,i1,ig,i2, SMALLER);     // Bottom (print up)
           check_cell(iOct3,i1,ig+ghostWidth+by,i2);  // Top (print down)
           //check_cell(iOct3,i1,i2,ig);              // front
           check_cell(iOct3,i1,i2,ig+ghostWidth+bz);  // back

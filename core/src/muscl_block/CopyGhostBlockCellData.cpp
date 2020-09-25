@@ -26,7 +26,16 @@ CopyGhostBlockCellDataFunctor::CopyGhostBlockCellDataFunctor(
   blockSizes[IZ] = (params.dimType == THREE_D) ? blockSizes[IZ] : 1;
   bx_g = blockSizes[IX] + 2 * ghostWidth;
   by_g = blockSizes[IY] + 2 * ghostWidth;
-  bz_g = (params.dimType == THREE_D) ? blockSizes[IZ] + 2 * ghostWidth : 1;;
+  bz_g = (params.dimType == THREE_D) ? blockSizes[IZ] + 2 * ghostWidth : 1;
+
+  bitpit::darray3 bmin, bmax;
+  pmesh->getBoundingBox(bmin, bmax);
+  tree_min[IX] = bmin[IX];
+  tree_min[IY] = bmin[IY];
+  tree_min[IZ] = bmin[IZ];
+  tree_max[IX] = bmax[IX];
+  tree_max[IY] = bmax[IY];
+  tree_max[IZ] = bmax[IZ];
 
   // Gravity
   copy_gravity = (params.gravity_type & GRAVITY_FIELD);
@@ -208,13 +217,13 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
                 pos_in_neighbor_aux[current_dim] += f.blockSizes[current_dim];
             }
             // "Right" border : shift position inside neighbor to the "left"
-            else if( pos_in_neighbor_aux[current_dim] >= f.blockSizes[current_dim] )
+            else if( pos_in_neighbor_aux[current_dim] >= (int32_t)f.blockSizes[current_dim] )
             {
                 res.neighbor_pos[current_dim] = 1;
                 pos_in_neighbor_aux[current_dim] -= f.blockSizes[current_dim];
             }
             // pos_in_neighbor_aux should be inside neighbor domain
-            assert( pos_in_neighbor_aux[current_dim] >=0 && pos_in_neighbor_aux[current_dim] < f.blockSizes[current_dim] );
+            assert( pos_in_neighbor_aux[current_dim] >=0 && pos_in_neighbor_aux[current_dim] < (int32_t)f.blockSizes[current_dim] );
         }
         
         // Cast from signed to unsigned : pos_in_neighbor_aux should be inside domain (see assert above)
@@ -223,6 +232,10 @@ get_pos_t get_pos( const Functor& f, Functor::index_t index )
             static_cast<uint32_t>(pos_in_neighbor_aux[IY]),
             static_cast<uint32_t>(pos_in_neighbor_aux[IZ])
         };
+
+        assert( res.pos_in_local[IX] == res.neighbor_pos[IX]*(int32_t)f.blockSizes[IX] + (int32_t)res.pos_in_neighbor[IX] );
+        assert( res.pos_in_local[IY] == res.neighbor_pos[IY]*(int32_t)f.blockSizes[IY] + (int32_t)res.pos_in_neighbor[IY] );
+        assert( res.pos_in_local[IZ] == res.neighbor_pos[IZ]*(int32_t)f.blockSizes[IZ] + (int32_t)res.pos_in_neighbor[IZ] );
     } 
     else 
         // Cell outside of current border : skip
@@ -368,45 +381,60 @@ template < int ndim, DIR_ID dir >
 CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t pos_in_local)
 {
     //TODO : boundary conditions for corners
+    //(maybe just change bc_min/max according to position of octant?)
 
     // normal momentum sign
-    real_t sign[3] = {1,1,1};
+    real_t sign[3] = {1.0,1.0,1.0};
 
-    BoundaryConditionType bt_min[3], bt_max[3];
-    bt_min[IX] = f.params.boundary_type_xmin;
-    bt_max[IX] = f.params.boundary_type_xmax;
-    bt_min[IY] = f.params.boundary_type_ymin;
-    bt_max[IY] = f.params.boundary_type_ymax;
-    bt_min[IZ] = f.params.boundary_type_zmin;
-    bt_max[IZ] = f.params.boundary_type_zmax;
+    coord_g_t coord_in = {  pos_in_local[IX],
+                            pos_in_local[IY],
+                            pos_in_local[IZ]};
 
-    ComponentIndex3D dim_ghost = (dir == DIR_X) ? IX : ( (dir == DIR_Y) ? IY : IZ ) ;
-
-    bool is_face_left = pos_in_local[dim_ghost] < 0;
-    bool is_face_right = pos_in_local[dim_ghost] >= f.blockSizes[dim_ghost];
+    BoundaryConditionType bc_min[3], bc_max[3];
+    bc_min[IX] = f.params.boundary_type_xmin;
+    bc_max[IX] = f.params.boundary_type_xmax;
+    bc_min[IY] = f.params.boundary_type_ymin;
+    bc_max[IY] = f.params.boundary_type_ymax;
+    bc_min[IZ] = f.params.boundary_type_zmin;
+    bc_max[IZ] = f.params.boundary_type_zmax;
 
     // absorbing border : we just copy/mirror data 
-    // from the last inner cells into ghost cell
-    if ( bt_min[dim_ghost] == BC_ABSORBING && is_face_left ) 
-        pos_in_local[dim_ghost] = 0;
-    if ( bt_max[dim_ghost] == BC_ABSORBING && is_face_right ) 
-        pos_in_local[dim_ghost] = f.blockSizes[dim_ghost]-1;
+    // from the last inner cells into ghost cells
+    for( ComponentIndex3D current_dim : {IX, IY, IZ} )
+    {
+        if(     bc_min[current_dim] == BC_ABSORBING 
+                && pos_in_local[current_dim] < 0)
+        { // Left border
+            coord_in[current_dim] = 0;
+        }
+        else if(bc_max[current_dim] == BC_ABSORBING 
+                && pos_in_local[current_dim] >= (int32_t)f.blockSizes[current_dim])
+        { // Right border
+            coord_in[current_dim] = f.blockSizes[current_dim]-1;
+        }
+    }
 
     // reflecting border : we just copy/mirror data 
     // from inner cells into ghost cells, and invert
     // normal momentum
-    if ( bt_min[dim_ghost] == BC_REFLECTING && is_face_left ) 
+    for( ComponentIndex3D current_dim : {IX, IY, IZ} )
     {
-        pos_in_local[dim_ghost] = f.ghostWidth - 1 - pos_in_local[dim_ghost];
-        sign[dim_ghost] = -1;
+        if(bc_min[current_dim] == BC_REFLECTING 
+            && pos_in_local[current_dim] < 0)
+        {
+            coord_in[current_dim] = f.ghostWidth - 1 - pos_in_local[current_dim];
+            sign[current_dim] = -1.0;
+        }
+        else if(bc_max[current_dim] == BC_REFLECTING 
+                && pos_in_local[current_dim] >= (int32_t)f.blockSizes[current_dim])
+        {
+            coord_in[current_dim] = 2 * f.blockSizes[current_dim] + f.ghostWidth - 1 - pos_in_local[current_dim];
+            sign[current_dim] = -1.0;
+        }
     }
-    if ( bt_max[dim_ghost] == BC_REFLECTING && is_face_right ) 
-    {
-        pos_in_local[dim_ghost] =  2 * f.blockSizes[dim_ghost] + f.ghostWidth - 1 - pos_in_local[dim_ghost];
-        sign[dim_ghost] = -1;
-    }
-
-    uint32_t index = coord_g_to_index<ndim>( pos_in_local, f.blockSizes, f.ghostWidth );
+    
+    // assume inner cells have already been copied 
+    uint32_t index = coord_g_to_index<ndim>( coord_in, f.blockSizes, f.ghostWidth );
     CellData res;
     res[ID] = f.Ugroup(index, f.fm[ID], iOct_local);
     res[IP] = f.Ugroup(index, f.fm[IP], iOct_local);
@@ -419,6 +447,7 @@ CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t 
     //     Ugroup(index_cur, fm[IGX], iOct_local) = Ugroup(index, fm[IGX], iOct_local);
     //     Ugroup(index_cur, fm[IGY], iOct_local) = Ugroup(index, fm[IGY], iOct_local);
     // } // end if copy
+
     return res;
 }
 
@@ -446,18 +475,19 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
     count_dims += std::abs(neighbor[IY]);
     count_dims += std::abs(neighbor[IZ]);
     
-    constexpr uint8_t CODIM_FACE = 1;
-    constexpr uint8_t CODIM_EDGE = 2;
-    constexpr uint8_t CODIM_NODE = 3;   
+    // constexpr uint8_t CODIM_FACE = 1;
+    // constexpr uint8_t CODIM_EDGE = 2;
+    // constexpr uint8_t CODIM_NODE = 3;   
     uint8_t pablo_codim = count_dims;
 
-    if(pablo_codim != 1) return CellData({0,3.33}); //TODO : fill other codimensions (edges+corners)
+    if(pablo_codim != 1) 
+        return CellData({0,3.33}); //TODO : fill other codimensions (edges+corners)
     // GLITCHY : is f.params.xmin actually correlated to the octree coordinates?
-    if( cellPos[IX] < f.params.xmin || cellPos[IX] > f.params.xmax
-     || cellPos[IY] < f.params.ymin || cellPos[IY] > f.params.ymax
-     || (ndim == 2 && (cellPos[IZ] < f.params.zmin || cellPos[IZ] > f.params.zmax) ) )
+    if( cellPos[IX] < f.tree_min[IX] || cellPos[IX] > f.tree_max[IX]
+     || cellPos[IY] < f.tree_min[IY] || cellPos[IY] > f.tree_max[IY]
+     || (ndim == 3 && (cellPos[IZ] < f.tree_min[IZ] || cellPos[IZ] > f.tree_max[IZ]) ) )
     {
-        return get_cell_data_border<ndim, dir>(f, iOct_global, pos_in_local);
+        return get_cell_data_border<ndim, dir>(f, iOct_local, pos_in_local);
     }
     
     // TODO : fill edges
@@ -547,11 +577,10 @@ void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
 
     const uint32_t iGroup = f.iGroup;
     const uint32_t nbOctsPerGroup = f.nbOctsPerGroup;
-    const uint32_t bx = f.blockSizes[IX];
+    //const uint32_t bx = f.blockSizes[IX];
     const uint32_t by = f.blockSizes[IY];
     const uint32_t bz = f.blockSizes[IZ];
     const uint32_t ghostWidth = f.ghostWidth;
-    const uint32_t nbTeams = f.nbTeams;
 
     // iOct must span the range [iGroup*nbOctsPerGroup , (iGroup+1)*nbOctsPerGroup [
     uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
@@ -584,19 +613,14 @@ void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
         }); // end TeamVectorRange
       
       // increase current octant location both in U and Ugroup
-      iOct += nbTeams;
-      iOct_g += nbTeams;
+      iOct += f.nbTeams;
+      iOct_g += f.nbTeams;
 
     } // end while iOct inside current group of octants
 
   } // functor<ndim>()
 
 } //namespace
-
-// namespace dyablo
-// {
-// namespace muscl_block
-// {
 
 void CopyGhostBlockCellDataFunctor::operator()(team_policy_t::member_type member) const
 {

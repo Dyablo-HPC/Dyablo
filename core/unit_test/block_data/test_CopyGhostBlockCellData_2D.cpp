@@ -273,7 +273,21 @@ void run_test(int argc, char *argv[])
     
     show_octant_group(iOct1);
     show_octant_group(iOct2);
-    show_octant_group(iOct3);   
+    show_octant_group(iOct3);  
+
+    // CopyFaceBlockCellDataFunctor::apply(solver->amr_mesh,
+    //                                     configMap,
+    //                                     params, 
+    //                                     fm,
+    //                                     blockSizes,
+    //                                     ghostWidth,
+    //                                     nbOctsPerGroup,
+    //                                     solver->U, 
+    //                                     solver->Ughost, 
+    //                                     Ugroup, 
+    //                                     iGroup,
+    //                                     Interface_flags); 
+    //show_octant_group(iOct3);
     
     using NEIGH_SIZE = dyablo::muscl_block::CopyFaceBlockCellDataFunctor::NEIGH_SIZE;
     NEIGH_SIZE LARGER = NEIGH_SIZE::NEIGH_IS_LARGER;
