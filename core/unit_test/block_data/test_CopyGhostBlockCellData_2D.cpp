@@ -33,6 +33,7 @@
 
 #include "muscl_block/CopyInnerBlockCellData.h"
 #include "muscl_block/CopyFaceBlockCellData.h"
+#include "muscl_block/CopyCornerBlockCellData.h"
 #include "muscl_block/CopyGhostBlockCellData.h"
 #include "muscl_block/ConvertToPrimitivesHydroFunctor.h"
 
@@ -286,8 +287,20 @@ void run_test(int argc, char *argv[])
     //                                     solver->Ughost, 
     //                                     Ugroup, 
     //                                     iGroup,
-    //                                     Interface_flags); 
-    //show_octant_group(iOct3);
+    //                                     Interface_flags);
+    // CopyCornerBlockCellDataFunctor::apply(solver->amr_mesh,
+    //                                     configMap,
+    //                                     params, 
+    //                                     fm,
+    //                                     blockSizes,
+    //                                     ghostWidth,
+    //                                     nbOctsPerGroup,
+    //                                     solver->U, 
+    //                                     solver->Ughost, 
+    //                                     Ugroup, 
+    //                                     iGroup,
+    //                                     Interface_flags);
+    // show_octant_group(iOct1);
     
     using NEIGH_SIZE = dyablo::muscl_block::CopyFaceBlockCellDataFunctor::NEIGH_SIZE;
     NEIGH_SIZE LARGER = NEIGH_SIZE::NEIGH_IS_LARGER;
