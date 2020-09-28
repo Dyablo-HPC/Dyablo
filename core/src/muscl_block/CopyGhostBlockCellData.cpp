@@ -451,6 +451,109 @@ CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t 
     return res;
 }
 
+// table : relative neighbor position -> "iface" parameter for findNeighbors() ( in fact iface+1 )
+// From dyablo/core/test/pablo/pablo_iface_ids.cpp
+// 2D is iface_from_pos[0][*][*]
+constexpr uint8_t iface_from_pos[3][3][3] = {
+                        {{ 1, 3, 2 },
+                            { 1, 5, 2 },
+                            { 3, 4, 4 }},
+                        {{ 5, 3, 6 },
+                            { 1, 0, 2 },
+                            { 7, 4, 8 }},
+                        {{ 5, 11, 6 },
+                            { 9, 6, 10 },
+                            { 7, 12, 8 }}};
+constexpr uint8_t CODIM_NODE = 3;
+constexpr uint8_t CODIM_EDGE = 2;
+constexpr uint8_t CODIM_FACE = 1;
+
+/** 
+ * When neighbor is larger, it is returned in only one `findNeighbours()` request
+ * Sometimes `findNeighbours()` edge/node returns 0 neighbors because the only neighbor has already been returned by findNeighbour
+ * on a lower codimension request. In this case, actual edge/node neighbor has to be searched in lower codimention neighbor
+ **/
+template < int ndim >
+void fix_missing_corner_neighbor( const Functor& f, uint32_t iOct_global, const coord_g_t& neighbor, const real_t cellPos[3], std::vector<uint32_t>& res_iOct_neighbors, std::vector<bool>& res_isghost_neighbors)
+{
+    /// Check if position `cellPos` is inside neighbor designated by search_codim and search_iface
+    /// @returns true if cell is inside and sets res_iOct_neighbors and res_isGhost_neighbors accordingly, false otherwise
+    auto check_neighbor = [&](uint8_t search_codim, uint8_t search_iface)
+    {   
+        std::vector<uint32_t> iOct_neighbors;
+        std::vector<bool> isghost_neighbors;
+
+        f.pmesh->findNeighbours(iOct_global, search_iface, search_codim, iOct_neighbors, isghost_neighbors);
+        if( iOct_neighbors.size() == 1 ) // Looking only for bigger neighbors
+        {
+            // TODO : check for ghosts
+            bitpit::darray3 neigh_min = f.pmesh->getCoordinates(iOct_neighbors[0]);
+            real_t oct_size = f.pmesh->getSize(iOct_neighbors[0]);
+            bitpit::darray3 neigh_max = {
+                    neigh_min[IX] + oct_size,
+                    neigh_min[IY] + oct_size,
+                    neigh_min[IZ] + oct_size
+            };
+
+            if( neigh_min[IX] < cellPos[IX] && cellPos[IX] < neigh_max[IX] 
+            &&  neigh_min[IY] < cellPos[IY] && cellPos[IY] < neigh_max[IY]
+            && ((ndim==2) || (neigh_min[IZ] < cellPos[IZ] && cellPos[IZ] < neigh_max[IZ])) )
+            {
+                res_iOct_neighbors = iOct_neighbors;
+                res_isghost_neighbors = isghost_neighbors;
+                return true;
+            }
+        }
+        return false;        
+    };
+
+    // Determine neighbor codimension (node/edge/face)
+    int codim = 0;
+    codim += std::abs(neighbor[IX]);
+    codim += std::abs(neighbor[IY]);
+    codim += std::abs(neighbor[IZ]);
+
+    if(ndim == 2)
+    {
+        assert( codim == CODIM_EDGE ); // In 2D, only edges can have this issue
+        // Search both faces connected to edge:
+        uint8_t search_codim = CODIM_FACE; 
+        uint8_t search_iface_x = iface_from_pos[0][1][neighbor[IX]+1]-1;
+        if( check_neighbor(search_codim, search_iface_x) ) return;
+        uint8_t search_iface_y = iface_from_pos[0][neighbor[IY]+1][1]-1;
+        if( check_neighbor(search_codim, search_iface_y) ) return;
+        assert(false); // Failed to find neighbor...
+    }
+    else 
+    {
+        assert( codim == CODIM_NODE || codim == CODIM_EDGE ); // In 3D, edges and node can have this issue
+        
+        if(codim == CODIM_NODE) // search direction is a node (corner)
+        {
+            // Search the 3 edges connected to the node
+            for(int i=0; i<3; i++)
+            {
+                uint8_t search_neighbor[3] = {(uint8_t)(neighbor[IX]+1), (uint8_t)(neighbor[IY]+1), (uint8_t)(neighbor[IZ]+1)};
+                search_neighbor[i] = 1; // Search edges that have 2 coordinate in common
+                uint8_t search_iface = iface_from_pos[search_neighbor[IZ]][search_neighbor[IY]][search_neighbor[IX]]-1;
+                if( check_neighbor(CODIM_EDGE, search_iface) ) return;
+            }
+        }
+        // Search connected faces
+        for(int i=0; i<3; i++)
+        {
+            uint8_t search_neighbor[3] = {1,1,1};
+            search_neighbor[i] = neighbor[i]+1; // Search faces that have 1 coordinate in common
+            if( search_neighbor[IX] != 1 || search_neighbor[IY] != 1 || search_neighbor[IZ] != 1 ) // Only 2 faces when initially edge (0,0,0 not a neighbor)
+            {
+                uint8_t search_iface = iface_from_pos[search_neighbor[IZ]][search_neighbor[IY]][search_neighbor[IX]]-1;
+                if( check_neighbor(CODIM_FACE, search_iface) ) return;
+            }
+        }
+        assert(false); // Failed to find neighbor...
+    }     
+}
+
 template < int ndim, DIR_ID dir >
 CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbor, coord_t pos_in_neighbor, coord_g_t pos_in_local )
 {
@@ -474,10 +577,7 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
     count_dims += std::abs(neighbor[IX]);
     count_dims += std::abs(neighbor[IY]);
     count_dims += std::abs(neighbor[IZ]);
-    
-    // constexpr uint8_t CODIM_FACE = 1;
-    // constexpr uint8_t CODIM_EDGE = 2;
-    // constexpr uint8_t CODIM_NODE = 3;   
+   
     uint8_t pablo_codim = count_dims;
         
     if( cellPos[IX] < f.tree_min[IX] || cellPos[IX] > f.tree_max[IX]
@@ -485,22 +585,7 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
      || (ndim == 3 && (cellPos[IZ] < f.tree_min[IZ] || cellPos[IZ] > f.tree_max[IZ]) ) )
     {
         return get_cell_data_border<ndim, dir>(f, iOct_local, pos_in_local);
-    }
-    
-    // TODO : fill edges
-    // table : relative neighbor position -> "iface" parameter for findNeighbors() ( in fact iface+1 )
-    // From dyablo/core/test/pablo/pablo_iface_ids.cpp
-    // 2D is iface_from_pos[0][*][*]
-    constexpr uint8_t iface_from_pos[3][3][3] = {
-                            {{ 1, 3, 2 },
-                             { 1, 5, 2 },
-                             { 3, 4, 4 }},
-                            {{ 5, 3, 6 },
-                             { 1, 0, 2 },
-                             { 7, 4, 8 }},
-                            {{ 5, 11, 6 },
-                             { 9, 6, 10 },
-                             { 7, 12, 8 }}};
+    }    
 
     int neighbor_pos_z = (ndim==2) ? 0 : neighbor[IZ]+1;
     uint8_t pablo_iface = iface_from_pos[neighbor_pos_z][neighbor[IY]+1][neighbor[IX]+1] - 1;
@@ -513,10 +598,10 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
 
     if(iOct_neighbors.size() == 0) 
     {
-        //TODO : find a solution when no neighbor ( probably when larger face neighbor is also edge/node neighbor )
-        return CellData({0,1.11});
+        fix_missing_corner_neighbor<ndim>(f, iOct_global, neighbor, cellPos, iOct_neighbors, isghost_neighbors);
     }
     
+    if(iOct_neighbors.size() == 0) return CellData({0,1.22});
     assert(iOct_neighbors.size() > 0); //Should have at least one neighbor (Boundaries already taken care of)
 
     // All neighbors are on same level as neighbor[0]
