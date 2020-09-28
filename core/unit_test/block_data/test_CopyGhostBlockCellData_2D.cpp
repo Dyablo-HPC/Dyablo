@@ -171,15 +171,14 @@ void run_test(int argc, char *argv[])
     double x = solver->amr_mesh->getX(iOct_global);
     double y = solver->amr_mesh->getY(iOct_global);
     std::cout << "Octant location : x=" << x << " y=" << y << "\n";
-    auto print_neighbor_status = [&]( FACE_ID face)
+    auto print_neighbor_status = [&]( int codim, int iface)
     { 
       std::vector<uint32_t> iOct_neighbors;
       std::vector<bool> isghost_neighbors;
-      solver->amr_mesh->findNeighbours(iOct_global, face, 1, iOct_neighbors, isghost_neighbors);
-      std::cout << "has " << iOct_neighbors.size() << " neighbor(s) : ";
+      solver->amr_mesh->findNeighbours(iOct_global, iface, codim, iOct_neighbors, isghost_neighbors);
       if (iOct_neighbors.size() == 0)
       {
-        std::cout << "(border)";
+        std::cout << "( no neigh)";
       }
       else if(iOct_neighbors.size() == 1)
       {
@@ -187,21 +186,25 @@ void run_test(int argc, char *argv[])
                     solver->amr_mesh->getLevel(solver->amr_mesh->getGhostOctant(iOct_neighbors[0])) : 
                     solver->amr_mesh->getLevel(iOct_neighbors[0]);
         if ( solver->amr_mesh->getLevel(iOct_global) > neigh_level )
-          std::cout << iOct_neighbors[0] << " (bigger)";
+          std::cout << "( bigger  )";
         else
-          std::cout << iOct_neighbors[0] << " (same size)";
+          std::cout << "(same size)";
       }
       else
       {
-        std::cout << iOct_neighbors[0] << " " << iOct_neighbors[1] <<  " (smaller) ";
+        std::cout << "( smaller )";
       }    
-      std::cout << std::endl;
     };
     std::cout << "Octant neighbors :" << std::endl;
-    std::cout << "  FACE_LEFT   "; print_neighbor_status(FACE_LEFT);
-    std::cout << "  FACE_RIGHT  "; print_neighbor_status(FACE_RIGHT);
-    std::cout << "  FACE_TOP    "; print_neighbor_status(FACE_TOP);
-    std::cout << "  FACE_BOTTOM "; print_neighbor_status(FACE_BOTTOM);
+    print_neighbor_status(2,0) ; print_neighbor_status(1,2) ; print_neighbor_status(2,1); std::cout << std::endl;
+    print_neighbor_status(1,0) ; std::cout << "(         )"; print_neighbor_status(1,1); std::cout << std::endl;
+    print_neighbor_status(2,2) ; print_neighbor_status(1,3) ; print_neighbor_status(2,3); std::cout << std::endl;
+    
+
+    // std::cout << "  FACE_LEFT   "; print_neighbor_status(FACE_LEFT);
+    // std::cout << "  FACE_RIGHT  "; print_neighbor_status(FACE_RIGHT);
+    // std::cout << "  FACE_TOP    "; print_neighbor_status(FACE_TOP);
+    // std::cout << "  FACE_BOTTOM "; print_neighbor_status(FACE_BOTTOM);
 
     std::cout << "Printing U data from iOct = " << iOct_global << "\n";
     for (uint32_t iz=0; iz<bz; ++iz) 
@@ -304,6 +307,7 @@ void run_test(int argc, char *argv[])
     
     using NEIGH_SIZE = dyablo::muscl_block::CopyFaceBlockCellDataFunctor::NEIGH_SIZE;
     NEIGH_SIZE LARGER = NEIGH_SIZE::NEIGH_IS_LARGER;
+    NEIGH_SIZE SMALLER = NEIGH_SIZE::NEIGH_IS_SMALLER;
     // Fetch values from initial conditions and compare to actual value 
     auto check_cell = [&](uint32_t iOct_local, uint32_t ix, uint32_t iy,  NEIGH_SIZE neighbor_size = NEIGH_SIZE::NEIGH_IS_SAME_SIZE )
     { 
@@ -330,6 +334,19 @@ void run_test(int argc, char *argv[])
         //             "(" << ix_larger << "," << iy_larger << ") = "
         //             "(" << x_larger << "," << y_larger << "," << z << ") :" << std::endl;
       }
+      else if( neighbor_size == SMALLER )
+      {
+        expected = 0;        
+        for(int dy=0; dy<2; dy++)
+          for(int dx=0; dx<2; dx++)
+          {
+            real_t x_smaller = x - cellSize/4 + dx*(cellSize/2);
+            real_t y_smaller = y - cellSize/4 + dy*(cellSize/2);
+            real_t z_smaller = 0;
+            expected += InitImplodeDataFunctor::value( params, iParams, x_smaller ,y_smaller ,z_smaller  )[IP];
+          }
+        expected = expected/4; 
+      }
       else
       {
         expected = InitImplodeDataFunctor::value( params, iParams, x,y,z )[IP];
@@ -353,66 +370,99 @@ void run_test(int argc, char *argv[])
       //// ---------------------- Debug prints ------------------------
     };
 
-    // chose an octant which should have a "same size" neighbor in all direction
-    // Check top border
-    check_cell(iOct1,2,0); check_cell(iOct1,3,0); check_cell(iOct1,4,0); check_cell(iOct1,5,0);
-    check_cell(iOct1,2,1); check_cell(iOct1,3,1); check_cell(iOct1,4,1); check_cell(iOct1,5,1);
-    // Check left border
-    check_cell(iOct1,0,2); check_cell(iOct1,1,2);
-    check_cell(iOct1,0,3); check_cell(iOct1,1,3);
-    check_cell(iOct1,0,4); check_cell(iOct1,1,4);
-    check_cell(iOct1,0,5); check_cell(iOct1,1,5);
-    // Check right border
-    check_cell(iOct1,6,2); check_cell(iOct1,7,2);
-    check_cell(iOct1,6,3); check_cell(iOct1,7,3);
-    check_cell(iOct1,6,4); check_cell(iOct1,7,4);
-    check_cell(iOct1,6,5); check_cell(iOct1,7,5);
-    // Check bottom border
-    check_cell(iOct1,2,6); check_cell(iOct1,3,6); check_cell(iOct1,4,6); check_cell(iOct1,5,6);
-    check_cell(iOct1,2,7); check_cell(iOct1,3,7); check_cell(iOct1,4,7); check_cell(iOct1,5,7);
-    
+    uint32_t iOct = iOct1; // chose an octant which should have a "same size" neighbor in all direction
+    uint32_t blocksize = 4;
+    for( uint32_t i1=0; i1<blocksize; i1++ )
+      for( uint32_t ig=0; ig<ghostWidth; ig++ )
+      {
+        // Check Bottom border (print top)
+        check_cell(iOct,ghostWidth+i1,ig);
+        // Check Top border (print bottom)
+        check_cell(iOct,ghostWidth+i1,ig+blocksize+ghostWidth);
+        // Check Left border
+        check_cell(iOct,ig,ghostWidth+i1);
+        // Check Right
+        check_cell(iOct,ig+blocksize+ghostWidth,ghostWidth+i1);
+      }
+
+    for( uint32_t ig1=0; ig1<ghostWidth; ig1++ )
+      for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+      {
+        //Check Bottom Left
+        check_cell(iOct,ig1,ig2);
+        //Check Bottom Right
+        check_cell(iOct,ig1+blocksize+ghostWidth,ig2);
+        //Check Upper Left
+        check_cell(iOct,ig1,ig2+blocksize+ghostWidth);
+        //Check Upper Right
+        check_cell(iOct,ig1+blocksize+ghostWidth,ig2+blocksize+ghostWidth, LARGER);
+      }
+
     // chose an octant which should have at least
     // a "larger size" neighbor in one direction
-    // Check top border
-    check_cell(iOct2,2,0); check_cell(iOct2,3,0); check_cell(iOct2,4,0); check_cell(iOct2,5,0);
-    check_cell(iOct2,2,1); check_cell(iOct2,3,1); check_cell(iOct2,4,1); check_cell(iOct2,5,1);
-    // Check left border
-    check_cell(iOct2,0,2); check_cell(iOct2,1,2);
-    check_cell(iOct2,0,3); check_cell(iOct2,1,3);
-    check_cell(iOct2,0,4); check_cell(iOct2,1,4);
-    check_cell(iOct2,0,5); check_cell(iOct2,1,5);
-    // // Check right border
-    check_cell(iOct2,6,2,LARGER); check_cell(iOct2,7,2,LARGER);
-    check_cell(iOct2,6,3,LARGER); check_cell(iOct2,7,3,LARGER);
-    check_cell(iOct2,6,4,LARGER); check_cell(iOct2,7,4,LARGER);
-    check_cell(iOct2,6,5,LARGER); check_cell(iOct2,7,5,LARGER);
-    // Check bottom border
-    check_cell(iOct2,2,6,LARGER); check_cell(iOct2,3,6,LARGER); check_cell(iOct2,4,6,LARGER); check_cell(iOct2,5,6,LARGER);
-    check_cell(iOct2,2,7,LARGER); check_cell(iOct2,3,7,LARGER); check_cell(iOct2,4,7,LARGER); check_cell(iOct2,5,7,LARGER);
+    iOct = iOct2;
+    for( uint32_t i1=0; i1<blocksize; i1++ )
+      for( uint32_t ig=0; ig<ghostWidth; ig++ )
+      {
+        // Check Bottom border (print top)
+        check_cell(iOct,ghostWidth+i1,ig);
+        // Check Top border (print bottom)
+        check_cell(iOct,ghostWidth+i1,ig+blocksize+ghostWidth,LARGER);
+        // Check Left border
+        check_cell(iOct,ig,ghostWidth+i1);
+        // Check Right
+        check_cell(iOct,ig+blocksize+ghostWidth,ghostWidth+i1,LARGER);
+      }
+
+    for( uint32_t ig1=0; ig1<ghostWidth; ig1++ )
+      for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+      {
+        //Check Bottom Left
+        check_cell(iOct,ig1,ig2);
+        //Check Bottom Right
+        check_cell(iOct,ig1+blocksize+ghostWidth,ig2,LARGER);
+        //Check Upper Left
+        check_cell(iOct,ig1,ig2+blocksize+ghostWidth,LARGER);
+        //Check Upper Right
+        check_cell(iOct,ig1+blocksize+ghostWidth,ig2+blocksize+ghostWidth,LARGER);
+      }
 
     // chose an octant which should have at least
     // an interface with "smaller size" neighbor in one direction and a periodic boundary
-    // Check top border
-    check_cell(iOct3,2,0); check_cell(iOct3,3,0); check_cell(iOct3,4,0); check_cell(iOct3,5,0);
-    check_cell(iOct3,2,1); check_cell(iOct3,3,1); check_cell(iOct3,4,1); check_cell(iOct3,5,1);
-    // Check left border
-    check_cell(iOct3,0,2); check_cell(iOct3,1,2);
-    check_cell(iOct3,0,3); check_cell(iOct3,1,3);
-    check_cell(iOct3,0,4); check_cell(iOct3,1,4);
-    check_cell(iOct3,0,5); check_cell(iOct3,1,5);
-    // Check bottom border
-    check_cell(iOct3,2,6); check_cell(iOct3,3,6); check_cell(iOct3,4,6); check_cell(iOct3,5,6);
-    check_cell(iOct3,2,7); check_cell(iOct3,3,7); check_cell(iOct3,4,7); check_cell(iOct3,5,7);
-    // right border (BC_ABSORBING)
-    BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 2, fm[IP], iOct3), 
-                      Ugroup(5 + bx_g * 2, fm[IP], iOct3), 0.1);
-    BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 3, fm[IP], iOct3), 
-                      Ugroup(5 + bx_g * 3, fm[IP], iOct3), 0.1);
-    BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 4, fm[IP], iOct3), 
-                      Ugroup(5 + bx_g * 4, fm[IP], iOct3), 0.1);
-    BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 5, fm[IP], iOct3), 
-                      Ugroup(5 + bx_g * 5, fm[IP], iOct3), 0.1);
+    iOct = iOct3; // chose an octant which should have a "same size" neighbor in all direction
+    for( uint32_t i1=0; i1<blocksize; i1++ )
+      for( uint32_t ig=0; ig<ghostWidth; ig++ )
+      {
+        // Check Bottom border (print top)
+        check_cell(iOct,ghostWidth+i1,ig);
+        // Check Top border (print bottom)
+        check_cell(iOct,ghostWidth+i1,ig+blocksize+ghostWidth);
+        // Check Left border
+        check_cell(iOct,ig,ghostWidth+i1, SMALLER);
+        // Check Right
+        // (border) check_cell(iOct,ig+blocksize+ghostWidth,ghostWidth+i1);
+      }
 
+    for( uint32_t ig1=0; ig1<ghostWidth; ig1++ )
+      for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+      {
+        //Check Bottom Left
+        check_cell(iOct,ig1,ig2);
+        //Check Bottom Right
+        // (border) check_cell(iOct,ig1+blocksize+ghostWidth,ig2);
+        //Check Upper Left
+        check_cell(iOct,ig1,ig2+blocksize+ghostWidth);
+        //Check Upper Right
+        // (border) check_cell(iOct,ig1+blocksize+ghostWidth,ig2+blocksize+ghostWidth);
+      }
+
+    //Check (full) right border cells
+    for( uint32_t i1=0; i1<blocksize+2*ghostWidth; i1++ )
+      for( uint32_t ig=0; ig<ghostWidth; ig++ )
+    {
+      BOOST_CHECK_CLOSE(Ugroup(ghostWidth+blocksize+ig + (blocksize+2*ghostWidth)*i1, fm[IP], iOct), 
+                        Ugroup(ghostWidth+blocksize-1  + (blocksize+2*ghostWidth)*i1, fm[IP], iOct), 0.001);
+    }    
       
   } // end testing CopyFaceBlockCellDataFunctor
 

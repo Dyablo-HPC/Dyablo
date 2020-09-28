@@ -160,54 +160,6 @@ void run_test(int argc, char *argv[])
   // save solution, just for cross-checking
   solver->save_solution();
 
-  std::cout << " Search !!!!!!!!!!!!!!!!!!!!! " << std::endl;
-  for( uint32_t iOct_local = 0; iOct_local<nbOctsPerGroup; iOct_local++ )
-  {
-    uint32_t iOct_global = iOct_local + iGroup * nbOctsPerGroup;
-    int bigger_count = 0;
-    int smaller_count = 0;
-    int same_count = 0;
-    int border_count = 0;
-    for(int face=0; face<6; face++)
-    {
-      std::vector<uint32_t> iOct_neighbors;
-      std::vector<bool> isghost_neighbors;
-      solver->amr_mesh->findNeighbours(iOct_global, face, 1, iOct_neighbors, isghost_neighbors);
-      if (iOct_neighbors.size() == 0)
-      {
-        border_count++;
-        //std::cout << "(border)";
-      }
-      else if(iOct_neighbors.size() == 1)
-      {
-        uint32_t neigh_level = isghost_neighbors[0] ? 
-                    solver->amr_mesh->getLevel(solver->amr_mesh->getGhostOctant(iOct_neighbors[0])) : 
-                    solver->amr_mesh->getLevel(iOct_neighbors[0]);
-        if ( solver->amr_mesh->getLevel(iOct_global) > neigh_level )
-        {
-          bigger_count++;
-          //std::cout << "(bigger)";
-        }
-        else
-        {
-          same_count++;
-          //std::cout << "(same size)";
-        }
-      }
-      else
-      {
-        smaller_count++;
-        //std::cout << "(smaller) ";
-      }
-    }
-    if( same_count == 6 )
-      std::cout << " Found samesize " << iOct_local << std::endl;
-    if( smaller_count >=2 && border_count>0 )
-      std::cout << " Found smaller " << iOct_local << std::endl;
-    if( bigger_count >=2 && border_count==0 )
-      std::cout << " Found bigger " << iOct_local << std::endl;
-  }
-
   // Define print functions as lambdas
   // Print info about original local (iGroup set in main()) octant
   auto show_octant = [&](uint32_t iOct_local){  
@@ -242,7 +194,7 @@ void run_test(int argc, char *argv[])
                              { 2, 1, 2 },
                              { 3, 2, 3 }}};
 
-      int iface = iface_from_pos[z][y][x];
+      int iface = iface_from_pos[z][y][x]-1;
       int codim = codim_from_pos[z][y][x];
 
       std::vector<uint32_t> iOct_neighbors;
@@ -434,110 +386,181 @@ void run_test(int argc, char *argv[])
       //// ---------------------- Debug prints ------------------------
     };
 
+    { // Test values for iOct1
+      uint32_t iOct = iOct1;
 
-    for( uint32_t ig=0; ig<ghostWidth; ig++)
-      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
-        {
-          check_cell(iOct1,ig,i1,i2);                 //Left
-          check_cell(iOct1,bx+ghostWidth+ig,i1,i2);   //Right
-          check_cell(iOct1,i1,ig,i2);                 // Bottom (print up)
-          check_cell(iOct1,i1,ig+ghostWidth+by,i2);   // Top (print down)
-          check_cell(iOct1,i1,i2,ig);                 // front 
-          check_cell(iOct1,i1,i2,ig+ghostWidth+bz);   // back
-        }
+      //Check faces
+      for( uint32_t ig=0; ig<ghostWidth; ig++)
+        for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        check_cell(iOct,ig,i1,i2);                 //Left
+        check_cell(iOct,bx+ghostWidth+ig,i1,i2);   //Right
+        check_cell(iOct,i1,ig,i2);                 // Bottom (print up)
+        check_cell(iOct,i1,ig+ghostWidth+by,i2);   // Top (print down)
+        check_cell(iOct,i1,i2,ig);                 // front 
+        check_cell(iOct,i1,i2,ig+ghostWidth+bz);   // back
+      }
+      //Check edges
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        //Edges in X direction
+        check_cell( iOct, i2, ig1, ig2 );
+        check_cell( iOct, i2, ig1+bx+ghostWidth, ig2 );
+        check_cell( iOct, i2, ig1, ig2+bx+ghostWidth );
+        check_cell( iOct, i2, ig1+bx+ghostWidth, ig2+bx+ghostWidth, LARGER );
+        //Edges in Y direction
+        check_cell( iOct, ig1, i2, ig2 );
+        check_cell( iOct, ig1+bx+ghostWidth, i2, ig2 );
+        check_cell( iOct, ig1, i2, ig2+bx+ghostWidth );
+        check_cell( iOct, ig1+bx+ghostWidth, i2, ig2+bx+ghostWidth, LARGER );
+        //Edges in Z direction
+        check_cell( iOct, ig1, ig2, i2 );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2, i2 );
+        check_cell( iOct, ig1, ig2+bx+ghostWidth, i2 );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, i2, LARGER );
+      }
 
-    for( uint32_t ig=0; ig<ghostWidth; ig++)
-      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
-        {
-          check_cell(iOct2,ig,i1,i2);                       // Left
-          check_cell(iOct2,bx+ghostWidth+ig,i1,i2,LARGER);  // Right
-          check_cell(iOct2,i1,ig,i2);                       // Bottom (print up)
-          check_cell(iOct2,i1,ig+ghostWidth+by,i2,LARGER);  // Top (print down)
-          check_cell(iOct2,i1,i2,ig);                       // Front
-          check_cell(iOct2,i1,i2,ig+ghostWidth+bz,LARGER);  // Back
-        }
+      //Check corners
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t ig3=0; ig3<ghostWidth; ig3++ )
+      {
+          check_cell( iOct, ig1, ig2, ig3 );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3 );
+          check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3 );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3, LARGER );
+          check_cell( iOct, ig1, ig2, ig3+bx+ghostWidth );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3+bx+ghostWidth, LARGER );
+          check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3+bx+ghostWidth, LARGER );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3+bx+ghostWidth, LARGER );
+      }
 
-    //TODO check border
-    for( uint32_t ig=0; ig<ghostWidth; ig++)
-      for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
-        for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
-        {
-          check_cell(iOct3,ig,i1,i2, SMALLER);       // Left
-          check_cell(iOct3,bx+ghostWidth+ig,i1,i2);  // Right
-          check_cell(iOct3,i1,ig,i2, SMALLER);     // Bottom (print up)
-          check_cell(iOct3,i1,ig+ghostWidth+by,i2);  // Top (print down)
-          //check_cell(iOct3,i1,i2,ig);              // front
-          check_cell(iOct3,i1,i2,ig+ghostWidth+bz);  // back
-        }
+    }
+
+    { // Test values for iOct2
+      uint32_t iOct = iOct2;
+
+      //Check faces
+      for( uint32_t ig=0; ig<ghostWidth; ig++)
+        for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        check_cell(iOct,ig,i1,i2);                 //Left
+        check_cell(iOct,bx+ghostWidth+ig,i1,i2,LARGER);   //Right
+        check_cell(iOct,i1,ig,i2);                 // Bottom (print up)
+        check_cell(iOct,i1,ig+ghostWidth+by,i2,LARGER);   // Top (print down)
+        check_cell(iOct,i1,i2,ig);                 // front 
+        check_cell(iOct,i1,i2,ig+ghostWidth+bz,LARGER);   // back
+      }
+      //Check edges
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        //Edges in X direction
+        check_cell( iOct, i2, ig1, ig2 );
+        check_cell( iOct, i2, ig1+bx+ghostWidth, ig2,LARGER );
+        check_cell( iOct, i2, ig1, ig2+bx+ghostWidth, LARGER);
+        check_cell( iOct, i2, ig1+bx+ghostWidth, ig2+bx+ghostWidth, LARGER );
+        //Edges in Y direction
+        check_cell( iOct, ig1, i2, ig2 );
+        check_cell( iOct, ig1+bx+ghostWidth, i2, ig2,LARGER );
+        check_cell( iOct, ig1, i2, ig2+bx+ghostWidth, LARGER );
+        check_cell( iOct, ig1+bx+ghostWidth, i2, ig2+bx+ghostWidth, LARGER );
+        //Edges in Z direction
+        check_cell( iOct, ig1, ig2, i2 );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2, i2,LARGER );
+        check_cell( iOct, ig1, ig2+bx+ghostWidth, i2,LARGER );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, i2, LARGER );
+      }
+
+      //Check corners
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t ig3=0; ig3<ghostWidth; ig3++ )
+      {
+          check_cell( iOct, ig1, ig2, ig3 );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3,LARGER );
+          check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3,LARGER );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3, LARGER );
+          check_cell( iOct, ig1, ig2, ig3+bx+ghostWidth,LARGER );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3+bx+ghostWidth, LARGER );
+          check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3+bx+ghostWidth, LARGER );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3+bx+ghostWidth, LARGER );
+      }
+
+    }
+
+    { // Test values for iOct3
+      uint32_t iOct = iOct3;
+
+      //Check faces
+      for( uint32_t ig=0; ig<ghostWidth; ig++)
+        for( uint32_t i1=ghostWidth; i1<ghostWidth+bx; i1++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        check_cell(iOct,ig,i1,i2,SMALLER);                 //Left
+        check_cell(iOct,bx+ghostWidth+ig,i1,i2);   //Right
+        check_cell(iOct,i1,ig,i2,SMALLER);                 // Bottom (print up)
+        check_cell(iOct,i1,ig+ghostWidth+by,i2);   // Top (print down)
+        //check_cell(iOct,i1,i2,ig);                 // front 
+        check_cell(iOct,i1,i2,ig+ghostWidth+bz);   // back
+      }
+      //Check edges
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t i2=ghostWidth; i2<ghostWidth+bx; i2++ )
+      {
+        //Edges in X direction
+        //check_cell( iOct, i2, ig1, ig2 );
+        //check_cell( iOct, i2, ig1+bx+ghostWidth, ig2 );
+        check_cell( iOct, i2, ig1, ig2+bx+ghostWidth );
+        check_cell( iOct, i2, ig1+bx+ghostWidth, ig2+bx+ghostWidth );
+        //Edges in Y direction
+        //check_cell( iOct, ig1, i2, ig2 );
+        //check_cell( iOct, ig1+bx+ghostWidth, i2, ig2 );
+        check_cell( iOct, ig1, i2, ig2+bx+ghostWidth );
+        check_cell( iOct, ig1+bx+ghostWidth, i2, ig2+bx+ghostWidth );
+        //Edges in Z direction
+        check_cell( iOct, ig1, ig2, i2, SMALLER );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2, i2 );
+        check_cell( iOct, ig1, ig2+bx+ghostWidth, i2 );
+        check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, i2, LARGER );
+      }
+
+      //Check corners
+      for( uint32_t ig1=0; ig1<ghostWidth; ig1++)
+        for( uint32_t ig2=0; ig2<ghostWidth; ig2++ )
+          for( uint32_t ig3=0; ig3<ghostWidth; ig3++ )
+      {
+          //check_cell( iOct, ig1, ig2, ig3 );
+          //check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3 );
+          //check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3 );
+          //check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3, LARGER );
+          check_cell( iOct, ig1, ig2, ig3+bx+ghostWidth );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2, ig3+bx+ghostWidth );
+          check_cell( iOct, ig1, ig2+bx+ghostWidth, ig3+bx+ghostWidth );
+          check_cell( iOct, ig1+bx+ghostWidth, ig2+bx+ghostWidth, ig3+bx+ghostWidth, LARGER );
+      }
+
+      //Check border on Z
+      for( uint32_t ig=0; ig<ghostWidth; ig++)
+        for( uint32_t i1=0; i1<2*ghostWidth+bx; i1++ )
+          for( uint32_t i2=0; i2<2*ghostWidth+bx; i2++ )
+      {
+          BOOST_CHECK_CLOSE(Ugroup(i1 + (bx+2*ghostWidth)*(i2 + (bx+2*ghostWidth)*ig), fm[IP], iOct), 
+                            Ugroup(i1 + (bx+2*ghostWidth)*(i2 + (bx+2*ghostWidth)*ghostWidth), fm[IP], iOct), 0.001);
+      }
+
+    }
 
 
     show_octant_group(iOct1);
     show_octant_group(iOct2);
-    show_octant_group(iOct3);
-
-    // // chose an octant which should have a "same size" neighbor in all direction
-    // // Check top border
-    // check_cell(iOct1,2,0,3); check_cell(iOct1,3,0,3); check_cell(iOct1,4,0,3); check_cell(iOct1,5,0,3);
-    // check_cell(iOct1,2,1,3); check_cell(iOct1,3,1,3); check_cell(iOct1,4,1,3); check_cell(iOct1,5,1,3);
-    // // Check left border
-    // check_cell(iOct1,0,2,3); check_cell(iOct1,1,2,3);
-    // check_cell(iOct1,0,3,3); check_cell(iOct1,1,3,3);
-    // check_cell(iOct1,0,4,3); check_cell(iOct1,1,4,3);
-    // check_cell(iOct1,0,5,3); check_cell(iOct1,1,5,3);
-    // // Check right border
-    // check_cell(iOct1,6,2,3); check_cell(iOct1,7,2,3);
-    // check_cell(iOct1,6,3,3); check_cell(iOct1,7,3,3);
-    // check_cell(iOct1,6,4,3); check_cell(iOct1,7,4,3);
-    // check_cell(iOct1,6,5,3); check_cell(iOct1,7,5,3);
-    // // Check bottom border
-    // check_cell(iOct1,2,6,3); check_cell(iOct1,3,6,3); check_cell(iOct1,4,6,3); check_cell(iOct1,5,6,3);
-    // check_cell(iOct1,2,7,3); check_cell(iOct1,3,7,3); check_cell(iOct1,4,7,3); check_cell(iOct1,5,7,3);
-    
-    // // chose an octant which should have at least
-    // // a "larger size" neighbor in one direction
-    // // Check top border
-    // check_cell(iOct2,2,0,3); check_cell(iOct2,3,0,3); check_cell(iOct2,4,0,3); check_cell(iOct2,5,0,3);
-    // check_cell(iOct2,2,1,3); check_cell(iOct2,3,1,3); check_cell(iOct2,4,1,3); check_cell(iOct2,5,1,3);
-    // // Check left border
-    // check_cell(iOct2,0,2,3); check_cell(iOct2,1,2,3);
-    // check_cell(iOct2,0,3,3); check_cell(iOct2,1,3,3);
-    // check_cell(iOct2,0,4,3); check_cell(iOct2,1,4,3);
-    // check_cell(iOct2,0,5,3); check_cell(iOct2,1,5,3);
-    // // Check right border
-    // check_cell(iOct2,6,2,3); check_cell(iOct2,7,2,3);
-    // check_cell(iOct2,6,3,3); check_cell(iOct2,7,3,3);
-    // check_cell(iOct2,6,4,3); check_cell(iOct2,7,4,3);
-    // check_cell(iOct2,6,5,3); check_cell(iOct2,7,5,3);
-    // // Check bottom border
-    // // check_cell(iOct2,2,6,3); check_cell(iOct2,3,6,3); check_cell(iOct2,4,6,3); check_cell(iOct2,5,6,3);
-    // // check_cell(iOct2,2,7,3); check_cell(iOct2,3,7,3); check_cell(iOct2,4,7,3); check_cell(iOct2,5,7,3);
-
-    // // chose an octant which should have at least
-    // // an interface with "smaller size" neighbor in one direction and a periodic boundary
-    // // Check top border
-    // check_cell(iOct3,2,0,3); check_cell(iOct3,3,0,3); check_cell(iOct3,4,0,3); check_cell(iOct3,5,0,3);
-    // check_cell(iOct3,2,1,3); check_cell(iOct3,3,1,3); check_cell(iOct3,4,1,3); check_cell(iOct3,5,1,3);
-    // // Check left border
-    // check_cell(iOct3,0,2,3); check_cell(iOct3,1,2,3);
-    // check_cell(iOct3,0,3,3); check_cell(iOct3,1,3,3);
-    // check_cell(iOct3,0,4,3); check_cell(iOct3,1,4,3);
-    // check_cell(iOct3,0,5,3); check_cell(iOct3,1,5,3);
-    // // Check bottom border
-    // check_cell(iOct3,2,6,3); check_cell(iOct3,3,6,3); check_cell(iOct3,4,6,3); check_cell(iOct3,5,6,3);
-    // check_cell(iOct3,2,7,3); check_cell(iOct3,3,7,3); check_cell(iOct3,4,7,3); check_cell(iOct3,5,7,3);
-    // // right border (BC_ABSORBING)
-    // BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 2, fm[IP], iOct3), 
-    //                   Ugroup(5 + bx_g * 2, fm[IP], iOct3), 0.1);
-    // BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 3, fm[IP], iOct3), 
-    //                   Ugroup(5 + bx_g * 3, fm[IP], iOct3), 0.1);
-    // BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 4, fm[IP], iOct3), 
-    //                   Ugroup(5 + bx_g * 4, fm[IP], iOct3), 0.1);
-    // BOOST_CHECK_CLOSE(Ugroup(6 + bx_g * 5, fm[IP], iOct3), 
-    //                   Ugroup(5 + bx_g * 5, fm[IP], iOct3), 0.1);
-
-     
+    show_octant_group(iOct3);     
       
   } // end testing CopyFaceBlockCellDataFunctor
 
