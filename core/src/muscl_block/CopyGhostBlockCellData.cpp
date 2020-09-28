@@ -378,7 +378,7 @@ CellData get_cell_data_smaller( const Functor& f, const std::vector<uint32_t>& i
 }
 
 template < int ndim, DIR_ID dir >
-CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t pos_in_local)
+CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t pos_in_local, real_t cell_center_physical[3])
 {
     //TODO : boundary conditions for corners
     //(maybe just change bc_min/max according to position of octant?)
@@ -403,12 +403,12 @@ CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t 
     for( ComponentIndex3D current_dim : {IX, IY, IZ} )
     {
         if(     bc_min[current_dim] == BC_ABSORBING 
-                && pos_in_local[current_dim] < 0)
+                && cell_center_physical[current_dim] < f.tree_min[current_dim])
         { // Left border
             coord_in[current_dim] = 0;
         }
         else if(bc_max[current_dim] == BC_ABSORBING 
-                && pos_in_local[current_dim] >= (int32_t)f.blockSizes[current_dim])
+                && cell_center_physical[current_dim] > f.tree_max[current_dim])
         { // Right border
             coord_in[current_dim] = f.blockSizes[current_dim]-1;
         }
@@ -420,13 +420,13 @@ CellData get_cell_data_border( const Functor& f, uint32_t iOct_local, coord_g_t 
     for( ComponentIndex3D current_dim : {IX, IY, IZ} )
     {
         if(bc_min[current_dim] == BC_REFLECTING 
-            && pos_in_local[current_dim] < 0)
+            && cell_center_physical[current_dim] < f.tree_min[current_dim])
         {
             coord_in[current_dim] = f.ghostWidth - 1 - pos_in_local[current_dim];
             sign[current_dim] = -1.0;
         }
         else if(bc_max[current_dim] == BC_REFLECTING 
-                && pos_in_local[current_dim] >= (int32_t)f.blockSizes[current_dim])
+                && cell_center_physical[current_dim] > f.tree_max[current_dim])
         {
             coord_in[current_dim] = 2 * f.blockSizes[current_dim] + f.ghostWidth - 1 - pos_in_local[current_dim];
             sign[current_dim] = -1.0;
@@ -527,7 +527,7 @@ void fix_missing_corner_neighbor( const Functor& f, uint32_t iOct_global, const 
     else 
     {
         assert( codim == CODIM_NODE || codim == CODIM_EDGE ); // In 3D, edges and node can have this issue
-        
+
         if(codim == CODIM_NODE) // search direction is a node (corner)
         {
             // Search the 3 edges connected to the node
@@ -584,7 +584,7 @@ CellData get_cell_data( const Functor& f, uint32_t iOct_local, coord_g_t neighbo
      || cellPos[IY] < f.tree_min[IY] || cellPos[IY] > f.tree_max[IY]
      || (ndim == 3 && (cellPos[IZ] < f.tree_min[IZ] || cellPos[IZ] > f.tree_max[IZ]) ) )
     {
-        return get_cell_data_border<ndim, dir>(f, iOct_local, pos_in_local);
+        return CellData({0,1.11}); //get_cell_data_border<ndim, dir>(f, iOct_local, pos_in_local, cellPos);
     }    
 
     int neighbor_pos_z = (ndim==2) ? 0 : neighbor[IZ]+1;
@@ -656,6 +656,39 @@ void fill_ghost_faces( const Functor& f, uint32_t iOct_g, Functor::index_t index
     }
 }
 
+template< int ndim, DIR_ID dir >
+void fill_boundary_faces( const Functor& f, uint32_t iOct_local, Functor::index_t index )
+{
+    // Compute positions as if neighbor was same size
+    get_pos_t p = get_pos<ndim, dir>(f, index);
+
+    if( p.in_domain )
+    {
+        uint32_t iOct_global = iOct_local + f.iGroup * f.nbOctsPerGroup;
+
+        bitpit::darray3 oct_origin = f.pmesh->getCoordinates(iOct_global);
+        real_t oct_size = f.pmesh->getSize(iOct_global);
+        real_t cell_size[3] = {
+            oct_size/f.blockSizes[IX],
+            oct_size/f.blockSizes[IY],
+            oct_size/f.blockSizes[IZ]
+        };
+        real_t cellPos[3] = {
+            oct_origin[IX] + p.pos_in_local[IX] * cell_size[IX] + cell_size[IX]/2,
+            oct_origin[IY] + p.pos_in_local[IY] * cell_size[IY] + cell_size[IY]/2,
+            (ndim == 2) ? 0 : oct_origin[IZ] + p.pos_in_local[IZ] * cell_size[IZ] + cell_size[IZ]/2
+        };
+            
+        if( cellPos[IX] < f.tree_min[IX] || cellPos[IX] > f.tree_max[IX]
+        || cellPos[IY] < f.tree_min[IY] || cellPos[IY] > f.tree_max[IY]
+        || (ndim == 3 && (cellPos[IZ] < f.tree_min[IZ] || cellPos[IZ] > f.tree_max[IZ]) ) )
+        {
+            CellData cellData = get_cell_data_border<ndim, dir>(f, iOct_local, p.pos_in_local, cellPos);
+            write_cell_data<ndim>( f, iOct_local, p.pos_in_local, cellData );
+        }    
+    }
+}
+
 template< int ndim >
 void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
 {
@@ -697,6 +730,20 @@ void fill_ghosts(const Functor& f, Functor::team_policy_t::member_type member)
           if(ndim == 3)
             fill_ghost_faces<ndim, DIR_Z>(f, iOct_g, index);          
         }); // end TeamVectorRange
+    
+    if( f.pmesh->getBound(iOct) ) //This octant has ghosts outside of global domain
+    {
+        Kokkos::parallel_for(
+            Kokkos::TeamVectorRange(member, nbCells),
+            KOKKOS_LAMBDA(const Functor::index_t index)
+            {
+                // compute face X,left (left)
+                fill_boundary_faces<ndim, DIR_X>(f, iOct_g, index);
+                fill_boundary_faces<ndim, DIR_Y>(f, iOct_g, index);
+                if(ndim == 3)
+                    fill_boundary_faces<ndim, DIR_Z>(f, iOct_g, index); 
+            });
+    }
       
       // increase current octant location both in U and Ugroup
       iOct += f.nbTeams;
