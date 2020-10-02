@@ -33,6 +33,7 @@
 #include "muscl_block/CopyInnerBlockCellData.h"
 #include "muscl_block/CopyFaceBlockCellData.h"
 #include "muscl_block/CopyCornerBlockCellData.h"
+#include "muscl_block/CopyGhostBlockCellData.h"
 
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataComm.h"
@@ -115,8 +116,8 @@ SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
   }
 
   bx_g = bx+2*ghostWidth;
-  by_g = bx+2*ghostWidth;
-  bz_g = bx+2*ghostWidth;
+  by_g = by+2*ghostWidth;
+  bz_g = bz+2*ghostWidth;
 
   blockSizes[IX] = bx;
   blockSizes[IY] = by;
@@ -1212,6 +1213,22 @@ void SolverHydroMusclBlock::fill_block_data_ghost(DataArrayBlock data_in,
   // necessary to access user data
   auto fm = fieldMgr.get_id2index();
 
+  constexpr bool use_new_ghost_copy = true;
+  if( use_new_ghost_copy )
+  {
+  CopyGhostBlockCellDataFunctor::apply(amr_mesh,
+                                      configMap,
+                                      params,
+                                      fm,
+                                      blockSizes,
+                                      ghostWidth,
+                                      nbOctsPerGroup,
+                                      data_in,
+                                      Ughost,
+                                      Ugroup, 
+                                      iGroup,
+                                      Interface_flags);
+  } else {
   // Faces
   CopyFaceBlockCellDataFunctor::apply(amr_mesh,
                                       configMap,
@@ -1228,18 +1245,18 @@ void SolverHydroMusclBlock::fill_block_data_ghost(DataArrayBlock data_in,
 
   // And corners
   CopyCornerBlockCellDataFunctor::apply(amr_mesh,
-					configMap,
-					params,
-					fm,
-					blockSizes,
-					ghostWidth,
-					nbOctsPerGroup,
-					data_in,
-					Ughost,
-					Ugroup,
-					iGroup,
-					Interface_flags);
-  
+                                        configMap,
+                                        params,
+                                        fm,
+                                        blockSizes,
+                                        ghostWidth,
+                                        nbOctsPerGroup,
+                                        data_in,
+                                        Ughost,
+                                        Ugroup,
+                                        iGroup,
+                                        Interface_flags);
+  }
 } // SolverHydroMusclBlock::fill_block_data_ghost
 
 } // namespace muscl_block
