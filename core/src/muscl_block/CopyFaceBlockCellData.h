@@ -50,8 +50,7 @@ namespace muscl_block
  *
  *
  * In reality, to simplify things, we assume block sizes are even integers (TBC, maybe no needed).
- * (Odd integers are taken into account during interpolation)
- * 
+ *
  * \sa functor CopyInnerBlockCellDataFunctor
  *
  */
@@ -74,18 +73,13 @@ public:
    *
    * In 2d, only 2 possibilities
    * In 3d, there are 4 possibilities
-   * 
-   * \note This is a bit mask. 
-   * This is used in get_relative_position : NEIGH_POS_01 | NEIGH_POS_10 == NEIGH_POS_11 
-   * This is used in fill_ghost_face_larger_size : (NEIGH_POS_01 & NEIGH_POS_11) == (NEIGH_POS_01 & NEIGH_POS_01) != 0
-   * //TODO Make this more abstract
    */
   enum NEIGH_LOC : uint8_t
   {
-    NEIGH_POS_00 = 0,
-    NEIGH_POS_01 = 1,
-    NEIGH_POS_10 = 2,
-    NEIGH_POS_11 = 3
+    NEIGH_POS_0 = 0,
+    NEIGH_POS_1 = 1,
+    NEIGH_POS_2 = 2,
+    NEIGH_POS_3 = 3
   };
 
   enum NEIGH_SIZE : uint8_t
@@ -188,67 +182,53 @@ public:
    * Identifies situations like this (assuming neighbor octant is on the left,
    * and current octant on the right) :
    *
-   * \return either NEIGH_POS_00, NEIGH_POS_01, NEIGH_POS_10, NEIGH_POS_00 (see below)
+   * \return eitheir NEIGH_POS_0 or NEIGH_POS_1 (see below)
    *
    * Algorithm to evaluate realtive position (see drawings below)
-   * just consists in comparing YZ, XZ or XY coordinate of the lower
+   * just consists in comparing X or Y coordinate of the lower
    * left corner of current octant and neighbor octant.
-   * Rightmost bit is the coordinate in the "smallest" dimension (X<Y<Z)
    *
-   * ============================================ 
-   * E.g. when dir = DIR_Z and face = FACE_RIGHT/FACE_LEFT :
-   *    ______         ______   
-   *   |      |       |//|   |  
-   *   |__    |   or  |//|   |  
-   *   |//|   |       |      |
-   *   |//|___|       |______|
-   * NEIGH_POS_00   NEIGH_POS_10 
-   *    ______         ______   
-   *   |      |       |   |//|  
-   *   |      |   or  |   |//| 
-   *   |   |//|       |      |
-   *   |   |//|       |______|
-   * NEIGH_POS_01   NEIGH_POS_11 
-   * 
+   * assuming neighbor octant is LARGER than current octant
+   *
    * ============================================
-   * assuming neighbor octant is LARGER than current octant 
    * E.g. when dir = DIR_X and face = FACE_LEFT :
    *
-   * NEIGH_POS_x0          NEIGH_POS_x1
+   * NEIGH_POS_0          NEIGH_POS_1
    *  ______               ______    __
    * |      |             |      |  |  |
    * |      |   __    or  |      |  |__|
    * |      |  |  |       |      |
    * |______|  |__|       |______|
-   * 
-   * ============================================
-   * assuming neighbor octant is LARGER than current octant
-   * E.g. when dir = DIR_Y and face = FACE_LEFT (i.e. over):
    *
-   * NEIGH_POS_x0          NEIGH_POS_x1
+   *
+   * ============================================
+   * E.g. when dir = DIR_Y and face = FACE_LEFT (i.e. below):
+   *
+   * NEIGH_POS_0          NEIGH_POS_1
    *  ______               ______ 
    * |      |             |      |
    * |      |         or  |      |
    * |      |             |      |
    * |______|             |______|
+   *
    *  __                       __
    * |  |                     |  |
    * |__|                     |__|
+   *
    * 
-   * 
-   * ============================================
    * assuming neighbor octant is SMALLER than current octant
+   *
+   * ============================================
    * E.g. when dir = DIR_X and face = FACE_LEFT :
    *
-   * NEIGH_POS_x0          NEIGH_POS_x1
-   *        ______        __    ______   
-   *       |      |      |  |  |      |
-   *  __   |      |   or |__|  |      |
-   * |  |  |      |            |      |
-   * |__|  |______|            |______|
+   * NEIGH_POS_0            NEIGH_POS_1
+   *        ______           __      ______ 
+   *       |      |         |  |    |      |
+   *  __   |      |     or  |__|    |      |
+   * |  |  |      |                 |      |
+   * |__|  |______|                 |______|
    *
-   * In 2D, the only 2 possibilities are NEIGH_POS_00 and NEIGH_POS_01
-   * 
+   *
    * \note Please note that the "if" branches are not divergent,
    * all threads in a given team always follow the same
    * branch.
@@ -260,9 +240,8 @@ public:
    * \param[in] face identifies the face (left or right)
    * \param[in] neigh_size give information about neighbor octant (smaller, same size or larger)
    */
-  template <int ndim>  
   KOKKOS_INLINE_FUNCTION
-  NEIGH_LOC get_relative_position(uint32_t iOct,
+  NEIGH_LOC get_relative_position_2d(uint32_t iOct,
                                      uint32_t iOct_neigh,
                                      bool     is_ghost,
                                      DIR_ID   dir,
@@ -271,181 +250,56 @@ public:
   {
 
     // default value
-    NEIGH_LOC res = NEIGH_POS_00;
+    NEIGH_LOC res = NEIGH_POS_0;
 
     // the following is a bit dirty, because current PABLO does not allow
     // the user to probe logical coordinates (integer), only physical
     // coordinates (double)
 
-    // Compute neighbor position from 2D coordinates (projected perpendicular to the "dir" direction)
-    // curX, curX coordinates of the current octant
-    // neighX, neighY coordinates of the neighbor octant
-    auto XYpos = [neigh_size](real_t curX, real_t curY, real_t neighX, real_t neighY)
-    {
-      NEIGH_LOC res = NEIGH_POS_00;
-
-       if ( (neigh_size == NEIGH_IS_LARGER  and (neighX < curX) ) ||
-            (neigh_size == NEIGH_IS_SMALLER and (neighX > curX) )  )
-          res = static_cast<NEIGH_LOC>(res | NEIGH_POS_01);
-
-      if( ndim == 3 )
-      {
-        if ( (neigh_size == NEIGH_IS_LARGER  and (neighY < curY) ) ||
-             (neigh_size == NEIGH_IS_SMALLER and (neighY > curY) )  )
-          res = static_cast<NEIGH_LOC>(res | NEIGH_POS_10);
-      } 
-
-      return res;
-    };
-
+    /*
+     * check if we are dealing with face along X, Y or Z direction
+     */
     if (dir == DIR_X)
     {
-      res = XYpos(pmesh->getY(iOct), pmesh->getZ(iOct), 
-                  is_ghost ?  pmesh->getYghost(iOct_neigh) : 
-                              pmesh->getY     (iOct_neigh),
-                  is_ghost ?  pmesh->getZghost(iOct_neigh) : 
-                              pmesh->getZ     (iOct_neigh)  );
+
+      // get Y coordinates of the lower left corner of current octant
+      real_t cur_loc = pmesh->getY(iOct);
+
+      // get Y coordinates of the lower left corner of neighbor octant
+      real_t neigh_loc = is_ghost ? 
+        pmesh->getYghost(iOct_neigh) : 
+        pmesh->getY     (iOct_neigh);
+
+      if (neigh_size == NEIGH_IS_LARGER  and (neigh_loc < cur_loc) )
+        res = NEIGH_POS_1;
+
+      if (neigh_size == NEIGH_IS_SMALLER and (neigh_loc > cur_loc) )
+        res = NEIGH_POS_1;
+
     }
-    else if (dir == DIR_Y)
+
+    if (dir == DIR_Y) 
     {
-      res = XYpos(pmesh->getX(iOct), pmesh->getZ(iOct), 
-                  is_ghost ?  pmesh->getXghost(iOct_neigh) : 
-                              pmesh->getX     (iOct_neigh),
-                  is_ghost ?  pmesh->getZghost(iOct_neigh) : 
-                              pmesh->getZ     (iOct_neigh)  );
-    }
-    else if (dir == DIR_Z)
-    {
-      res = XYpos(pmesh->getX(iOct), pmesh->getY(iOct), 
-                  is_ghost ?  pmesh->getXghost(iOct_neigh) : 
-                              pmesh->getX     (iOct_neigh),
-                  is_ghost ?  pmesh->getYghost(iOct_neigh) : 
-                              pmesh->getY     (iOct_neigh)  );
+
+      // get X coordinates of the lower left corner of current octant
+      real_t cur_loc = pmesh->getX(iOct);
+
+      // get X coordinates of the lower left corner of neighbor octant
+      real_t neigh_loc = is_ghost ? 
+        pmesh->getXghost(iOct_neigh) : 
+        pmesh->getX     (iOct_neigh);
+
+      if ( neigh_size == NEIGH_IS_LARGER and (neigh_loc < cur_loc) )
+        res = NEIGH_POS_1;
+
+      if ( neigh_size == NEIGH_IS_SMALLER and (neigh_loc > cur_loc) )
+        res = NEIGH_POS_1;
+
     }
 
     return res;
 
-  } // get_relative_position
-
-  /// Signed coordinates for arrays with ghosts
-  using coord_g_t = Kokkos::Array<int32_t, 3>;
-
-  struct get_pos_t{
-    bool in_domain;  //! true if index is inside local domain (coords invalid if false)
-    coord_g_t pos_in_local;  //! position in local block ( will be in ghost zone (-1,0,0) is left ghost )
-    coord_t pos_in_neighbor;  //! position in neighbor block (cannot be outside neighbor)
-  };
-
-  // =======================================================
-  // =======================================================
-  /**
-   * convert coordinates (i,j,k) of a given of a block of sizes (bx,by,bz)
-   * into its corresponding linearized index in the same block but with 
-   * ghost cells.
-   * Copied from utils_block.h to take into account unsigned coordinates
-   */
-  template <int dim>
-  KOKKOS_INLINE_FUNCTION
-  static uint32_t coord_to_index_coord_g(coord_g_t   coords, 
-                            blockSize_t bSizes,
-                            uint32_t    ghostWidth)
-  {
-
-    const int32_t i = coords[IX] + ghostWidth;
-    const int32_t j = coords[IY] + ghostWidth;
-    const int32_t k = coords[IZ] + ghostWidth;
-
-    const uint32_t& bx = bSizes[IX];
-    const uint32_t& by = bSizes[IY];
-    //const uint32_t& bz = bSizes[IZ];
-
-    uint32_t res = dim == 2 ?
-      i + (bx+2*ghostWidth)*j : 
-      i + (bx+2*ghostWidth)*j + (bx+2*ghostWidth)*(by+2*ghostWidth)*k;
-
-    return res;
-
-  } // coord_to_index_g
-
-  /**
-   * Get the position of index in local and neighbor block when both blocks have the same size
-   * 
-   * \return see struct get_pos_t 
-   **/
-  template <int ndim>
-  static get_pos_t get_pos( 
-          index_t index, 
-          blockSize_t blockSizes, 
-          int ghostWidth,
-          DIR_ID dir, FACE_ID face)
-  {
-    get_pos_t res;
-
-    const int bx = blockSizes[IX];
-    const int by = blockSizes[IY];
-    const int bz = (ndim==2) ? 1 : blockSizes[IZ];
-
-    index_t size_borderX = ghostWidth*by*bz;
-    index_t size_borderY = bx*ghostWidth*bz;
-    index_t ghostWidth_Z = ndim == 3 ? ghostWidth : 0 ; // No ghosts along Z in 2D
-    const index_t size_borderZ = bx*by*ghostWidth_Z;
-
-    if((index < size_borderX and dir == DIR_X) or
-       (index < size_borderY and dir == DIR_Y) or
-       (index < size_borderZ and dir == DIR_Z))
-    {
-      res.in_domain = true;
-      coord_t coord_border; // Coordinate inside border
-      if( dir==DIR_X )
-        coord_border = index_to_coord(index, ghostWidth, by, bz);
-      else if( dir==DIR_Y )
-        coord_border = index_to_coord(index, bx, ghostWidth, bz);
-      else if( dir==DIR_Z )
-        coord_border = index_to_coord(index, bx, by, ghostWidth_Z);
-
-      res.pos_in_local = {(int32_t)coord_border[IX],
-                          (int32_t)coord_border[IY], 
-                          (int32_t)coord_border[IZ]};
-      // shift coord to face center
-      if (dir == DIR_X)
-        res.pos_in_local[IX] -= ghostWidth;
-      if (dir == DIR_Y)
-        res.pos_in_local[IY] -= ghostWidth;
-      if (dir == DIR_Z)
-        res.pos_in_local[IZ] -= ghostWidth_Z; 
-
-      if ( face == FACE_RIGHT )
-      {
-        // if necessary shift coordinate to the right
-        if (dir == DIR_X)
-          res.pos_in_local[IX] += (bx+ghostWidth);
-        if (dir == DIR_Y)
-          res.pos_in_local[IY] += (by+ghostWidth);
-        if (dir == DIR_Z)
-          res.pos_in_local[IZ] += (bz+ghostWidth_Z);
-      }
-
-      res.pos_in_neighbor = {coord_border[IX],
-                          coord_border[IY], 
-                          coord_border[IZ]};
-      // if necessary, shift border coords to access input (neighbor octant) cell data
-      if ( face == FACE_LEFT )
-      {
-        if ( dir == DIR_X )
-          res.pos_in_neighbor[IX] += (bx - ghostWidth);
-        if ( dir == DIR_Y )
-          res.pos_in_neighbor[IY] += (by - ghostWidth);
-        if ( dir == DIR_Z )
-          res.pos_in_neighbor[IZ] += (bz - ghostWidth_Z);
-      }
-    }
-    else
-    {
-      res.in_domain = false;
-    }
-
-    return res;
-  }
+  } // get_relative_position_2d
 
   // ==============================================================
   // ==============================================================
@@ -456,56 +310,81 @@ public:
    * when dealing with neighbor of same size.
    *
    */
-  template <int ndim>  
   KOKKOS_INLINE_FUNCTION
-  void fill_ghost_face_external_border(uint32_t iOct,
+  void fill_ghost_face_2d_external_border(uint32_t iOct,
                                           uint32_t iOct_local,
                                           index_t  index_in,
                                           DIR_ID   dir,
                                           FACE_ID  face) const
   {
 
-    get_pos_t gp = get_pos<ndim>( index_in, blockSizes, ghostWidth, dir, face );
-    
-    if( gp.in_domain )
-    {
-      const int bx = blockSizes[IX];
-      const int by = blockSizes[IY];
-      const int bz = (ndim==2) ? 1 : blockSizes[IZ];
+    const int &bx = blockSizes[IX];
+    const int &by = blockSizes[IY];
 
-      // Compute index to write to in local block with ghosts
-      uint32_t index_cur = coord_to_index_coord_g<ndim>( gp.pos_in_local, blockSizes, ghostWidth );
+    const index_t size_borderX = ghostWidth*by;
+    const index_t size_borderY = bx*ghostWidth; 
+    
+    // make sure index is valid, i.e. inside the range of admissible values
+    if ((index_in < size_borderX and dir == DIR_X) or
+        (index_in < size_borderY and dir == DIR_Y)) 
+    {
+
+      // in case of a X border
+      // border sizes for input  cell are : ghostWidth,by
+      // border sizes for output cell are : ghostWidth,by+2*ghostWidth
+
+      // in case of a Y border
+      // border sizes for input  cell are : bx             ,ghostWidth
+      // border sizes for output cell are : bx+2*ghostWidth,ghostWidth
+
+      // compute cell coordinates inside border
+      coord_t coord_cur = dir == DIR_X ? 
+        index_to_coord(index_in, ghostWidth, by) :
+        index_to_coord(index_in, bx, ghostWidth) ;
+      
+      // shift coord to face center
+      if (dir == DIR_X)
+        coord_cur[IY] += ghostWidth;
+      if (dir == DIR_Y)
+        coord_cur[IX] += ghostWidth;
+
+      if ( face == FACE_RIGHT )
+      {
+        // if necessary shift coordinate to the right
+        if (dir == DIR_X)
+          coord_cur[IX] += (bx+ghostWidth);
+        if (dir == DIR_Y)
+          coord_cur[IY] += (by+ghostWidth);
+      }
+      
+      // compute corresponding index in the ghosted block (current octant) 
+      uint32_t index_cur = coord_cur[IX] + (bx+2*ghostWidth)*coord_cur[IY];
 
       // normal momentum sign
       real_t sign_u = 1.0;
       real_t sign_v = 1.0;
-      real_t sign_w = 1.0;
+      //real_t sign_w = 1.0;
 
-      coord_g_t coord_in = {gp.pos_in_local[IX],
-                            gp.pos_in_local[IY],
-                            gp.pos_in_local[IZ]};
+      coord_t coord_in = {coord_cur[IX],
+                          coord_cur[IY],
+                          0};
 
       // absorbing border : we just copy/mirror data 
       // from the last inner cells into ghost cells
       if ( (params.boundary_type_xmin == BC_ABSORBING and face == FACE_LEFT) or
            (params.boundary_type_xmax == BC_ABSORBING and face == FACE_RIGHT) or
            (params.boundary_type_ymin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) or
-           (params.boundary_type_zmin == BC_ABSORBING and face == FACE_LEFT) or
-           (params.boundary_type_zmax == BC_ABSORBING and face == FACE_RIGHT)  ) 
+           (params.boundary_type_ymax == BC_ABSORBING and face == FACE_RIGHT) ) 
       {
+
         if (dir == DIR_X and face == FACE_LEFT)
-          coord_in[IX] = 0;
+          coord_in[IX] = ghostWidth;
         if (dir == DIR_X and face == FACE_RIGHT)
-          coord_in[IX] = bx - 1;
+          coord_in[IX] = bx + ghostWidth - 1;
         if (dir == DIR_Y and face == FACE_LEFT)
-          coord_in[IY] = 0;
+          coord_in[IY] = ghostWidth;
         if (dir == DIR_Y and face == FACE_RIGHT)
-          coord_in[IY] = by - 1;        
-        if (dir == DIR_Z and face == FACE_LEFT)
-          coord_in[IZ] = 0;
-        if (dir == DIR_Z and face == FACE_RIGHT)
-          coord_in[IZ] = bz - 1;
+          coord_in[IY] = by + ghostWidth - 1;
       } // end ABSORBING
 
 
@@ -515,34 +394,24 @@ public:
       if ( (params.boundary_type_xmin == BC_REFLECTING and face == FACE_LEFT) or
            (params.boundary_type_xmax == BC_REFLECTING and face == FACE_RIGHT) or
            (params.boundary_type_ymin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) or
-           (params.boundary_type_zmin == BC_REFLECTING and face == FACE_LEFT) or
-           (params.boundary_type_zmax == BC_REFLECTING and face == FACE_RIGHT)  ) 
+           (params.boundary_type_ymax == BC_REFLECTING and face == FACE_RIGHT) ) 
       {
 
         if (dir == DIR_X and face == FACE_LEFT) {
-          coord_in[IX] = ghostWidth - 1 - gp.pos_in_local[IX];
+          coord_in[IX] = 2 * ghostWidth - 1 - coord_cur[IX];
           sign_u = -1.0;
         }
         if (dir == DIR_X and face == FACE_RIGHT) {
-          coord_in[IX] = 2 * bx + ghostWidth - 1 - gp.pos_in_local[IX];
+          coord_in[IX] = 2 * bx + 2 * ghostWidth - 1 - coord_cur[IX];
           sign_u = -1.0;
         }
         if (dir == DIR_Y and face == FACE_LEFT) {
-          coord_in[IY] = ghostWidth - 1 - gp.pos_in_local[IY];
+          coord_in[IY] = 2 * ghostWidth - 1 - coord_cur[IY];
           sign_v = -1.0;
         }
         if (dir == DIR_Y and face == FACE_RIGHT) {
-          coord_in[IY] = 2 * by + ghostWidth - 1 - gp.pos_in_local[IY];
+          coord_in[IY] = 2 * by + 2 * ghostWidth - 1 - coord_cur[IY];
           sign_v = -1.0;
-        }
-        if (dir == DIR_Z and face == FACE_LEFT) {
-          coord_in[IZ] = ghostWidth - 1 - gp.pos_in_local[IZ];
-          sign_w = -1.0;
-        }
-        if (dir == DIR_Z and face == FACE_RIGHT) {
-          coord_in[IZ] = 2 * bz + ghostWidth - 1 - gp.pos_in_local[IZ];
-          sign_w = -1.0;
         }
       } // end REFLECTING
 
@@ -558,13 +427,11 @@ public:
 
       // version 2 : use array Ugroup and
       // assume inner cells have already been copied 
-      uint32_t index = coord_to_index_coord_g<ndim>( coord_in, blockSizes, ghostWidth );
+      uint32_t index = coord_in[IX] + (bx+2*ghostWidth)*coord_in[IY];
       Ugroup(index_cur, fm[ID], iOct_local) = Ugroup(index, fm[ID], iOct_local);
       Ugroup(index_cur, fm[IP], iOct_local) = Ugroup(index, fm[IP], iOct_local);
       Ugroup(index_cur, fm[IU], iOct_local) = Ugroup(index, fm[IU], iOct_local) * sign_u;
       Ugroup(index_cur, fm[IV], iOct_local) = Ugroup(index, fm[IV], iOct_local) * sign_v;
-      if(ndim == 3)
-        Ugroup(index_cur, fm[IW], iOct_local) = Ugroup(index, fm[IW], iOct_local) * sign_w;
 
       if (copy_gravity) {
           Ugroup(index_cur, fm[IGX], iOct_local) = Ugroup(index, fm[IGX], iOct_local);
@@ -573,7 +440,7 @@ public:
       
     } // end if admissible values
 
-  } // fill_ghost_face_external_border
+  } // fill_ghost_face_2d_external_border
 
   // ==============================================================
   // ==============================================================
@@ -592,9 +459,8 @@ public:
    * 
    * Remember that a left interface (for current octant) is a right interface for neighbor octant.
    */
-  template <int ndim>  
   KOKKOS_INLINE_FUNCTION
-  void fill_ghost_face_same_size(uint32_t iOct,
+  void fill_ghost_face_2d_same_size(uint32_t iOct,
                                     uint32_t iOct_local,
                                     uint32_t iOct_neigh,
                                     bool     is_ghost,
@@ -603,13 +469,63 @@ public:
                                     FACE_ID  face) const
   {
     
-    get_pos_t gp = get_pos<ndim>( index, blockSizes, ghostWidth, dir, face );
-    if( gp.in_domain )
+    const int &bx = blockSizes[IX];
+    const int &by = blockSizes[IY];
+
+    const index_t size_borderX = ghostWidth*by;
+    const index_t size_borderY = bx*ghostWidth; 
+    
+    // make sure index is valid, i.e. inside the range of admissible values
+    if ( (index < size_borderX and dir == DIR_X) or
+         (index < size_borderY and dir == DIR_Y) )
     {
-      // Compute index to write to in local block with ghosts
-      uint32_t index_cur = coord_to_index_coord_g<ndim>( gp.pos_in_local, blockSizes, ghostWidth );
-      // Compute index to fetch from neighbor in block without ghosts
-      uint32_t index_border = coord_to_index_g<ndim>( gp.pos_in_neighbor, blockSizes, 0 );
+
+      // in case of a X border
+      // border sizes for input  cell are : ghostWidth,by
+      // border sizes for output cell are : ghostWidth,by+2*ghostWidth
+
+      // in case of a Y border
+      // border sizes for input  cell are : bx             ,ghostWidth
+      // border sizes for output cell are : bx+2*ghostWidth,ghostWidth
+
+      // compute cell coordinates inside border
+      coord_t coord_border = dir == DIR_X ? 
+        index_to_coord(index, ghostWidth, by) :
+        index_to_coord(index, bx, ghostWidth) ;
+      
+      // compute cell coordinates inside ghosted block of the receiving octant (current)
+      coord_t coord_cur = {coord_border[IX],
+                           coord_border[IY], 
+                           0};
+
+      // shift coord to face center
+      if (dir == DIR_X)
+        coord_cur[IY] += ghostWidth;
+      if (dir == DIR_Y)
+        coord_cur[IX] += ghostWidth;
+
+      if ( face == FACE_RIGHT )
+      {
+        // if necessary shift coordinate to the right
+        if (dir == DIR_X)
+          coord_cur[IX] += (bx+ghostWidth);
+        if (dir == DIR_Y)
+          coord_cur[IY] += (by+ghostWidth);
+      }
+      
+      // compute corresponding index in the ghosted block (current octant) 
+      uint32_t index_cur = coord_cur[IX] + (bx+2*ghostWidth)*coord_cur[IY];
+
+      // if necessary, shift border coords to access input (neighbor octant) cell data
+      if ( face == FACE_LEFT )
+      {
+        if ( dir == DIR_X )
+          coord_border[IX] += (bx - ghostWidth);
+        if ( dir == DIR_Y )
+          coord_border[IY] += (by - ghostWidth);
+      }
+
+      uint32_t index_border = coord_border[IX] + bx * coord_border[IY];
 
       if (is_ghost)
       {
@@ -640,7 +556,7 @@ public:
 
     } // end if admissible values for index
 
-  } // fill_ghost_face_same_size
+  } // fill_ghost_face_2d_same_size
 
   // ==============================================================
   // ==============================================================
@@ -676,9 +592,8 @@ public:
    *
    * TODO : do something about hanging nodes, and filling corner ghost cells...
    */
-  template <int ndim>  
   KOKKOS_INLINE_FUNCTION
-  void fill_ghost_face_larger_size(uint32_t iOct,
+  void fill_ghost_face_2d_larger_size(uint32_t iOct,
                                       uint32_t iOct_local,
                                       uint32_t iOct_neigh,
                                       bool     is_ghost,
@@ -687,47 +602,66 @@ public:
                                       FACE_ID  face,
                                       NEIGH_LOC loc) const
   {
+    
+    const int &bx = blockSizes[IX];
+    const int &by = blockSizes[IY];
 
-    get_pos_t gp = get_pos<ndim>( index, blockSizes, ghostWidth, dir, face );
-    if( gp.in_domain )
-    {     
-      // Offset neighbor coordinates according to position relative to neighbor      
-      ComponentIndex3D dim1, dim2;
-      if( dir == DIR_X )
+    const index_t size_borderX = ghostWidth*by;
+    const index_t size_borderY = bx*ghostWidth;
+
+    // make sure index is valid, i.e. inside the range of admissible values
+    if ((index < size_borderX and dir == DIR_X) or
+        (index < size_borderY and dir == DIR_Y))
+    {
+
+      // compute cell coordinates inside border
+      coord_t coord_border = dir == DIR_X ? 
+        index_to_coord(index, ghostWidth, by) :
+        index_to_coord(index, bx, ghostWidth) ;
+      
+      // compute cell coordinates inside ghosted block of the receiving octant (current)
+      coord_t coord_cur = {coord_border[IX],
+                           coord_border[IY], 
+                           0};
+
+      // shift coord to face center
+      if (dir == DIR_X)
+        coord_cur[IY] += ghostWidth;
+      if (dir == DIR_Y)
+        coord_cur[IX] += ghostWidth;
+
+      if ( face == FACE_RIGHT )
       {
-        dim1 = IY;
-        dim2 = IZ;
+        // if necessary shift coordinate to the right
+        if (dir == DIR_X)
+          coord_cur[IX] += (bx+ghostWidth);
+        if (dir == DIR_Y)
+          coord_cur[IY] += (by+ghostWidth);
       }
-      else if( dir == DIR_Y )
+      
+      // compute corresponding index in the ghosted block (current octant) 
+      uint32_t index_cur = coord_cur[IX] + (bx+2*ghostWidth)*coord_cur[IY];
+
+      // if necessary, shift border coords to access input (neighbor octant) cell data
+      if ( face == FACE_LEFT )
       {
-        dim1 = IX;
-        dim2 = IZ;
-      }
-      else if( dir == DIR_Z )
-      {
-        dim1 = IX;
-        dim2 = IY;
+        if ( dir == DIR_X )
+          coord_border[IX] = (coord_border[IX] + 2*bx - ghostWidth);
+        if ( dir == DIR_Y )
+          coord_border[IY] = (coord_border[IY] + 2*by - ghostWidth);
       }
 
-      coord_t coord_neighbor; 
-      // Scale neighbor coordinates because neighbor is larger
-      coord_neighbor[dim1] = gp.pos_in_neighbor[dim1]/2;
-      coord_neighbor[dim2] = gp.pos_in_neighbor[dim2]/2;
-      // Scale distance to border for ghost dimension      
-      if(face == FACE_LEFT)
-        coord_neighbor[dir] = blockSizes[dir]-1 - (blockSizes[dir]-1-gp.pos_in_neighbor[dir])/2 ;
-      else
-        coord_neighbor[dir] = gp.pos_in_neighbor[dir]/2;        
-      // Shift coordinates according to neighbor position
-      if( loc & NEIGH_POS_01 ) // test neighbor position in first dimension (bit mask) 
-        coord_neighbor[dim1] += blockSizes[dim1]/2;
-      if( loc & NEIGH_POS_10 ) // test neighbor position in second dimension 
-        coord_neighbor[dim2] += blockSizes[dim2]/2;
+      // remap to take into account that neighbor is actually larger
+      coord_border[IX] /= 2;
+      coord_border[IY] /= 2;
 
-      // Compute index to write to in local block with ghosts
-      uint32_t index_cur = coord_to_index_coord_g<ndim>( gp.pos_in_local, blockSizes, ghostWidth );
-      // Compute index to fetch from neighbor in block without ghosts
-      uint32_t index_border = coord_to_index_g<ndim>( coord_neighbor, blockSizes, 0 );
+      if (loc == NEIGH_POS_1 and dir == DIR_X)
+        coord_border[IY] += by/2;
+
+      if (loc == NEIGH_POS_1 and dir == DIR_Y)
+        coord_border[IX] += bx/2;
+
+      uint32_t index_border = coord_border[IX] + bx * coord_border[IY];
 
       if (is_ghost)
       {
@@ -760,7 +694,7 @@ public:
 
     } // end if admissible values for index
 
-  } // fill_ghost_face_larger_size
+  } // fill_ghost_face_2d_larger_size
 
   // ==============================================================
   // ==============================================================
@@ -795,136 +729,139 @@ public:
    *
    *
    */
-  template <int ndim>  
   KOKKOS_INLINE_FUNCTION
-  void fill_ghost_face_smaller_size(uint32_t iOct,
+  void fill_ghost_face_2d_smaller_size(uint32_t iOct,
                                        uint32_t iOct_local,
-                                       uint32_t iOct_neigh[ndim == 2 ? 2 : 4],
-                                       bool     is_ghost[ndim == 2 ? 2 : 4],
+                                       uint32_t iOct_neigh[2],
+                                       bool     is_ghost[2],
                                        index_t  index,
                                        DIR_ID   dir,
                                        FACE_ID  face,
-                                       NEIGH_LOC loc[ndim == 2 ? 2 : 4]) const
+                                       NEIGH_LOC loc[2]) const
   {
+    const int &bx = blockSizes[IX];
+    const int &by = blockSizes[IY];
 
-    get_pos_t gp = get_pos<ndim>( index, blockSizes, ghostWidth, dir, face );
-    if( gp.in_domain )
+    // hydrodynamics state variables (initialized to zero)
+    // used to accumulate values from smaller octant into
+    // large octant ghost cells
+    HydroState2d q = {0, 0, 0, 0};
+    real_t gravity[2]{0.0, 0.0};
+
+    const index_t size_borderX = ghostWidth*by;
+    const index_t size_borderY = bx*ghostWidth;
+
+    // make sure index is valid, 
+    // i.e. inside the range of admissible values
+    if ((index < size_borderX and dir == DIR_X) or
+        (index < size_borderY and dir == DIR_Y))
     {
-      // hydrodynamics state variables (initialized to zero)
-      // used to accumulate values from smaller octant into
-      // large octant ghost cells
-      HydroState3d q = {};
-      real_t gravity[2] = {};
+
+      // compute cell coordinates inside border of current block,
+      // ghost width not taken into account now
+      coord_t coord_cur = dir == DIR_X ? 
+        index_to_coord(index, ghostWidth, by) :
+        index_to_coord(index, bx, ghostWidth) ;
+
+      // initialize cell coordinates inside neighbor block 
+      // of the receiving octant (i.e. current octant)
+      coord_t coord_border = {coord_cur[IX],
+                              coord_cur[IY], 
+                              0};
+
+      // precisely compute coord_cur
+      // shift coord to face center
+      if (dir == DIR_X)
+        coord_cur[IY] += ghostWidth;
+      if (dir == DIR_Y)
+        coord_cur[IX] += ghostWidth;
+
+      // make sure coord_cur is actually mapping the right ghost border
+      if ( face == FACE_RIGHT )
+      {
+        // if necessary shift coordinate to the right
+        if (dir == DIR_X)
+          coord_cur[IX] += (bx+ghostWidth);
+        if (dir == DIR_Y)
+          coord_cur[IY] += (by+ghostWidth);
+      }
+
       
-      // Get position in neighbor (as if it was same size)
-      coord_t c0_neighbor = gp.pos_in_neighbor;           
-      ComponentIndex3D dim1, dim2, dim_ghost;
-      if( dir == DIR_X )
-      {
-        dim_ghost = IX;
-        dim1 = IY;
-        dim2 = IZ;
-      }
-      else if( dir == DIR_Y )
-      {
-        dim_ghost = IY;
-        dim1 = IX;
-        dim2 = IZ;
-      }
-      else if( dir == DIR_Z )
-      {
-        dim_ghost = IZ;
-        dim1 = IX;
-        dim2 = IY;
-      } 
-      // Scale in both non-ghost dimensions because neighbor is smaller
-      c0_neighbor[dim1] = c0_neighbor[dim1] * 2;
-      c0_neighbor[dim2] = c0_neighbor[dim2] * 2;
-      // Set position in ghost dimension
-      if( face == FACE_LEFT )
-        // pos_in_local is negative : add (scaled) to right of ghost domain 
-        c0_neighbor[dim_ghost] =  (gp.pos_in_local[dim_ghost]*2) + blockSizes[dim_ghost]; 
-      else
-        // pos_in_local is blocksize + offset outside of domain
-        c0_neighbor[dim_ghost] =  (gp.pos_in_local[dim_ghost] - blockSizes[dim_ghost])*2;
+      // compute corresponding index in the ghosted block
+      // i.e. current octant
+      uint32_t index_cur = coord_cur[IX] + (bx+2*ghostWidth)*coord_cur[IY];
 
-      int dim2_size = ndim - 1;
-      // loop inside neighbor block(s) (smaller octant) to accumulate values
-      for (int8_t i2 = 0; i2 < dim2_size; ++i2)
+      // loop inside neighbor block (smaller octant) to accumulate values
+      for (int8_t iy = 0; iy < 2; ++iy)
       {
-        for (int8_t i1 = 0; i1 < 2; ++i1)
+        for (int8_t ix = 0; ix < 2; ++ix)
         {
-          for (int8_t i_ghost = 0; i_ghost < 2; ++i_ghost)
+
+          int32_t ii = 2 * coord_border[IX] + ix;
+          int32_t jj = 2 * coord_border[IY] + iy;
+          
+          // select from which neighbor we will take data
+          // this should be ok, even if bx/by are odd integers
+          uint8_t iNeigh=0;
+          if (dir == DIR_X and jj>=by)
           {
-            coord_t pos_neighbor;
-            pos_neighbor[dim1] = c0_neighbor[dim1] + i1;
-            pos_neighbor[dim2] = c0_neighbor[dim2] + i2;
-            pos_neighbor[dim_ghost] = c0_neighbor[dim_ghost] + i_ghost;
-
-            // Offset neighbor coordinates according to position relative to neighbor
-            // and determine which neighbor to copy from.
-            // note : Copy from multiple neighbors could be needed if blocksize is odd
-            //   _____    ___ __...
-            // N|_|_|_|  |   |
-            // 0|_|_|_|  |___|_...
-            // 1|_|_|_|->|   |
-
-            // N|_|_|_|->|___|_...
-            // 0|_|_|_|  |   |
-            // 2|_|_|_|  |___|_...
-            NEIGH_LOC n_loc = NEIGH_POS_00;
-            if( pos_neighbor[dim1] >= blockSizes[dim1] ) // test neighbor position in first dimension (bit mask)
-            {
-              pos_neighbor[dim1] -= blockSizes[dim1];
-              n_loc = static_cast<NEIGH_LOC>( n_loc | NEIGH_POS_01 );
-            }
-            if( pos_neighbor[dim2] >= blockSizes[dim2] ) 
-            {
-              pos_neighbor[dim2] -= blockSizes[dim2];
-              n_loc = static_cast<NEIGH_LOC>( n_loc | NEIGH_POS_10 );
-            }
-            // Find neighbor from position
-            int iNeigh = -1;
-            int nb_neighbors = dim2_size * 2;
-            for(int i=0; i<nb_neighbors; i++)
-              if( loc[i] == n_loc )
-                iNeigh = i;
-
-            // Get index to accumulate from neighbor
-            uint32_t index_border = coord_to_index_g<ndim>( pos_neighbor, blockSizes, 0 );
-
-            if (is_ghost[iNeigh]) 
-            {            
-              q[ID] += U_ghost(index_border, fm[ID], iOct_neigh[iNeigh]);
-              q[IP] += U_ghost(index_border, fm[IP], iOct_neigh[iNeigh]);
-              q[IU] += U_ghost(index_border, fm[IU], iOct_neigh[iNeigh]);
-              q[IV] += U_ghost(index_border, fm[IV], iOct_neigh[iNeigh]);
-
-              if (copy_gravity) {
-                gravity[0] += U_ghost(index_border, fm[IGX], iOct_neigh[iNeigh]);
-                gravity[1] += U_ghost(index_border, fm[IGY], iOct_neigh[iNeigh]);
-              }
-            }
-            else
-            {
-
-              q[ID] += U(index_border, fm[ID], iOct_neigh[iNeigh]);
-              q[IP] += U(index_border, fm[IP], iOct_neigh[iNeigh]);
-              q[IU] += U(index_border, fm[IU], iOct_neigh[iNeigh]);
-              q[IV] += U(index_border, fm[IV], iOct_neigh[iNeigh]);
-
-              if (copy_gravity) {
-                gravity[0] += U(index_border, fm[IGX], iOct_neigh[iNeigh]);
-                gravity[1] += U(index_border, fm[IGY], iOct_neigh[iNeigh]);
-              }
-
-            }
+            iNeigh=1;
+            jj -= by;
           }
-        }
-      }
+          
+          if (dir == DIR_Y and ii>=bx)
+          {
+            iNeigh=1;
+            ii -= bx;
+          }
 
-      // Compute index to write to in local block with ghosts
-      uint32_t index_cur = coord_to_index_coord_g<ndim>( gp.pos_in_local, blockSizes, ghostWidth );
+          // if necessary, shift border coords to access input data in 
+          // neighbor octant
+          // remember that : left interface for current octant
+          // translates into a right interface for neighbor octants
+          if ( face == FACE_LEFT )
+          {
+            if ( dir == DIR_X )
+              ii += (bx - 2*ghostWidth);
+            if ( dir == DIR_Y )
+              jj += (by - 2*ghostWidth);
+          }
+
+          // hopefully neighbor octant, cell coordinates are ok now
+          // so compute index to access data
+          uint32_t index_border = ii + bx * jj;
+          
+          if (is_ghost[iNeigh]) 
+          {
+          
+            q[ID] += U_ghost(index_border, fm[ID], iOct_neigh[iNeigh]);
+            q[IP] += U_ghost(index_border, fm[IP], iOct_neigh[iNeigh]);
+            q[IU] += U_ghost(index_border, fm[IU], iOct_neigh[iNeigh]);
+            q[IV] += U_ghost(index_border, fm[IV], iOct_neigh[iNeigh]);
+
+            if (copy_gravity) {
+              gravity[0] += U_ghost(index_border, fm[IGX], iOct_neigh[iNeigh]);
+              gravity[1] += U_ghost(index_border, fm[IGY], iOct_neigh[iNeigh]);
+            }
+
+          }
+          else
+          {
+
+            q[ID] += U(index_border, fm[ID], iOct_neigh[iNeigh]);
+            q[IP] += U(index_border, fm[IP], iOct_neigh[iNeigh]);
+            q[IU] += U(index_border, fm[IU], iOct_neigh[iNeigh]);
+            q[IV] += U(index_border, fm[IV], iOct_neigh[iNeigh]);
+
+            if (copy_gravity) {
+              gravity[0] += U(index_border, fm[IGX], iOct_neigh[iNeigh]);
+              gravity[1] += U(index_border, fm[IGY], iOct_neigh[iNeigh]);
+            }
+
+          }
+
+        } // end for ix
+      } // end for iy
 
       // copy back accumulated results
       Ugroup(index_cur, fm[ID], iOct_local) = q[ID]/4;
@@ -938,23 +875,22 @@ public:
       } // end if copy_gravity
     } // end if admissible values for index
 
-  } // fill_ghost_face_smaller_size
+  } // fill_ghost_face_2d_smaller_size
 
   // ==============================================================
   // ==============================================================
   /**
    * this routine is mainly a driver to safely call these three:
-   * - fill_ghost_face_same_size
-   * - fill_ghost_face_larger_size
-   * - fill_ghost_face_smaller_size
+   * - fill_ghost_face_2d_same_size
+   * - fill_ghost_face_2d_larger_size
+   * - fill_ghost_face_2d_smaller_size
    */
-  template <int ndim>
   KOKKOS_INLINE_FUNCTION
-  void fill_ghost_face(uint32_t iOct, 
-                        uint32_t iOct_local, 
-                        index_t  index_in, 
-                        DIR_ID   dir, 
-                        FACE_ID  face) const
+  void fill_ghost_face_2d(uint32_t iOct, 
+                          uint32_t iOct_local, 
+                          index_t  index_in, 
+                          DIR_ID   dir, 
+                          FACE_ID  face) const
   {
 
     // probe mesh neighbor information
@@ -978,7 +914,7 @@ public:
       // if (index_in==0)
       //   printf("[neigh is external] iOct_global=%d iOct_local=%2d ---- dir=%d face=%d \n",iOct, iOct_local, dir, face);
 
-      fill_ghost_face_external_border<ndim>(iOct, iOct_local, index_in, dir, face);
+      fill_ghost_face_2d_external_border(iOct, iOct_local, index_in, dir, face);
     } 
     
     /*
@@ -991,10 +927,9 @@ public:
       uint32_t iOct_neigh = neigh[0];
 
       /* check if neighbor is larger, it means one of the corner of current octant
-       * is a hanging node, there are 2^(ndim-1) distinct geometrical possibilities, 
+       * is a hanging node, there are 2 distinct geometrical possibilities, 
        * here illustrated with
-       * neighbor (large) octant on the left and current (small) octant on the right
-       * (in 3d, there is also the front/back displacement of the current octant to take into account) 
+       * neighbor (large) octant on the left and current (small) octant on the right 
        *
        *  _______              ______    __
        * |      |             |      |  |  |
@@ -1011,9 +946,9 @@ public:
         // Setting interface flag to "bigger"
         Interface_flags(iOct_local) |= (1 << (iface + 6));
 	
-        NEIGH_LOC loc = get_relative_position<ndim>(iOct, iOct_neigh, isghost[0], dir, face, NEIGH_IS_LARGER);
+        NEIGH_LOC loc = get_relative_position_2d(iOct, iOct_neigh, isghost[0], dir, face, NEIGH_IS_LARGER);
 
-        fill_ghost_face_larger_size<ndim>(iOct, iOct_local, iOct_neigh, isghost[0], index_in, dir, face, loc);
+        fill_ghost_face_2d_larger_size(iOct, iOct_local, iOct_neigh, isghost[0], index_in, dir, face, loc);
 
       }
       else
@@ -1021,18 +956,18 @@ public:
         // if (index_in==0)
         //   printf("[neigh has same size] iOct_global=%d iOct_local=%2d iOct_neigh=%2d \n",iOct, iOct_local, iOct_neigh);
 
-        fill_ghost_face_same_size<ndim>(iOct, iOct_local, iOct_neigh, isghost[0], index_in, dir, face);
+        fill_ghost_face_2d_same_size(iOct, iOct_local, iOct_neigh, isghost[0], index_in, dir, face);
 
       } // end iOct and iOct_neigh have same size
 
     } // end neigh.size() == 1
- 
+
     /*
-     * there are 3 neighbors accross face, smaller than current octant
-     * here we average values read from the smaller octants before copying
+     * there are 2 neighbors accross face, smaller than current octant
+     * here we average values read from the smaller octant before copying
      * into ghost cells of the larger octant.
      */
-    else if (neigh.size() >= 2)
+    else if (neigh.size() == 2)
     {
 
       // Setting interface flag to "smaller"
@@ -1047,32 +982,26 @@ public:
       // in that order. To be investigated, it is not clearly stated in PABLO
       // doc (doxygen), it probably require a good reading of PABLO source code
       // and reverse engineering to be sure. Maybe ask PABLO authors in a github issue ?
-      constexpr int nb_neigh = std::pow(2,ndim-1); //(ndim == 2) ? 2 : 4; //= 2**(ndim-1); 
-      NEIGH_LOC loc[nb_neigh];
-      uint32_t iOct_neigh[nb_neigh];
-      bool isghost_neigh[nb_neigh];
-      for(int i=0; i<nb_neigh; i++)
-      {
-        iOct_neigh[i] = neigh[i];
-        isghost_neigh[i] = isghost[i];
-        loc[i] = get_relative_position<ndim>(iOct, neigh[i], isghost[i], dir, face, NEIGH_IS_SMALLER);
-      }
+      NEIGH_LOC loc[2];
+      uint32_t iOct_neigh[2] = {neigh[0], neigh[1]};
+      bool isghost_neigh[2] = {isghost[0], isghost[1]};
 
-      fill_ghost_face_smaller_size<ndim>(iOct, iOct_local, iOct_neigh, 
+      loc[0] = get_relative_position_2d (iOct, neigh[0], isghost[0], dir, face, NEIGH_IS_SMALLER);
+      loc[1] = get_relative_position_2d (iOct, neigh[1], isghost[1], dir, face, NEIGH_IS_SMALLER);
+
+      fill_ghost_face_2d_smaller_size(iOct, iOct_local, iOct_neigh, 
                                       isghost_neigh, index_in, 
                                       dir, face, loc);
       
     }
 
-  } // fill_ghost_face
+  } // fill_ghost_face_2d
 
   // ==============================================================
   // ==============================================================
-  template <int ndim>
   KOKKOS_INLINE_FUNCTION
-  void functor(team_policy_t::member_type member) const 
+  void functor2d(team_policy_t::member_type member) const 
   {
-    static_assert(ndim == 2 || ndim == 3 , "CopyFaceBlockCellData only supports 2D and 3D");
 
     // iOct must span the range [iGroup*nbOctsPerGroup ,
     // (iGroup+1)*nbOctsPerGroup [
@@ -1087,20 +1016,13 @@ public:
     // compute first octant index after current group
     uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
 
-    const uint32_t &bx = blockSizes[IX];
-    const uint32_t &by = blockSizes[IY];    
+    const int &bx = blockSizes[IX];
+    const int &by = blockSizes[IY];
 
     // maximun number of ghost cells to fill (per face)
     // this number will be used to set the number of working threads
-    uint32_t bmax = (bx >= by ) ? bx : by ;   
-    if( ndim == 3 )
-    {
-      const uint32_t &bz = blockSizes[IZ];
-      bmax = (bmax >= bz ) ? bmax : bz ;
-    }
+    uint32_t bmax = bx < by ? by : bx;
     uint32_t nbCells = bmax*ghostWidth;
-    if( ndim == 3 )
-      nbCells *= bmax;
 
     while (iOct < iOctNextGroup and iOct < nbOcts)
     {
@@ -1111,26 +1033,17 @@ public:
         Kokkos::TeamVectorRange(member, nbCells),
         KOKKOS_LAMBDA(const index_t index)
         {
-          // compute face X,left (left)
-          fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_X, FACE_LEFT);
+          // compute face X,left
+          fill_ghost_face_2d(iOct, iOct_g, index, DIR_X, FACE_LEFT);
           
-          // compute face X,right (right)
-          fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_X, FACE_RIGHT);
+          // compute face X,right
+          fill_ghost_face_2d(iOct, iOct_g, index, DIR_X, FACE_RIGHT);
           
-          // compute face Y,left (bottom)
-          fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_Y, FACE_LEFT);
+          // compute face Y,left
+          fill_ghost_face_2d(iOct, iOct_g, index, DIR_Y, FACE_LEFT);
           
-          // compute face Y,right (top)
-          fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_Y, FACE_RIGHT);
-
-          if(ndim == 3)
-          {
-            // compute face Z,left (front)
-            fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_Z, FACE_LEFT);
-            
-            // compute face Z,right (back)
-            fill_ghost_face<ndim>(iOct, iOct_g, index, DIR_Z, FACE_RIGHT);
-          }
+          // compute face Y,right
+          fill_ghost_face_2d(iOct, iOct_g, index, DIR_Y, FACE_RIGHT);
           
         }); // end TeamVectorRange
       
@@ -1140,7 +1053,7 @@ public:
 
     } // end while iOct inside current group of octants
 
-  } // functor<ndim>()
+  } // functor2d()
 
   // ==============================================================
   // ==============================================================
@@ -1149,10 +1062,10 @@ public:
   {
 
     if (params.dimType == TWO_D)
-      functor<2>(member);
+      functor2d(member);
 
-    if (params.dimType == THREE_D)
-      functor<3>(member);
+    // if (params.dimType == THREE_D)
+    //   functor3d(member);
 
   } // operator()
 
