@@ -24,14 +24,14 @@ public:
                                 uint32_t nbOctsPerGroup, DataArrayBlock U,
                                 DataArrayBlock U_ghost, DataArrayBlock Ugroup,
                                 uint32_t iGroup,
-                                FlagArrayBlock Interface_flags);
+                                InterfaceFlags interface_flags);
   // static method which does it all: create and execute functor
   static void apply(std::shared_ptr<AMRmesh> pmesh, ConfigMap configMap,
                     HydroParams params, id2index_t fm, blockSize_t blockSizes,
                     uint32_t ghostWidth, uint32_t nbOctsPerGroup,
                     DataArrayBlock U, DataArrayBlock U_ghost,
                     DataArrayBlock Ugroup, uint32_t iGroup,
-                    FlagArrayBlock Interface_flags);
+                    InterfaceFlags interface_flags);
 
   // Called with parallel_for inside apply()
   void operator()(team_policy_t::member_type member) const;
@@ -78,7 +78,7 @@ public :
   uint32_t iGroup;
 
   //! 2:1 flagging mechanism
-  FlagArrayBlock Interface_flags;
+  InterfaceFlags interface_flags;
 
   // should we copy gravity ?
   bool copy_gravity;
