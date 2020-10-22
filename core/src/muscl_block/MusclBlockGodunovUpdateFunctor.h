@@ -191,10 +191,10 @@ public:
                                            dt);
 
     uint32_t nbTeams_ = configMap.getInteger("amr", "nbTeams", 16);
-    functor.setNbTeams(nbOctsPerGroup);
+    functor.setNbTeams(nbTeams_);
 
     // create kokkos execution policy for slopes computation
-    team_policy1_t policy1(nbOctsPerGroup,
+    team_policy1_t policy1(nbTeams_,
                            Kokkos::AUTO() /* team size */);
 
     // launch computation
@@ -202,7 +202,7 @@ public:
                          policy1, functor);
 
     // create kokkos execution policy for fluxes/update computation
-    team_policy2_t policy2(nbOctsPerGroup,
+    team_policy2_t policy2(nbTeams_,
                            Kokkos::AUTO() /* team size */);
 
     // launch computation
