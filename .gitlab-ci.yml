@@ -4,69 +4,86 @@
 #
 
 stages:
-  - build_openmp
-  - build_cuda
+  - build
+  - run
   - test
 
 variables:
   GIT_SUBMODULE_STRATEGY: recursive
 
-build_openmp:
-  stage: build_openmp
-  tags:
-    - kokkos-openmp
-  before_script:
-    - date
-    - lscpu
-  script:
-    - mkdir build_openmp
-    - cd build_openmp
-    - cmake -DDYABLO_ENABLE_UNIT_TESTING=ON ..
-    - make -j `nproc`
+# Global before and after script to log machine info
+before_script:
+  - date
+  - lscpu
+  - lspci | grep VGA
+
+after_script:
+  - date
+
+# Build Dyablo
+.build_template: &build_definition
+  stage: build
   artifacts:
     paths:
-      - build_openmp
+      - build
     expire_in: 1 week
-  after_script:
-    - date
 
-build_cuda:
-  stage: build_cuda
-  tags:
-    - kokkos-cuda
-  before_script:
-    - date
-    - lscpu
-    - lspci | grep VGA
-  script:
-    - mkdir build_cuda
-    - cd build_cuda
-    - cmake -DDYABLO_ENABLE_UNIT_TESTING=ON -DKokkos_ENABLE_CUDA=ON -DKokkos_ARCH='PASCAL61' ..
-    - make -j `nproc`
-  artifacts:
-    paths:
-      - build_cuda
-    expire_in: 1 week
-  after_script:
-    - date
-
-# run some interesting tests here
-test:openmp:
-  stage: test
-  dependencies: 
-    - build_openmp
+build::openmp:
+  <<: *build_definition
   tags:
     - kokkos-openmp
-  script: "cd build_openmp; make dyablo-test"
-  after_script:
-    - date
+  script:
+    - ci/build-openmp.sh
 
-test:cuda:
+build::cuda:
+  <<: *build_definition
+  tags:
+    - kokkos-openmp
+  script:
+    - ci/build-cuda.sh
+
+# Run unit tests
+.test_template: &test_definition
   stage: test
+  script: ci/run_unit_tests.sh
+
+.openmp_template: &openmp_definition
   dependencies: 
-    - build_cuda
+    - build::openmp
+  tags:
+    - kokkos-openmp
+
+.cuda_template: &cuda_definition
+  dependencies: 
+    - build::cuda
   tags:
     - kokkos-cuda
-  script: "cd build_cuda; make dyablo-test"
-  after_script:
-    - date
+
+test::openmp:
+  <<: *test_definition
+  <<: *openmp_definition
+
+test::cuda:
+  <<: *test_definition
+  <<: *cuda_definition
+
+# Run examples (optional)
+.run_template: &run_definition
+  stage: run
+  when: manual
+  artifacts:
+    paths:
+      - render.png
+    expire_in: 1 week
+
+run::blast_3D_block::openmp:
+  <<: *run_definition
+  <<: *openmp_definition
+  script: ci/run_and_render.sh blast_3D_block
+
+run::blast_3D_block::cuda:
+  <<: *run_definition
+  <<: *cuda_definition
+  script: ci/run_and_render.sh blast_3D_block
+
+
