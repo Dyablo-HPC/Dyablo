@@ -2,6 +2,7 @@
 # validate this script with :
 # https://gitlab.maisondelasimulation.fr/pkestene/dyablo/-/ci/lint
 #
+image: "arnodurocher/dyablo-ci"
 
 stages:
   - build
@@ -31,14 +32,14 @@ after_script:
 build::openmp:
   <<: *build_definition
   tags:
-    - kokkos-openmp
+    - docker
   script:
     - ci/build-openmp.sh
 
 build::cuda:
   <<: *build_definition
   tags:
-    - kokkos-openmp
+    - docker-cuda
   script:
     - ci/build-cuda.sh
 
@@ -51,13 +52,13 @@ build::cuda:
   needs: 
     - build::openmp
   tags:
-    - kokkos-openmp
+    - docker
 
 .cuda_template: &cuda_definition
   needs: 
     - build::cuda
   tags:
-    - kokkos-cuda
+    - docker-cuda
 
 test::openmp:
   <<: *test_definition
