@@ -16,7 +16,6 @@ variables:
 before_script:
   - date
   - lscpu
-  - lspci | grep VGA
 
 after_script:
   - date
@@ -55,6 +54,10 @@ build::cuda:
     - docker
 
 .cuda_template: &cuda_definition
+  before_script:
+    - date
+    - lscpu
+    - nvidia-smi
   needs: 
     - build::cuda
   tags:
