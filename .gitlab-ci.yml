@@ -7,6 +7,7 @@ image: "arnodurocher/dyablo-ci:cuda-11.0"
 stages:
   - build
   - run
+  - render
   - test
 
 variables:
@@ -102,5 +103,33 @@ run::blast_3D_block::cuda:
   <<: *run_definition
   <<: *cuda_definition
   script: ci/run_testcase.sh blast_3D_block
+
+# Render image for runs (optional)
+.render_template: &render_definition
+  when: manual
+  stage: render
+  tags:
+    - paraview
+  artifacts:
+    paths:
+      - render.png
+    expire_in: 1 week 
+
+render::blast_3D_block::openmp:
+  <<: *render_definition
+  needs: 
+    - run::blast_3D_block::openmp
+  script:
+    - ci/render.sh blast_3D_block
+
+render::blast_3D_block::cuda:
+  <<: *render_definition
+  needs: 
+    - run::blast_3D_block::cuda
+  script:
+    - ci/render.sh blast_3D_block
+
+
+
 
 
