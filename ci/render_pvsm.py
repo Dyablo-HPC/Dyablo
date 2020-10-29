@@ -10,5 +10,5 @@ image_filename = sys.argv[2]
 
 servermanager.LoadState(pvsm_filename)
 SetActiveView(GetRenderView())
-Render()
+#Render()
 WriteImage(image_filename)

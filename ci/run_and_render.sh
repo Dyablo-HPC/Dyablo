@@ -12,4 +12,4 @@ TESTCASE=$1
 cd build/dyablo/test/solver
 ./test_solver test_${TESTCASE}.ini
 
-pvpython ${root}/ci/render_pvsm.py visu_${TESTCASE}.pvsm ${root}/render.png
+pvbatch ${root}/ci/render_pvsm.py visu_${TESTCASE}.pvsm ${root}/render.png
