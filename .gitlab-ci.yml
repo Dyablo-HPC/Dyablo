@@ -106,10 +106,14 @@ run::blast_3D_block::cuda:
 
 # Render image for runs (optional)
 .render_template: &render_definition
+  image: "arnodurocher/dyablo-ci:cuda-11.0-visu"
   when: manual
   stage: render
+  before_script:
+    - Xvfb :99 &
+    - export DISPLAY=:99
   tags:
-    - paraview
+    - docker
   artifacts:
     paths:
       - render.png
