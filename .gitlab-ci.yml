@@ -2,7 +2,7 @@
 # validate this script with :
 # https://gitlab.maisondelasimulation.fr/pkestene/dyablo/-/ci/lint
 #
-image: "arnodurocher/dyablo-ci:cuda-11.0"
+image: "arnodurocher/dyablo-ci:cuda-11.0-visu"
 
 stages:
   - build
