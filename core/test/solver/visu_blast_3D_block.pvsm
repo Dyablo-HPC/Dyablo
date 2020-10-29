@@ -7389,10 +7389,10 @@
     </Proxy>
     <Proxy group="sources" type="XdmfReader" id="13559" servers="1">
       <Property name="FileNameInfo" id="13559.FileNameInfo" number_of_elements="1">
-        <Element index="0" value="/home/adurocher/dyablo/dyablo/build/dyablo/test/solver/test_blast_3D_block_main.xmf"/>
+        <Element index="0" value="test_blast_3D_block_main.xmf"/>
       </Property>
       <Property name="FileNames" id="13559.FileNames" number_of_elements="1">
-        <Element index="0" value="/home/adurocher/dyablo/dyablo/build/dyablo/test/solver/test_blast_3D_block_main.xmf"/>
+        <Element index="0" value="test_blast_3D_block_main.xmf"/>
         <Domain name="files" id="13559.FileNames.files"/>
       </Property>
       <Property name="TimestepValues" id="13559.TimestepValues" number_of_elements="2">
