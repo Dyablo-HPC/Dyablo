@@ -48,13 +48,13 @@ build::cuda:
   script: ci/run_unit_tests.sh
 
 .openmp_template: &openmp_definition
-  dependencies: 
+  needs: 
     - build::openmp
   tags:
     - kokkos-openmp
 
 .cuda_template: &cuda_definition
-  dependencies: 
+  needs: 
     - build::cuda
   tags:
     - kokkos-cuda
