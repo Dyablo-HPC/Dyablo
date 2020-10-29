@@ -2,7 +2,7 @@
 # validate this script with :
 # https://gitlab.maisondelasimulation.fr/pkestene/dyablo/-/ci/lint
 #
-image: "arnodurocher/dyablo-ci:cuda-11.0-visu"
+image: "arnodurocher/dyablo-ci:cuda-11.0"
 
 stages:
   - build
@@ -90,17 +90,17 @@ test::cuda:
   when: manual
   artifacts:
     paths:
-      - render.png
-    expire_in: 1 week
+      - build/dyablo/test/solver
+    expire_in: 1 day
 
 run::blast_3D_block::openmp:
   <<: *run_definition
   <<: *openmp_definition
-  script: ci/run_and_render.sh blast_3D_block
+  script: ci/run_testcase.sh blast_3D_block
 
 run::blast_3D_block::cuda:
   <<: *run_definition
   <<: *cuda_definition
-  script: ci/run_and_render.sh blast_3D_block
+  script: ci/run_testcase.sh blast_3D_block
 
 

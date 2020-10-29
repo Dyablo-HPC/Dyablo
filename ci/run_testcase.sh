@@ -12,4 +12,5 @@ TESTCASE=$1
 cd build/dyablo/test/solver
 ./test_solver test_${TESTCASE}.ini
 
-pvbatch ${root}/ci/render_pvsm.py visu_${TESTCASE}.pvsm ${root}/render.png
+#Render is not working in docker
+#pvbatch ${root}/ci/render_pvsm.py visu_${TESTCASE}.pvsm ${root}/render.png
