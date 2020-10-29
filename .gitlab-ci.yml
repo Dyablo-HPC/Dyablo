@@ -2,7 +2,7 @@
 # validate this script with :
 # https://gitlab.maisondelasimulation.fr/pkestene/dyablo/-/ci/lint
 #
-image: "arnodurocher/dyablo-ci"
+image: "arnodurocher/dyablo-ci:cuda-11.0"
 
 stages:
   - build
@@ -35,12 +35,25 @@ build::openmp:
   script:
     - ci/build-openmp.sh
 
-build::cuda:
+.build_cuda_template: &build_cuda_definition
   <<: *build_definition
   tags:
     - docker-cuda
   script:
     - ci/build-cuda.sh
+
+build::cuda:
+  <<: *build_cuda_definition
+
+build::cuda-10.2:
+  <<: *build_cuda_definition
+  image: "arnodurocher/dyablo-ci:cuda-10.2"
+  when: manual
+
+build::cuda-9.2:
+  <<: *build_cuda_definition
+  image: "arnodurocher/dyablo-ci:cuda-9.2"
+  when: manual
 
 # Run unit tests
 .test_template: &test_definition
