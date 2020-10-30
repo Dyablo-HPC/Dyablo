@@ -4,11 +4,21 @@ root=`pwd`
 
 if [ $# -eq 0 ]
 then
-    echo "run.sh needs a testcase name"
+    echo "render.sh <pvsm filename local to build/dyablo/test/solver>"
     exit -1
 fi
-TESTCASE=$1
+pvsm_filename=$1
 
 cd build/dyablo/test/solver
 
-pvbatch ${root}/ci/render_pvsm.py visu_${TESTCASE}.pvsm ${root}/render.png
+if [ -z ${DISPLAY+x} ]
+then
+    echo "No display detected : use Xvfb to emulate display"
+    Xvfb :99 &
+    # Set trap to kill Xvfb when script is over
+    XVFB_PID=$!
+    trap "kill ${XVFB_PID}" SIGINT SIGTERM EXIT
+    export DISPLAY=:99
+fi
+
+pvbatch --force-offscreen-rendering ${root}/ci/render_pvsm.py ${pvsm_filename} ${root}/render.png

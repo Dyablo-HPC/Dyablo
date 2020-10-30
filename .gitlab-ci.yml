@@ -38,6 +38,9 @@ build::openmp:
 
 .build_cuda_template: &build_cuda_definition
   <<: *build_definition
+  before_script:
+    - date
+    - nvcc --version
   tags:
     - docker-cuda
   script:
@@ -88,49 +91,25 @@ test::cuda:
 # Run examples (optional)
 .run_template: &run_definition
   stage: run
+  image: "arnodurocher/dyablo-ci:cuda-11.0-visu"
   when: manual
   artifacts:
     paths:
-      - build/dyablo/test/solver
-    expire_in: 1 day
+      - render.png
+    expire_in: 1 week
 
 run::blast_3D_block::openmp:
   <<: *run_definition
   <<: *openmp_definition
-  script: ci/run_testcase.sh blast_3D_block
+  script: 
+    - ci/run_testcase.sh test_blast_3D_block.ini
+    - ci/render.sh visu_blast_3D_block.pvsm
 
 run::blast_3D_block::cuda:
   <<: *run_definition
   <<: *cuda_definition
-  script: ci/run_testcase.sh blast_3D_block
-
-# Render image for runs (optional)
-.render_template: &render_definition
-  image: "arnodurocher/dyablo-ci:cuda-11.0-visu"
-  when: manual
-  stage: render
-  before_script:
-    - Xvfb :99 &
-    - export DISPLAY=:99
-  tags:
-    - docker
-  artifacts:
-    paths:
-      - render.png
-    expire_in: 1 week 
-
-render::blast_3D_block::openmp:
-  <<: *render_definition
-  needs: 
-    - run::blast_3D_block::openmp
-  script:
-    - ci/render.sh blast_3D_block
-
-render::blast_3D_block::cuda:
-  <<: *render_definition
-  needs: 
-    - run::blast_3D_block::cuda
-  script:
+  script: 
+    - ci/run_testcase.sh blast_3D_block
     - ci/render.sh blast_3D_block
 
 
