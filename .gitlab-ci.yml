@@ -109,8 +109,8 @@ run::blast_3D_block::cuda:
   <<: *run_definition
   <<: *cuda_definition
   script: 
-    - ci/run_testcase.sh blast_3D_block
-    - ci/render.sh blast_3D_block
+    - ci/run_testcase.sh test_blast_3D_block.ini
+    - ci/render.sh visu_blast_3D_block.pvsm
 
 
 
