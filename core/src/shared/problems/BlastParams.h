@@ -5,6 +5,7 @@
 #ifndef BLAST_PARAMS_H_
 #define BLAST_PARAMS_H_
 
+#include "shared/real_type.h"
 #include "utils/config/ConfigMap.h"
 
 /**

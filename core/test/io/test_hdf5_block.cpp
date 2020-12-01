@@ -20,7 +20,6 @@
 #include "muscl_block/utils_block.h"
 
 // testing muscl_block functor for initialization
-#include "muscl_block/init/InitBlast.h"
 #include "muscl_block/init/InitImplode.h"
 #include "muscl_block/init/InitGreshoVortex.h"
 
@@ -143,12 +142,12 @@ void run(std::string input_filename)
 
     DataArrayBlockHost userdataBlock_h = Kokkos::create_mirror(userdataBlock);
 
-    dyablo::muscl_block::InitBlastDataFunctor::apply(amr_mesh, 
-                                                     params, 
-                                                     configMap, 
-                                                     fm, 
-                                                     blockSizes,
-                                                     userdataBlock_h);
+    // dyablo::muscl_block::InitBlastDataFunctor::apply(amr_mesh, 
+    //                                                  params, 
+    //                                                  configMap, 
+    //                                                  fm, 
+    //                                                  blockSizes,
+    //                                                  userdataBlock_h);
     
     // copy device data into host - not needed for this test
     //Kokkos::deep_copy(userdataBlock_h, userdataBlock);

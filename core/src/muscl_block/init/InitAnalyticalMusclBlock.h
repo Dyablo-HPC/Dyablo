@@ -5,13 +5,14 @@
 
 #pragma once
 
-#include "../SolverHydroMusclBlock.h"
+#include "muscl_block/SolverHydroMusclBlock.h"
 
 namespace dyablo { 
 namespace muscl_block {
 
-class InitAnalytic{
+class InitAnalyticalMusclBlock{
 public:
+  using solver_t = SolverHydroMusclBlock;
 
   template< typename RefineFunctor, typename DataFunctor >
   static void init( SolverHydroMusclBlock *psolver, const RefineFunctor& refine, const DataFunctor& data )
