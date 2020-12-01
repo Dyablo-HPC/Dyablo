@@ -4,7 +4,7 @@
  */
 
 #include "InitBlast.h"
-#include "../SolverHydroMusclBlock.h"
+#include "InitAnalytic.h"
 
 namespace dyablo {
 namespace muscl_block {
@@ -21,66 +21,72 @@ namespace muscl_block {
  */
 void init_blast(SolverHydroMusclBlock *psolver)
 {
+  const auto dimType = psolver->params.dimType;
+  // blast problem parameters
+  BlastParams bParams(psolver->configMap);
+  const real_t radius            = bParams.blast_radius;
+  const real_t blast_center_x    = bParams.blast_center_x;
+  const real_t blast_center_y    = bParams.blast_center_y;
+  const real_t blast_center_z    = bParams.blast_center_z;
+  const real_t blast_density_in  = bParams.blast_density_in;
+  const real_t blast_density_out = bParams.blast_density_out;
+  const real_t blast_pressure_in = bParams.blast_pressure_in;
+  const real_t blast_pressure_out= bParams.blast_pressure_out;
+  const real_t gamma0            = psolver->params.settings.gamma0;
 
-  std::shared_ptr<AMRmesh> amr_mesh = psolver->amr_mesh;
-  ConfigMap&   configMap = psolver->configMap;
-  HydroParams& params    = psolver->params;
+  auto refine = [=](Kokkos::Array<real_t, 3> cell_center, Kokkos::Array<real_t, 3> cell_size)
+  {
+    real_t x = cell_center[IX];
+    real_t y = cell_center[IY];
+    real_t z = cell_center[IZ];
 
-  /*
-   * this is the initial global refine, to reach level_min / no parallelism
-   * so far (every MPI process does that)
-   */
-  int level_min = params.level_min;
-  int level_max = params.level_max;  
+    //TODO : Add support for non-square cells
+    real_t cellsize = cell_size[IX];
 
-  for (int iter=0; iter<level_min; iter++) {
-    amr_mesh->adaptGlobalRefine();
-  }
-#if BITPIT_ENABLE_MPI==1
-  // (Load)Balance the octree over the MPI processes.
-  amr_mesh->loadBalance();
-#endif
-  //std::cout << "MPI rank=" << amr_mesh->getRank() << " | NB cells =" << amr_mesh->getNumOctants() << "\n";
+    real_t d2 = (x-blast_center_x)*(x-blast_center_x) +
+                (y-blast_center_y)*(y-blast_center_y);
 
-  // after the global refine stages, all cells are at level = level_min
+    if (dimType == THREE_D)
+        d2 += (z-blast_center_z)*(z-blast_center_z);
 
-  // genuine initial refinement - mesh only, no heavy data
-  for (int level=level_min; level<level_max; ++level) {
+    bool should_refine = ( fabs(sqrt(d2) - radius) < cellsize*0.75 );
 
-    // mark cells for refinement
-    InitBlastRefineFunctor::apply(amr_mesh, configMap, params, level);
+    return should_refine;
+  };
 
-    // actually perform refinement
-    amr_mesh->adapt();
+  auto data = [=](Kokkos::Array<real_t, 3> cell_center, Kokkos::Array<real_t, 3> cell_size) -> HydroState3d
+  {
+    real_t x = cell_center[IX];
+    real_t y = cell_center[IY];
+    real_t z = cell_center[IZ];
 
-    // re-compute mesh connectivity (morton index list, nodes coordinates, ...)
-    amr_mesh->updateConnectivity();
+    real_t d2 = (x-blast_center_x)*(x-blast_center_x) +
+                (y-blast_center_y)*(y-blast_center_y);
 
-#if BITPIT_ENABLE_MPI==1
-    // (Load)Balance the octree over the MPI processes.
-    amr_mesh->loadBalance();
-#endif
+    if (dimType == THREE_D)
+        d2 += (z-blast_center_z)*(z-blast_center_z);
 
-  } // end for level
+    HydroState3d celldata;
+    if (d2 < radius*radius) {
+      celldata[ID] = blast_density_in;
+      celldata[IP] = blast_pressure_in/(gamma0-1.0);
+      celldata[IU] = 0.0;
+      celldata[IV] = 0.0;
+    } else {
+      celldata[ID] = blast_density_out;
+      celldata[IP] = blast_pressure_out/(gamma0-1.0);
+      celldata[IU] = 0.0;
+      celldata[IV] = 0.0;
+    }
 
-  // field manager index array
-  auto fm = psolver->fieldMgr.get_id2index();
+    if (dimType == THREE_D)
+      celldata[IW] = 0.0;
 
-  // now we know the size of the mesh, we can allocate memory for
-  // heavy data (U, U2, Uhost, ...)
-  psolver->resize_solver_data();
+    return celldata;
+  };
 
-  /*
-   * perform user data init
-   */
-  InitBlastDataFunctor::apply(amr_mesh, params, configMap, fm, 
-                              psolver->blockSizes,
-                              psolver->Uhost);
-
-  // upload data on device
-  Kokkos::deep_copy(psolver->U, psolver->Uhost);
-
-} // init_blast
+  InitAnalytic::init(psolver, refine, data);
+}
 
 } // namespace muscl_block
 
