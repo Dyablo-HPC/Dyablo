@@ -78,6 +78,9 @@ private:
   //using shared_2d_t  = Kokkos::View<real_t**, shared_space, Kokkos::MemoryUnmanaged>;
 
 public:
+  using CellIterator = SolverHydroMusclBlock::CellIterator;
+  using CellIndex = SolverHydroMusclBlock::CellIndex;
+
   using index_t = int32_t;
 
   void setNbTeams(uint32_t nbTeams_) { nbTeams = nbTeams_; };
@@ -329,8 +332,7 @@ public:
    */
   KOKKOS_INLINE_FUNCTION
   GravityField 
-  get_gravity_field(uint32_t index,
-                    uint32_t iOct_local) const
+  get_gravity_field(const CellIndex& iCell) const
   {
     GravityField res{0.0, 0.0, 0.0};
     if (params.gravity_type == GRAVITY_CST_SCALAR) {
@@ -340,10 +342,11 @@ public:
         res[IZ] = params.gz;
     }
     else if (params.gravity_type == GRAVITY_CST_FIELD) {
-      res[IX] = Ugroup(index, fm[IGX], iOct_local);
-      res[IY] = Ugroup(index, fm[IGY], iOct_local);
+      CellIterator Ugroup_cell( Ugroup, iCell, fm);
+      res[IX] = Ugroup_cell[IGX];
+      res[IY] = Ugroup_cell[IGY];
       if (params.dimType == THREE_D)
-        res[IZ] = Ugroup(index, fm[IGZ], iOct_local);
+        res[IZ] = Ugroup_cell[IGZ];
     }
 
     return res;
@@ -362,18 +365,18 @@ public:
   template <class HydroState>
   KOKKOS_INLINE_FUNCTION
   HydroState
-  get_cons_variables(uint32_t index,
-                     uint32_t iOct_local) const
+  get_cons_variables(const CellIndex& iCell) const
   {
-
     HydroState q;
 
-    q[ID] = Ugroup(index, fm[ID], iOct_local);
-    q[IP] = Ugroup(index, fm[IP], iOct_local);
-    q[IU] = Ugroup(index, fm[IU], iOct_local);
-    q[IV] = Ugroup(index, fm[IV], iOct_local);
+    CellIterator Ugroup_cell( Ugroup, iCell, fm);
+
+    q[ID] = Ugroup_cell[ID];
+    q[IP] = Ugroup_cell[IP];
+    q[IU] = Ugroup_cell[IU];
+    q[IV] = Ugroup_cell[IV];
     if (std::is_same<HydroState, HydroState3d>::value)
-      q[IW] = Ugroup(index, fm[IW], iOct_local);
+      q[IW] = Ugroup_cell[IW];
 
     return q;
 
@@ -391,18 +394,19 @@ public:
   template <class HydroState>
   KOKKOS_INLINE_FUNCTION
       HydroState
-      get_prim_variables(uint32_t index,
-                         uint32_t iOct_local) const
+      get_prim_variables(const CellIndex& iCell) const
   {
 
     HydroState q;
 
-    q[ID] = Qgroup(index, fm[ID], iOct_local);
-    q[IP] = Qgroup(index, fm[IP], iOct_local);
-    q[IU] = Qgroup(index, fm[IU], iOct_local);
-    q[IV] = Qgroup(index, fm[IV], iOct_local);
+    CellIterator Qgroup_cell(Qgroup, iCell, fm);
+
+    q[ID] = Qgroup_cell[ID];
+    q[IP] = Qgroup_cell[IP];
+    q[IU] = Qgroup_cell[IU];
+    q[IV] = Qgroup_cell[IV];
     if (std::is_same<HydroState, HydroState3d>::value)
-      q[IW] = Qgroup(index, fm[IW], iOct_local);
+      q[IW] = Qgroup_cell[IW];
 
     return q;
 
@@ -776,9 +780,8 @@ public:
    */
   KOKKOS_INLINE_FUNCTION
   HydroState3d reconstruct_state_3d(const HydroState3d& q,
-                                    uint32_t index,
-                                    uint32_t iOct_local,
-                                    offsets_t offsets,
+                                    const CellIndex& iCell,
+                                    CellIndex::offset_t offsets,
                                     real_t dtdx,
                                     real_t dtdy,
                                     real_t dtdz) const
@@ -793,24 +796,28 @@ public:
     const real_t v = q[IV];
     const real_t w = q[IW];
 
+    CellIterator SlopesX_cell( SlopesX, iCell, fm );
+    CellIterator SlopesY_cell( SlopesY, iCell, fm );
+    CellIterator SlopesZ_cell( SlopesZ, iCell, fm );
+
     // retrieve variations = dx * slopes
-    const real_t drx = SlopesX(index, fm[ID], iOct_local) * 0.5;
-    const real_t dpx = SlopesX(index, fm[IP], iOct_local) * 0.5;
-    const real_t dux = SlopesX(index, fm[IU], iOct_local) * 0.5;
-    const real_t dvx = SlopesX(index, fm[IV], iOct_local) * 0.5;
-    const real_t dwx = SlopesX(index, fm[IW], iOct_local) * 0.5;
-
-    const real_t dry = SlopesY(index, fm[ID], iOct_local) * 0.5;
-    const real_t dpy = SlopesY(index, fm[IP], iOct_local) * 0.5;
-    const real_t duy = SlopesY(index, fm[IU], iOct_local) * 0.5;
-    const real_t dvy = SlopesY(index, fm[IV], iOct_local) * 0.5;
-    const real_t dwy = SlopesY(index, fm[IW], iOct_local) * 0.5;
-
-    const real_t drz = SlopesZ(index, fm[ID], iOct_local) * 0.5;
-    const real_t dpz = SlopesZ(index, fm[IP], iOct_local) * 0.5;
-    const real_t duz = SlopesZ(index, fm[IU], iOct_local) * 0.5;
-    const real_t dvz = SlopesZ(index, fm[IV], iOct_local) * 0.5;
-    const real_t dwz = SlopesZ(index, fm[IW], iOct_local) * 0.5;
+    const real_t drx = SlopesX_cell[ID] * 0.5;
+    const real_t dpx = SlopesX_cell[IP] * 0.5;
+    const real_t dux = SlopesX_cell[IU] * 0.5;
+    const real_t dvx = SlopesX_cell[IV] * 0.5;
+    const real_t dwx = SlopesX_cell[IW] * 0.5;
+    
+    const real_t dry = SlopesY_cell[ID] * 0.5;
+    const real_t dpy = SlopesY_cell[IP] * 0.5;
+    const real_t duy = SlopesY_cell[IU] * 0.5;
+    const real_t dvy = SlopesY_cell[IV] * 0.5;
+    const real_t dwy = SlopesY_cell[IW] * 0.5;
+    
+    const real_t drz = SlopesZ_cell[ID] * 0.5;
+    const real_t dpz = SlopesZ_cell[IP] * 0.5;
+    const real_t duz = SlopesZ_cell[IU] * 0.5;
+    const real_t dvz = SlopesZ_cell[IV] * 0.5;
+    const real_t dwz = SlopesZ_cell[IW] * 0.5;
 
     // source terms (with transverse derivatives)
     const real_t sr0 = (-u * drx - dux * r) * dtdx + (-v * dry - dvy * r) * dtdy + (-w * drz - dwz * r) * dtdz;
@@ -909,723 +916,725 @@ public:
 
   } // compute_slopes_2d
 
-  // ====================================================================
-  // ====================================================================
-  KOKKOS_INLINE_FUNCTION
-  void compute_fluxes_and_update_2d_non_conformal(thread2_t member) const
-  {
-    // iOct must span the range [iGroup*nbOctsPerGroup ,
-    // (iGroup+1)*nbOctsPerGroup [
-    uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
+  // // ====================================================================
+  // // ====================================================================
+  // KOKKOS_INLINE_FUNCTION
+  // void compute_fluxes_and_update_2d_non_conformal(thread2_t member) const
+  // {
+  //   // iOct must span the range [iGroup*nbOctsPerGroup ,
+  //   // (iGroup+1)*nbOctsPerGroup [
+  //   uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
 
-    // octant id inside the Ugroup data array
-    uint32_t iOct_local = member.league_rank();
+  //   // octant id inside the Ugroup data array
+  //   uint32_t iOct_local = member.league_rank();
 
-    // compute first octant index after current group
-    uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
+  //   // compute first octant index after current group
+  //   uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
 
-    const uint32_t &bx = blockSizes[IX];
-    const uint32_t &by = blockSizes[IY];
-    const real_t Lx = params.xmax - params.xmin;
-    const real_t Ly = params.ymax - params.ymin;
+  //   const uint32_t &bx = blockSizes[IX];
+  //   const uint32_t &by = blockSizes[IY];
+  //   const real_t Lx = params.xmax - params.xmin;
+  //   const real_t Ly = params.ymax - params.ymin;
 
-    while (iOct < iOctNextGroup and iOct < nbOcts)
-    {
-      // compute dx / dy
-      const real_t dx = lmesh.getSize({iOct,false}) * Lx / bx;
-      const real_t dy = lmesh.getSize({iOct,false}) * Ly / by;
+  //   while (iOct < iOctNextGroup and iOct < nbOcts)
+  //   {
+  //     // compute dx / dy
+  //     const real_t dx = lmesh.getSize({iOct,false}) * Lx / bx;
+  //     const real_t dy = lmesh.getSize({iOct,false}) * Ly / by;
 
-      // TODO : Factor the update of U2 in an inline function instea of repeating the same block
-      // of code again and again
+  //     // TODO : Factor the update of U2 in an inline function instea of repeating the same block
+  //     // of code again and again
 
-      // Conformal interface area
-      const real_t dSx_c = dy; // Interface when computing x flux is of length dy
-      const real_t dSy_c = dx;
+  //     // Conformal interface area
+  //     const real_t dSx_c = dy; // Interface when computing x flux is of length dy
+  //     const real_t dSy_c = dx;
 
-      // Non conformal interface area: divided by the number of neighbours
-      const real_t dSx_nc = dSx_c * 0.5;
-      const real_t dSy_nc = dSy_c * 0.5;
+  //     // Non conformal interface area: divided by the number of neighbours
+  //     const real_t dSx_nc = dSx_c * 0.5;
+  //     const real_t dSy_nc = dSy_c * 0.5;
 
-      // Volume
-      const real_t dV = dx * dy;
+  //     // Volume
+  //     const real_t dV = dx * dy;
 
-      // Scaling for the flux in conformal and non conformal cases
-      const real_t scale_x_c = dt * dSx_c / dV;
-      const real_t scale_y_c = dt * dSy_c / dV;
-      const real_t scale_x_nc = dt * dSx_nc / dV;
-      const real_t scale_y_nc = dt * dSy_nc / dV;
+  //     // Scaling for the flux in conformal and non conformal cases
+  //     const real_t scale_x_c = dt * dSx_c / dV;
+  //     const real_t scale_y_c = dt * dSy_c / dV;
+  //     const real_t scale_x_nc = dt * dSx_nc / dV;
+  //     const real_t scale_y_nc = dt * dSy_nc / dV;
 
-      // We update the cells at the LEFT border if they have non-conformal neighbours
-      if (interface_flags.isFaceNonConformal(iOct_local, FACE_LEFT))
-      {
-        const uint32_t ii = 0;
-        Kokkos::parallel_for(
-            Kokkos::TeamVectorRange(member, by),
-            KOKKOS_LAMBDA(const int32_t jj) {
-              // Position in the original block
-              // corresponding index in the full ghosted block
-              const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
-              GravityField g;
+  //     // We update the cells at the LEFT border if they have non-conformal neighbours
+  //     if (interface_flags.isFaceNonConformal(iOct_local, FACE_LEFT))
+  //     {
+  //       const uint32_t ii = 0;
+  //       Kokkos::parallel_for(
+  //           Kokkos::TeamVectorRange(member, by),
+  //           KOKKOS_LAMBDA(const int32_t jj) {
+  //             // Position in the original block
+  //             // corresponding index in the full ghosted block
+  //             const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
+  //             GravityField g;
 
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
               
-              // applying gravity on the primitive variable
-              if (has_gravity) {
-                g = get_gravity_field(ig, iOct_local);
-                apply_gravity_prediction(qprim, g);
-              }
-
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
-              if (interface_flags.isFaceBigger(iOct_local, FACE_LEFT))
-              {
-                // step 1: compute flux (Riemann solver) with centered values
-                HydroState2d qR = qprim;
-                HydroState2d qL = get_prim_variables<HydroState2d>(ig - 1, iOct_local);
-                  if (has_gravity) {
-                  g = get_gravity_field(ig-1, iOct_local);
-                  apply_gravity_prediction(qL, g);
-                }
-
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 2: accumulate flux in current cell
-                qcons += flux * scale_x_c;
-              }
-              // If we are bigger than the neighbors we sum two fluxes coming from the small cells
-              else if (interface_flags.isFaceSmaller(iOct_local, FACE_LEFT))
-              {
-                // step 1: get the states of both neighbour cell
-                HydroState2d qR = qprim;
-                HydroState2d q0, q1;
-                GravityField g0, g1;
-                get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_X, FACE_LEFT, q0, q1, g0, g1);
-
-                if (has_gravity) {
-                  apply_gravity_prediction(q0, g0);
-                  apply_gravity_prediction(q1, g1);
-                }
-
-                // step 2: solver is called directly on average states, no reconstruction is done
-                HydroState2d flux_0 = riemann_hydro(q0, qR, params);
-                HydroState2d flux_1 = riemann_hydro(q1, qR, params);
-
-                qcons += flux_0 * scale_x_nc;
-                qcons += flux_1 * scale_x_nc;
-              }
-
-              // finally, update conservative variable in U2
-              uint32_t index_non_ghosted = ii + bx * jj;
-
-              U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
-            });
-      }
-
-      // We update the cells at the RIGHT border if they have non-conformal neighbours
-      if (interface_flags.isFaceNonConformal(iOct_local, FACE_RIGHT))
-      {
-        const uint32_t ii = bx - 1;
-        Kokkos::parallel_for(
-            Kokkos::TeamVectorRange(member, by),
-            KOKKOS_LAMBDA(const int32_t jj) {
-              // Position in the original block
-              // corresponding index in the full ghosted block
-              const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
-
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
-              GravityField g;
-              if (has_gravity) {
-                // applying gravity on the primitive variable
-                g = get_gravity_field(ig, iOct_local);
-                apply_gravity_prediction(qprim, g);
-              }
-
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
-              if (interface_flags.isFaceBigger(iOct_local, FACE_RIGHT))
-              {
-                // step 1: compute flux (Riemann solver) with centered values
-                HydroState2d qL = qprim;
-                HydroState2d qR = get_prim_variables<HydroState2d>(ig + 1, iOct_local);
-
-                if (has_gravity) {
-                  g = get_gravity_field(ig+1, iOct_local);
-                  apply_gravity_prediction(qR, g);
-                }
-
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 2: accumulate flux in current cell
-                qcons -= flux * scale_x_c;
-              }
-              else if (interface_flags.isFaceSmaller(iOct_local, FACE_RIGHT))
-              {
-                // step 1: get the states of both neighbour cells
-                HydroState2d qL = qprim;
-                HydroState2d q0, q1;
-                GravityField g0, g1;
-                get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_X, FACE_RIGHT, q0, q1, g0, g1);
-
-                if (has_gravity) {
-                  apply_gravity_prediction(q0, g0);
-                  apply_gravity_prediction(q1, g1);
-                }
-
-                // step 2: solver is called directly on average states, no reconstruction is done
-                HydroState2d flux_0 = riemann_hydro(qL, q0, params);
-                HydroState2d flux_1 = riemann_hydro(qL, q1, params);
-
-                // step 3: accumulate
-                qcons -= flux_0 * scale_x_nc;
-                qcons -= flux_1 * scale_x_nc;
-              }
-
-              // finally, update conservative variable in U2
-              uint32_t index_non_ghosted = ii + bx * jj;
-
-              U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
-            });
-      }
-
-      // We update the cells at the BOTTOM border if they have non-conformal neighbours
-      if (interface_flags.isFaceNonConformal(iOct_local, FACE_BOTTOM))
-      {
-        const uint32_t jj = 0;
-        Kokkos::parallel_for(
-            Kokkos::TeamVectorRange(member, bx),
-            KOKKOS_LAMBDA(const int32_t ii) {
-              // Position in the original block
-              // corresponding index in the full ghosted block
-              const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
-
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
-              GravityField g;
-
-              if (has_gravity) {
-                // applying gravity on the primitive variable
-                g = get_gravity_field(ig, iOct_local);
-                apply_gravity_prediction(qprim, g);
-              }
-
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
-
-              if (interface_flags.isFaceBigger(iOct_local, FACE_BOTTOM))
-              {
-                // step 1: Swap u and v in states
-                HydroState2d qL = get_prim_variables<HydroState2d>(ig - bx_g, iOct_local);
-                HydroState2d qR = qprim;
-
-                if (has_gravity) {
-                  g = get_gravity_field(ig-bx_g, iOct_local);
-                  apply_gravity_prediction(qL, g);
-                }
-
-                my_swap(qL[IU], qL[IV]);
-                my_swap(qR[IU], qR[IV]);
-
-                // step 2: compute flux (Riemann solver) with centered values
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 3: swap back and accumulate flux
-                my_swap(flux[IU], flux[IV]);
-                qcons += flux * scale_y_c;
-              }
-              else if (interface_flags.isFaceSmaller(iOct_local, FACE_BOTTOM))
-              {
-                // step 1: get the states of both neighbour cells
-                HydroState2d qR = qprim;
-                HydroState2d q0, q1;
-                GravityField g0, g1;
-                get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_Y, FACE_LEFT, q0, q1, g0, g1);
-
-                if (has_gravity) {
-                  apply_gravity_prediction(q0, g0);
-                  apply_gravity_prediction(q1, g1);
-                }
-
-                // step 2: u and v in states
-                my_swap(q0[IU], q0[IV]);
-                my_swap(q1[IU], q1[IV]);
-                my_swap(qR[IU], qR[IV]);
-
-                // step 3: solver is called directly on average states, no reconstruction is done
-                HydroState2d flux_0 = riemann_hydro(q0, qR, params);
-                HydroState2d flux_1 = riemann_hydro(q1, qR, params);
-
-                // step 4: swap back and accumulate
-                my_swap(flux_0[IU], flux_0[IV]);
-                my_swap(flux_1[IU], flux_1[IV]);
-
-                qcons += flux_0 * scale_y_nc;
-                qcons += flux_1 * scale_y_nc;
-              }
-
-              // finally, update conservative variable in U2
-              uint32_t index_non_ghosted = ii + bx * jj;
-
-              U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
-            });
-      }
-
-      // We update the cells at the TOP border if they have non-conformal neighbours
-      if (interface_flags.isFaceNonConformal(iOct_local, FACE_TOP))
-      {
-        const uint32_t jj = by - 1;
-        Kokkos::parallel_for(
-            Kokkos::TeamVectorRange(member, bx),
-            KOKKOS_LAMBDA(const int32_t ii) {
-              // Position in the original block
-              // corresponding index in the full ghosted block
-              const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
-
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
-              GravityField g;
-
-              if (has_gravity) {
-                // applying gravity on the primitive variable
-                g = get_gravity_field(ig, iOct_local);
-                apply_gravity_prediction(qprim, g);
-              }
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
-
-              if (interface_flags.isFaceBigger(iOct_local, FACE_TOP))
-              {
-                // step 1: Swap u and v in states
-                HydroState2d qR = get_prim_variables<HydroState2d>(ig + bx_g, iOct_local);
-                HydroState2d qL = qprim;
-
-                if (has_gravity) {
-                  g = get_gravity_field(ig+bx_g, iOct_local);
-                  apply_gravity_prediction(qR, g);
-                }
-                my_swap(qL[IU], qL[IV]);
-                my_swap(qR[IU], qR[IV]);
-
-                // step 2: compute flux (Riemann solver) with centered values
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 3: swap back and accumulate flux
-                my_swap(flux[IU], flux[IV]);
-                qcons -= flux * scale_y_c;
-              }
-              else if (interface_flags.isFaceSmaller(iOct_local, FACE_TOP))
-              {
-                // step1: get the states of both neighbour cells
-                HydroState2d qL = qprim;
-                HydroState2d q0, q1;
-                GravityField g0, g1;
-                get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_Y, FACE_RIGHT, q0, q1, g0, g1);
-
-                if (has_gravity) {
-                  apply_gravity_prediction(q0, g0);
-                  apply_gravity_prediction(q1, g1);
-                }
-
-                // step 2: swap u and v in states
-                my_swap(qL[IU], qL[IV]);
-                my_swap(q0[IU], q0[IV]);
-                my_swap(q1[IU], q1[IV]);
-
-                // step 3 : solver is called directly on average states, no reconstruction is done
-                HydroState2d flux_0 = riemann_hydro(qL, q0, params);
-                HydroState2d flux_1 = riemann_hydro(qL, q1, params);
-
-                // step 4: swap back and accumulate
-                my_swap(flux_0[IU], flux_0[IV]);
-                my_swap(flux_1[IU], flux_1[IV]);
-
-                qcons -= flux_0 * scale_y_nc;
-                qcons -= flux_1 * scale_y_nc;
-              }
-
-              // finally, update conservative variable in U2
-              uint32_t index_non_ghosted = ii + bx * jj;
-
-              U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
-            });
-      }
-
-      iOct += nbTeams;
-      iOct_local += nbTeams;
-
-    } // end while iOct < nbOct
-
-  } // compute_fluxes_and_update_2d_non_conformal
-
-  // ====================================================================
-  // ====================================================================
-  KOKKOS_INLINE_FUNCTION
-  void compute_fluxes_and_update_2d_conformal(thread2_t member) const
-  {
-    // iOct must span the range [iGroup*nbOctsPerGroup ,
-    // (iGroup+1)*nbOctsPerGroup [
-    uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
-
-    // octant id inside the Ugroup data array
-    uint32_t iOct_local = member.league_rank();
-
-    // compute first octant index after current group
-    uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
-
-    const uint32_t &bx = blockSizes[IX];
-    const uint32_t &by = blockSizes[IY];
-    const real_t Lx = params.xmax - params.xmin;
-    const real_t Ly = params.ymax - params.ymin;
-
-    while (iOct < iOctNextGroup and iOct < nbOcts)
-    {
-
-      // compute dx / dy
-      const real_t dx = lmesh.getSize({iOct,false}) * Lx / bx;
-      const real_t dy = lmesh.getSize({iOct,false}) * Ly / by;
-
-      const real_t dtdx = dt / dx;
-      const real_t dtdy = dt / dy;
-
-      /*
-       * reconstruct states on cells face and update
-       */
-      Kokkos::parallel_for(
-          Kokkos::TeamVectorRange(member, nbCellsPerBlock),
-          KOKKOS_LAMBDA(const int32_t index) {
-            // convert index to coordinates in ghosted block (minus 1 !)
-            //index = i + bx1 * j
-            const uint32_t j = index / bx;
-            const uint32_t i = index - j * bx;
-
-            // corresponding index in the full ghosted block
-            // i -> i+1
-            // j -> j+1
-            const uint32_t ig = (i + ghostWidth) + bx_g * (j + ghostWidth);
-
-            // the following condition makes sure we stay inside
-            // the inner block
-            if (/*i >= 0 and*/ i < bx and
-                /*j >= 0 and*/ j < by)
-            {
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
-              GravityField gc = get_gravity_field(ig, iOct_local);
-              GravityField g;
-
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = get_cons_variables<HydroState2d>(ig, iOct_local);
-
-              auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
-              {
-                offsets_t offsets = {0.,0.,0.};
-                int32_t face_sign = (face == FACE_LEFT) ? -1 : 1;
-                offsets[dir] = -face_sign; 
-                int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] );
-
-                // get state in neighbor along dir
-                HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + ioffset, iOct_local);
-
-                // reconstruct "left/right" state
-                HydroState2d qout =
-                    reconstruct_state_2d(qprim_n, ig + ioffset, iOct_local, offsets, dtdx, dtdy);
-
-                // step 2 : reconstruct state in current cell (offset is negated compared to other cell)
-                offsets[IX] = - offsets[IX];
-                offsets[IY] = - offsets[IY];
-                offsets[IZ] = - offsets[IZ];
-                HydroState2d qin = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
-
-                // step 3 : compute gravity
-                if (has_gravity) {
-                  apply_gravity_prediction(qin, gc); // Prediction for local cell
-                  g = get_gravity_field(ig + ioffset, iOct_local);
-                  apply_gravity_prediction(qout, g); // Prediction for neighbor cell
-                }
-
-                HydroState2d& qL = (face==FACE_LEFT) ? qout : qin;
-                HydroState2d& qR = (face==FACE_LEFT) ? qin : qout;
-
-                if( dir == IY )
-              {
-                // swap IU / IV
-                my_swap(qL[IU], qL[IV]);
-                my_swap(qR[IU], qR[IV]);
-                }
-
-                // step 4 : compute flux (Riemann solver)
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                if( dir == IY )
-                my_swap(flux[IU], flux[IV]);
-
-                // step 5 : accumulate flux in current cell
-                qcons -= flux * ( offsets[IX] * dtdx + offsets[IY] * dtdy ) ;
-              };
-
-              // compute from left face along x dir
-              if (i > 0 or interface_flags.isFaceConformal(iOct_local, FACE_LEFT))
-              {
-                process_axis(IX, FACE_LEFT);
-              }
-              // compute flux from right face along x dir
-              if (i < bx - 1 or interface_flags.isFaceConformal(iOct_local, FACE_RIGHT))
-              {
-                process_axis(IX, FACE_RIGHT);
-              }
-              // compute flux from left face along y dir
-              if (j > 0 or interface_flags.isFaceConformal(iOct_local, FACE_BOTTOM))
-              {
-                process_axis(IY, FACE_LEFT);
-              }
-              // compute flux from right face along y dir
-              if (j < by - 1 or interface_flags.isFaceConformal(iOct_local, FACE_TOP))
-              {
-                process_axis(IY, FACE_RIGHT);
-              }
-
-              // lastly update conservative variable in U2
-              uint32_t index_non_ghosted = i + bx * j; //(i-1) + bx * (j-1);
-
-              U2(index_non_ghosted, fm[ID], iOct) = qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) = qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) = qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) = qcons[IV];
-
-            } // end if inside inner block
-          }); // end TeamVectorRange
-
-      iOct += nbTeams;
-      iOct_local += nbTeams;
-
-    } // end while iOct < nbOct
-
-  } // compute_fluxes_and_update_2d_conformal
-
-  // ====================================================================
-  // ====================================================================
-  KOKKOS_INLINE_FUNCTION
-  void compute_fluxes_and_update_2d_non_conservative(thread2_t member) const
-  {
-    // iOct must span the range [iGroup*nbOctsPerGroup ,
-    // (iGroup+1)*nbOctsPerGroup [
-    uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
-
-    // octant id inside the Ugroup data array
-    uint32_t iOct_local = member.league_rank();
-
-    // compute first octant index after current group
-    uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
-
-    const uint32_t &bx = blockSizes[IX];
-    const uint32_t &by = blockSizes[IY];
-
-    while (iOct < iOctNextGroup and iOct < nbOcts)
-    {
-
-      // compute dx / dy
-      const real_t dx = (iOct < nbOcts) ? lmesh.getSize({iOct,false}) / bx : 1.0;
-      const real_t dy = (iOct < nbOcts) ? lmesh.getSize({iOct,false}) / by : 1.0;
-
-      const real_t dtdx = dt / dx;
-      const real_t dtdy = dt / dy;
-
-      /*
-       * reconstruct states on cells face and update
-       */
-      Kokkos::parallel_for(
-          Kokkos::TeamVectorRange(member, nbCellsPerBlock1),
-          KOKKOS_LAMBDA(const int32_t index) {
-            // convert index to coordinates in ghosted block (minus 1 !)
-            //index = i + bx1 * j
-            const int j = index / bx1;
-            const int i = index - j * bx1;
-
-            // corresponding index in the full ghosted block
-            // i -> i+1
-            // j -> j+1
-            const uint32_t ig = (i + 1) + bx_g * (j + 1);
-
-            // the following condition makes sure we stay inside
-            // the inner block
-            if (i > 0 and i < bx1 - 1 and
-                j > 0 and j < by1 - 1)
-            {
-              // get current location primitive variables state
-              HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
-
-              // fluxes will be accumulated in qcons
-              HydroState2d qcons = get_cons_variables<HydroState2d>(ig, iOct_local);
-
-             /*
-              * compute from left face along x dir
-              */
-              {
-                // step 1 : reconstruct state in the left neighbor
-
-                // get state in neighbor along X
-                HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig - 1, iOct_local);
-
-                //
-                offsets_t offsets = {1.0, 0.0, 0.0};
-
-                // reconstruct state in left neighbor
-                HydroState2d qL = reconstruct_state_2d(qprim_n, ig - 1, iOct_local, offsets, dtdx, dtdy);
-
-                // step 2 : reconstruct state in current cell
-                offsets = {-1.0, 0.0, 0.0};
-
-                HydroState2d qR = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
-
-                // step 3 : compute flux (Riemann solver)
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 4 : accumulate flux in current cell
-                qcons += flux * dtdx;
-              }
-
-              /*
-               * compute flux from right face along x dir
-               */
-              {
-                // step 1 : reconstruct state in the left neighbor
-
-                // get state in neighbor along X
-                HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + 1, iOct_local);
-
-                //
-                offsets_t offsets = {-1.0, 0.0, 0.0};
-
-                // reconstruct state in right neighbor
-                HydroState2d qR = reconstruct_state_2d(qprim_n, ig + 1, iOct_local, offsets, dtdx, dtdy);
-
-                // step 2 : reconstruct state in current cell
-                offsets = {1.0, 0.0, 0.0};
-
-                HydroState2d qL = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
-
-                // step 3 : compute flux (Riemann solver)
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                // step 4 : accumulate flux in current cell
-                qcons -= flux * dtdx;
-              }
-
-              /*
-               * compute flux from left face along y dir
-               */
-              {
-                // step 1 : reconstruct state in the left neighbor
-
-                // get state in neighbor along X
-                HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig - bx_g, iOct_local);
-
-                //
-                offsets_t offsets = {0.0, 1.0, 0.0};
-
-                // reconstruct "left" state
-                HydroState2d qL = reconstruct_state_2d(qprim_n, ig - bx_g, iOct_local, offsets, dtdx, dtdy);
-
-                // step 2 : reconstruct state in current cell
-                offsets = {0.0, -1.0, 0.0};
-
-                HydroState2d qR = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
-
-                // swap IU / IV
-                my_swap(qL[IU], qL[IV]);
-                my_swap(qR[IU], qR[IV]);
-
-                // step 3 : compute flux (Riemann solver)
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                my_swap(flux[IU], flux[IV]);
-
-                // step 4 : accumulate flux in current cell
-                qcons += flux * dtdy;
-              }
-
-              /*
-               * compute flux from right face along y dir
-               */
-              {
-                // step 1 : reconstruct state in the left neighbor
-
-                // get state in neighbor along X
-                HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + bx_g, iOct_local);
-
-                //
-                offsets_t offsets = {0.0, -1.0, 0.0};
-
-                // reconstruct "left" state
-                HydroState2d qR = reconstruct_state_2d(qprim_n, ig + bx_g, iOct_local, offsets, dtdx, dtdy);
-
-                // step 2 : reconstruct state in current cell
-                offsets = {0.0, 1.0, 0.0};
-
-                HydroState2d qL = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
-
-                // swap IU / IV
-                my_swap(qL[IU], qL[IV]);
-                my_swap(qR[IU], qR[IV]);
-
-                // step 3 : compute flux (Riemann solver)
-                HydroState2d flux = riemann_hydro(qL, qR, params);
-
-                my_swap(flux[IU], flux[IV]);
-
-                // step 4 : accumulate flux in current cell
-                qcons -= flux * dtdy;
-              }
-
-              // lastly update conservative variable in U2
-              uint32_t index_non_ghosted = (i - 1) + bx * (j - 1);
-
-              U2(index_non_ghosted, fm[ID], iOct) = qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) = qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) = qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) = qcons[IV];
-
-            } // end if inside inner block
-          }); // end TeamVectorRange
-
-      iOct += nbTeams;
-      iOct_local += nbTeams;
-
-    } // end while iOct < nbOct
-
-  } // compute_fluxes_and_update_2d_non_conservative
+  //             // applying gravity on the primitive variable
+  //             if (has_gravity) {
+  //               g = get_gravity_field(ig, iOct_local);
+  //               apply_gravity_prediction(qprim, g);
+  //             }
+
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
+  //             if (interface_flags.isFaceBigger(iOct_local, FACE_LEFT))
+  //             {
+  //               // step 1: compute flux (Riemann solver) with centered values
+  //               HydroState2d qR = qprim;
+  //               HydroState2d qL = get_prim_variables<HydroState2d>(ig - 1, iOct_local);
+  //                 if (has_gravity) {
+  //                 g = get_gravity_field(ig-1, iOct_local);
+  //                 apply_gravity_prediction(qL, g);
+  //               }
+
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 2: accumulate flux in current cell
+  //               qcons += flux * scale_x_c;
+  //             }
+  //             // If we are bigger than the neighbors we sum two fluxes coming from the small cells
+  //             else if (interface_flags.isFaceSmaller(iOct_local, FACE_LEFT))
+  //             {
+  //               // step 1: get the states of both neighbour cell
+  //               HydroState2d qR = qprim;
+  //               HydroState2d q0, q1;
+  //               GravityField g0, g1;
+  //               get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_X, FACE_LEFT, q0, q1, g0, g1);
+
+  //               if (has_gravity) {
+  //                 apply_gravity_prediction(q0, g0);
+  //                 apply_gravity_prediction(q1, g1);
+  //               }
+
+  //               // step 2: solver is called directly on average states, no reconstruction is done
+  //               HydroState2d flux_0 = riemann_hydro(q0, qR, params);
+  //               HydroState2d flux_1 = riemann_hydro(q1, qR, params);
+
+  //               qcons += flux_0 * scale_x_nc;
+  //               qcons += flux_1 * scale_x_nc;
+  //             }
+
+  //             // finally, update conservative variable in U2
+  //             uint32_t index_non_ghosted = ii + bx * jj;
+
+  //             U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
+  //           });
+  //     }
+
+  //     // We update the cells at the RIGHT border if they have non-conformal neighbours
+  //     if (interface_flags.isFaceNonConformal(iOct_local, FACE_RIGHT))
+  //     {
+  //       const uint32_t ii = bx - 1;
+  //       Kokkos::parallel_for(
+  //           Kokkos::TeamVectorRange(member, by),
+  //           KOKKOS_LAMBDA(const int32_t jj) {
+  //             // Position in the original block
+  //             // corresponding index in the full ghosted block
+  //             const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
+
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+  //             GravityField g;
+  //             if (has_gravity) {
+  //               // applying gravity on the primitive variable
+  //               g = get_gravity_field(ig, iOct_local);
+  //               apply_gravity_prediction(qprim, g);
+  //             }
+
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
+  //             if (interface_flags.isFaceBigger(iOct_local, FACE_RIGHT))
+  //             {
+  //               // step 1: compute flux (Riemann solver) with centered values
+  //               HydroState2d qL = qprim;
+  //               HydroState2d qR = get_prim_variables<HydroState2d>(ig + 1, iOct_local);
+
+  //               if (has_gravity) {
+  //                 g = get_gravity_field(ig+1, iOct_local);
+  //                 apply_gravity_prediction(qR, g);
+  //               }
+
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 2: accumulate flux in current cell
+  //               qcons -= flux * scale_x_c;
+  //             }
+  //             else if (interface_flags.isFaceSmaller(iOct_local, FACE_RIGHT))
+  //             {
+  //               // step 1: get the states of both neighbour cells
+  //               HydroState2d qL = qprim;
+  //               HydroState2d q0, q1;
+  //               GravityField g0, g1;
+  //               get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_X, FACE_RIGHT, q0, q1, g0, g1);
+
+  //               if (has_gravity) {
+  //                 apply_gravity_prediction(q0, g0);
+  //                 apply_gravity_prediction(q1, g1);
+  //               }
+
+  //               // step 2: solver is called directly on average states, no reconstruction is done
+  //               HydroState2d flux_0 = riemann_hydro(qL, q0, params);
+  //               HydroState2d flux_1 = riemann_hydro(qL, q1, params);
+
+  //               // step 3: accumulate
+  //               qcons -= flux_0 * scale_x_nc;
+  //               qcons -= flux_1 * scale_x_nc;
+  //             }
+
+  //             // finally, update conservative variable in U2
+  //             uint32_t index_non_ghosted = ii + bx * jj;
+
+  //             U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
+  //           });
+  //     }
+
+  //     // We update the cells at the BOTTOM border if they have non-conformal neighbours
+  //     if (interface_flags.isFaceNonConformal(iOct_local, FACE_BOTTOM))
+  //     {
+  //       const uint32_t jj = 0;
+  //       Kokkos::parallel_for(
+  //           Kokkos::TeamVectorRange(member, bx),
+  //           KOKKOS_LAMBDA(const int32_t ii) {
+  //             // Position in the original block
+  //             // corresponding index in the full ghosted block
+  //             const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
+
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+  //             GravityField g;
+
+  //             if (has_gravity) {
+  //               // applying gravity on the primitive variable
+  //               g = get_gravity_field(ig, iOct_local);
+  //               apply_gravity_prediction(qprim, g);
+  //             }
+
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
+
+  //             if (interface_flags.isFaceBigger(iOct_local, FACE_BOTTOM))
+  //             {
+  //               // step 1: Swap u and v in states
+  //               HydroState2d qL = get_prim_variables<HydroState2d>(ig - bx_g, iOct_local);
+  //               HydroState2d qR = qprim;
+
+  //               if (has_gravity) {
+  //                 g = get_gravity_field(ig-bx_g, iOct_local);
+  //                 apply_gravity_prediction(qL, g);
+  //               }
+
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+
+  //               // step 2: compute flux (Riemann solver) with centered values
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 3: swap back and accumulate flux
+  //               my_swap(flux[IU], flux[IV]);
+  //               qcons += flux * scale_y_c;
+  //             }
+  //             else if (interface_flags.isFaceSmaller(iOct_local, FACE_BOTTOM))
+  //             {
+  //               // step 1: get the states of both neighbour cells
+  //               HydroState2d qR = qprim;
+  //               HydroState2d q0, q1;
+  //               GravityField g0, g1;
+  //               get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_Y, FACE_LEFT, q0, q1, g0, g1);
+
+  //               if (has_gravity) {
+  //                 apply_gravity_prediction(q0, g0);
+  //                 apply_gravity_prediction(q1, g1);
+  //               }
+
+  //               // step 2: u and v in states
+  //               my_swap(q0[IU], q0[IV]);
+  //               my_swap(q1[IU], q1[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+
+  //               // step 3: solver is called directly on average states, no reconstruction is done
+  //               HydroState2d flux_0 = riemann_hydro(q0, qR, params);
+  //               HydroState2d flux_1 = riemann_hydro(q1, qR, params);
+
+  //               // step 4: swap back and accumulate
+  //               my_swap(flux_0[IU], flux_0[IV]);
+  //               my_swap(flux_1[IU], flux_1[IV]);
+
+  //               qcons += flux_0 * scale_y_nc;
+  //               qcons += flux_1 * scale_y_nc;
+  //             }
+
+  //             // finally, update conservative variable in U2
+  //             uint32_t index_non_ghosted = ii + bx * jj;
+
+  //             U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
+  //           });
+  //     }
+
+  //     // We update the cells at the TOP border if they have non-conformal neighbours
+  //     if (interface_flags.isFaceNonConformal(iOct_local, FACE_TOP))
+  //     {
+  //       const uint32_t jj = by - 1;
+  //       Kokkos::parallel_for(
+  //           Kokkos::TeamVectorRange(member, bx),
+  //           KOKKOS_LAMBDA(const int32_t ii) {
+  //             // Position in the original block
+  //             // corresponding index in the full ghosted block
+  //             const uint32_t ig = (ii + ghostWidth) + bx_g * (jj + ghostWidth);
+
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+  //             GravityField g;
+
+  //             if (has_gravity) {
+  //               // applying gravity on the primitive variable
+  //               g = get_gravity_field(ig, iOct_local);
+  //               apply_gravity_prediction(qprim, g);
+  //             }
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = {0.0, 0.0, 0.0, 0.0};
+
+  //             if (interface_flags.isFaceBigger(iOct_local, FACE_TOP))
+  //             {
+  //               // step 1: Swap u and v in states
+  //               HydroState2d qR = get_prim_variables<HydroState2d>(ig + bx_g, iOct_local);
+  //               HydroState2d qL = qprim;
+
+  //               if (has_gravity) {
+  //                 g = get_gravity_field(ig+bx_g, iOct_local);
+  //                 apply_gravity_prediction(qR, g);
+  //               }
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+
+  //               // step 2: compute flux (Riemann solver) with centered values
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 3: swap back and accumulate flux
+  //               my_swap(flux[IU], flux[IV]);
+  //               qcons -= flux * scale_y_c;
+  //             }
+  //             else if (interface_flags.isFaceSmaller(iOct_local, FACE_TOP))
+  //             {
+  //               // step1: get the states of both neighbour cells
+  //               HydroState2d qL = qprim;
+  //               HydroState2d q0, q1;
+  //               GravityField g0, g1;
+  //               get_non_conformal_neighbors_2d(iOct, ii, jj, DIR_Y, FACE_RIGHT, q0, q1, g0, g1);
+
+  //               if (has_gravity) {
+  //                 apply_gravity_prediction(q0, g0);
+  //                 apply_gravity_prediction(q1, g1);
+  //               }
+
+  //               // step 2: swap u and v in states
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(q0[IU], q0[IV]);
+  //               my_swap(q1[IU], q1[IV]);
+
+  //               // step 3 : solver is called directly on average states, no reconstruction is done
+  //               HydroState2d flux_0 = riemann_hydro(qL, q0, params);
+  //               HydroState2d flux_1 = riemann_hydro(qL, q1, params);
+
+  //               // step 4: swap back and accumulate
+  //               my_swap(flux_0[IU], flux_0[IV]);
+  //               my_swap(flux_1[IU], flux_1[IV]);
+
+  //               qcons -= flux_0 * scale_y_nc;
+  //               qcons -= flux_1 * scale_y_nc;
+  //             }
+
+  //             // finally, update conservative variable in U2
+  //             uint32_t index_non_ghosted = ii + bx * jj;
+
+  //             U2(index_non_ghosted, fm[ID], iOct) += qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) += qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) += qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) += qcons[IV];
+  //           });
+  //     }
+
+  //     iOct += nbTeams;
+  //     iOct_local += nbTeams;
+
+  //   } // end while iOct < nbOct
+
+  // } // compute_fluxes_and_update_2d_non_conformal
+
+  // // ====================================================================
+  // // ====================================================================
+  // KOKKOS_INLINE_FUNCTION
+  // void compute_fluxes_and_update_2d_conformal(thread2_t member) const
+  // {
+  //   // iOct must span the range [iGroup*nbOctsPerGroup ,
+  //   // (iGroup+1)*nbOctsPerGroup [
+  //   uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
+
+  //   // octant id inside the Ugroup data array
+  //   uint32_t iOct_local = member.league_rank();
+
+  //   // compute first octant index after current group
+  //   uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
+
+  //   const uint32_t &bx = blockSizes[IX];
+  //   const uint32_t &by = blockSizes[IY];
+  //   const real_t Lx = params.xmax - params.xmin;
+  //   const real_t Ly = params.ymax - params.ymin;
+
+  //   while (iOct < iOctNextGroup and iOct < nbOcts)
+  //   {
+
+  //     // compute dx / dy
+  //     const real_t dx = lmesh.getSize({iOct,false}) * Lx / bx;
+  //     const real_t dy = lmesh.getSize({iOct,false}) * Ly / by;
+
+  //     const real_t dtdx = dt / dx;
+  //     const real_t dtdy = dt / dy;
+
+  //     /*
+  //      * reconstruct states on cells face and update
+  //      */
+  //     Kokkos::parallel_for(
+  //         Kokkos::TeamVectorRange(member, nbCellsPerBlock),
+  //         KOKKOS_LAMBDA(const int32_t index) {
+  //           // convert index to coordinates in ghosted block (minus 1 !)
+  //           //index = i + bx1 * j
+  //           const uint32_t j = index / bx;
+  //           const uint32_t i = index - j * bx;
+
+  //           // corresponding index in the full ghosted block
+  //           // i -> i+1
+  //           // j -> j+1
+  //           const uint32_t ig = (i + ghostWidth) + bx_g * (j + ghostWidth);
+
+  //           // the following condition makes sure we stay inside
+  //           // the inner block
+  //           if (/*i >= 0 and*/ i < bx and
+  //               /*j >= 0 and*/ j < by)
+  //           {
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+  //             GravityField gc = get_gravity_field(ig, iOct_local);
+  //             GravityField g;
+
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = get_cons_variables<HydroState2d>(ig, iOct_local);
+
+  //             auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
+  //             {
+  //               offsets_t offsets = {0.,0.,0.};
+  //               int32_t face_sign = (face == FACE_LEFT) ? -1 : 1;
+  //               offsets[dir] = -face_sign; 
+  //               int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] );
+
+  //               // get state in neighbor along dir
+  //               HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + ioffset, iOct_local);
+
+  //               // reconstruct "left/right" state
+  //               HydroState2d qout =
+  //                   reconstruct_state_2d(qprim_n, ig + ioffset, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 2 : reconstruct state in current cell (offset is negated compared to other cell)
+  //               offsets[IX] = - offsets[IX];
+  //               offsets[IY] = - offsets[IY];
+  //               offsets[IZ] = - offsets[IZ];
+  //               HydroState2d qin = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 3 : compute gravity
+  //               if (has_gravity) {
+  //                 apply_gravity_prediction(qin, gc); // Prediction for local cell
+  //                 g = get_gravity_field(ig + ioffset, iOct_local);
+  //                 apply_gravity_prediction(qout, g); // Prediction for neighbor cell
+  //               }
+
+  //               HydroState2d& qL = (face==FACE_LEFT) ? qout : qin;
+  //               HydroState2d& qR = (face==FACE_LEFT) ? qin : qout;
+
+  //               if( dir == IY )
+  //             {
+  //               // swap IU / IV
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+  //               }
+
+  //               // step 4 : compute flux (Riemann solver)
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               if( dir == IY )
+  //               my_swap(flux[IU], flux[IV]);
+
+  //               // step 5 : accumulate flux in current cell
+  //               qcons -= flux * ( offsets[IX] * dtdx + offsets[IY] * dtdy ) ;
+  //             };
+
+  //             // compute from left face along x dir
+  //             if (i > 0 or interface_flags.isFaceConformal(iOct_local, FACE_LEFT))
+  //             {
+  //               process_axis(IX, FACE_LEFT);
+  //             }
+  //             // compute flux from right face along x dir
+  //             if (i < bx - 1 or interface_flags.isFaceConformal(iOct_local, FACE_RIGHT))
+  //             {
+  //               process_axis(IX, FACE_RIGHT);
+  //             }
+  //             // compute flux from left face along y dir
+  //             if (j > 0 or interface_flags.isFaceConformal(iOct_local, FACE_BOTTOM))
+  //             {
+  //               process_axis(IY, FACE_LEFT);
+  //             }
+  //             // compute flux from right face along y dir
+  //             if (j < by - 1 or interface_flags.isFaceConformal(iOct_local, FACE_TOP))
+  //             {
+  //               process_axis(IY, FACE_RIGHT);
+  //             }
+
+  //             // lastly update conservative variable in U2
+  //             uint32_t index_non_ghosted = i + bx * j; //(i-1) + bx * (j-1);
+
+  //             U2(index_non_ghosted, fm[ID], iOct) = qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) = qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) = qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) = qcons[IV];
+
+  //           } // end if inside inner block
+  //         }); // end TeamVectorRange
+
+  //     iOct += nbTeams;
+  //     iOct_local += nbTeams;
+
+  //   } // end while iOct < nbOct
+
+  // } // compute_fluxes_and_update_2d_conformal
+
+  // // ====================================================================
+  // // ====================================================================
+  // KOKKOS_INLINE_FUNCTION
+  // void compute_fluxes_and_update_2d_non_conservative(thread2_t member) const
+  // {
+  //   // iOct must span the range [iGroup*nbOctsPerGroup ,
+  //   // (iGroup+1)*nbOctsPerGroup [
+  //   uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
+
+  //   // octant id inside the Ugroup data array
+  //   uint32_t iOct_local = member.league_rank();
+
+  //   // compute first octant index after current group
+  //   uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup;
+
+  //   const uint32_t &bx = blockSizes[IX];
+  //   const uint32_t &by = blockSizes[IY];
+
+  //   while (iOct < iOctNextGroup and iOct < nbOcts)
+  //   {
+
+  //     // compute dx / dy
+  //     const real_t dx = (iOct < nbOcts) ? lmesh.getSize({iOct,false}) / bx : 1.0;
+  //     const real_t dy = (iOct < nbOcts) ? lmesh.getSize({iOct,false}) / by : 1.0;
+
+  //     const real_t dtdx = dt / dx;
+  //     const real_t dtdy = dt / dy;
+
+  //     /*
+  //      * reconstruct states on cells face and update
+  //      */
+  //     Kokkos::parallel_for(
+  //         Kokkos::TeamVectorRange(member, nbCellsPerBlock1),
+  //         KOKKOS_LAMBDA(const int32_t index) {
+  //           // convert index to coordinates in ghosted block (minus 1 !)
+  //           //index = i + bx1 * j
+  //           const int j = index / bx1;
+  //           const int i = index - j * bx1;
+
+  //           // corresponding index in the full ghosted block
+  //           // i -> i+1
+  //           // j -> j+1
+  //           const uint32_t ig = (i + 1) + bx_g * (j + 1);
+
+  //           // the following condition makes sure we stay inside
+  //           // the inner block
+  //           if (i > 0 and i < bx1 - 1 and
+  //               j > 0 and j < by1 - 1)
+  //           {
+  //             // get current location primitive variables state
+  //             HydroState2d qprim = get_prim_variables<HydroState2d>(ig, iOct_local);
+
+  //             // fluxes will be accumulated in qcons
+  //             HydroState2d qcons = get_cons_variables<HydroState2d>(ig, iOct_local);
+
+  //            /*
+  //             * compute from left face along x dir
+  //             */
+  //             {
+  //               // step 1 : reconstruct state in the left neighbor
+
+  //               // get state in neighbor along X
+  //               HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig - 1, iOct_local);
+
+  //               //
+  //               offsets_t offsets = {1.0, 0.0, 0.0};
+
+  //               // reconstruct state in left neighbor
+  //               HydroState2d qL = reconstruct_state_2d(qprim_n, ig - 1, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 2 : reconstruct state in current cell
+  //               offsets = {-1.0, 0.0, 0.0};
+
+  //               HydroState2d qR = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 3 : compute flux (Riemann solver)
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 4 : accumulate flux in current cell
+  //               qcons += flux * dtdx;
+  //             }
+
+  //             /*
+  //              * compute flux from right face along x dir
+  //              */
+  //             {
+  //               // step 1 : reconstruct state in the left neighbor
+
+  //               // get state in neighbor along X
+  //               HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + 1, iOct_local);
+
+  //               //
+  //               offsets_t offsets = {-1.0, 0.0, 0.0};
+
+  //               // reconstruct state in right neighbor
+  //               HydroState2d qR = reconstruct_state_2d(qprim_n, ig + 1, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 2 : reconstruct state in current cell
+  //               offsets = {1.0, 0.0, 0.0};
+
+  //               HydroState2d qL = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 3 : compute flux (Riemann solver)
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               // step 4 : accumulate flux in current cell
+  //               qcons -= flux * dtdx;
+  //             }
+
+  //             /*
+  //              * compute flux from left face along y dir
+  //              */
+  //             {
+  //               // step 1 : reconstruct state in the left neighbor
+
+  //               // get state in neighbor along X
+  //               HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig - bx_g, iOct_local);
+
+  //               //
+  //               offsets_t offsets = {0.0, 1.0, 0.0};
+
+  //               // reconstruct "left" state
+  //               HydroState2d qL = reconstruct_state_2d(qprim_n, ig - bx_g, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 2 : reconstruct state in current cell
+  //               offsets = {0.0, -1.0, 0.0};
+
+  //               HydroState2d qR = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
+
+  //               // swap IU / IV
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+
+  //               // step 3 : compute flux (Riemann solver)
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               my_swap(flux[IU], flux[IV]);
+
+  //               // step 4 : accumulate flux in current cell
+  //               qcons += flux * dtdy;
+  //             }
+
+  //             /*
+  //              * compute flux from right face along y dir
+  //              */
+  //             {
+  //               // step 1 : reconstruct state in the left neighbor
+
+  //               // get state in neighbor along X
+  //               HydroState2d qprim_n = get_prim_variables<HydroState2d>(ig + bx_g, iOct_local);
+
+  //               //
+  //               offsets_t offsets = {0.0, -1.0, 0.0};
+
+  //               // reconstruct "left" state
+  //               HydroState2d qR = reconstruct_state_2d(qprim_n, ig + bx_g, iOct_local, offsets, dtdx, dtdy);
+
+  //               // step 2 : reconstruct state in current cell
+  //               offsets = {0.0, 1.0, 0.0};
+
+  //               HydroState2d qL = reconstruct_state_2d(qprim, ig, iOct_local, offsets, dtdx, dtdy);
+
+  //               // swap IU / IV
+  //               my_swap(qL[IU], qL[IV]);
+  //               my_swap(qR[IU], qR[IV]);
+
+  //               // step 3 : compute flux (Riemann solver)
+  //               HydroState2d flux = riemann_hydro(qL, qR, params);
+
+  //               my_swap(flux[IU], flux[IV]);
+
+  //               // step 4 : accumulate flux in current cell
+  //               qcons -= flux * dtdy;
+  //             }
+
+  //             // lastly update conservative variable in U2
+  //             uint32_t index_non_ghosted = (i - 1) + bx * (j - 1);
+
+  //             U2(index_non_ghosted, fm[ID], iOct) = qcons[ID];
+  //             U2(index_non_ghosted, fm[IP], iOct) = qcons[IP];
+  //             U2(index_non_ghosted, fm[IU], iOct) = qcons[IU];
+  //             U2(index_non_ghosted, fm[IV], iOct) = qcons[IV];
+
+  //           } // end if inside inner block
+  //         }); // end TeamVectorRange
+
+  //     iOct += nbTeams;
+  //     iOct_local += nbTeams;
+
+  //   } // end while iOct < nbOct
+
+  // } // compute_fluxes_and_update_2d_non_conservative
 
   // ====================================================================
   // ====================================================================
   KOKKOS_INLINE_FUNCTION
   void compute_fluxes_and_update_2d(thread2_t member) const
   {
-    if (params.updateType == UPDATE_CONSERVATIVE_SUM)
-    {
-      compute_fluxes_and_update_2d_conformal(member);
-      compute_fluxes_and_update_2d_non_conformal(member);
-    }
-    else
-    {
-      compute_fluxes_and_update_2d_non_conservative(member);
-    }
+    assert(false);
 
-    if (has_gravity) {
-      apply_gravity_correction_2d(member);
-    }
+    // if (params.updateType == UPDATE_CONSERVATIVE_SUM)
+    // {
+    //   compute_fluxes_and_update_2d_conformal(member);
+    //   compute_fluxes_and_update_2d_non_conformal(member);
+    // }
+    // else
+    // {
+    //   compute_fluxes_and_update_2d_non_conservative(member);
+    // }
+
+    // if (has_gravity) {
+    //   apply_gravity_correction_2d(member);
+    // }
   } // compute_fluxes_and_update_2d
 
   // ====================================================================
@@ -1775,33 +1784,38 @@ public:
                 /*j >= 0 and*/ j < by and
                 /*k >= 0 and*/ k < bz )
             {
+              CellIndex iCell = {iOct_local, ig, bx_g, by_g, bz_g};
+
               // get current location primitive variables state
-              HydroState3d qprim = get_prim_variables<HydroState3d>(ig, iOct_local);
-              GravityField gc = get_gravity_field(ig, iOct_local);
+              HydroState3d qprim = get_prim_variables<HydroState3d>(iCell);
+              GravityField gc = get_gravity_field(iCell);
               GravityField g;
 
               // fluxes will be accumulated in qcons
-              HydroState3d qcons = get_cons_variables<HydroState3d>(ig, iOct_local);
+              HydroState3d qcons = get_cons_variables<HydroState3d>(iCell);
 
               auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
               {
-                offsets_t offsets = {0.,0.,0.};
+                CellIndex::offset_t offsets = {0,0,0};
                 int32_t face_sign = (face == FACE_LEFT) ? -1 : 1;
-                offsets[dir] = -face_sign; 
-                int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] + bx_g*by_g*offsets[IZ] );
+                offsets[dir] = face_sign; 
+
+                //int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] + bx_g*by_g*offsets[IZ] );
                 
+                CellIndex iCell_neighbor = iCell + offsets;
+
                 // get state in neighbor along dir
-                HydroState3d qprim_n = get_prim_variables<HydroState3d>(ig + ioffset, iOct_local);
+                HydroState3d qprim_n = get_prim_variables<HydroState3d>(iCell_neighbor);
 
-                // reconstruct "left/right" state
+                // reconstruct "left/right" state (offset is negated compared to other cell)
+                CellIndex::offset_t reconstruct_offset_out = {(int8_t)(-offsets[IX]), 
+                                                              (int8_t)(-offsets[IY]), 
+                                                              (int8_t)(-offsets[IZ])};
                 HydroState3d qout =
-                    reconstruct_state_3d(qprim_n, ig + ioffset, iOct_local, offsets, dtdx, dtdy, dtdz);
+                    reconstruct_state_3d(qprim_n, iCell_neighbor, reconstruct_offset_out, dtdx, dtdy, dtdz);
 
-                // step 2 : reconstruct state in current cell (offset is negated compared to other cell)
-                offsets[IX] = - offsets[IX];
-                offsets[IY] = - offsets[IY];
-                offsets[IZ] = - offsets[IZ];
-                HydroState3d qin = reconstruct_state_3d(qprim, ig, iOct_local, offsets, dtdx, dtdy, dtdz);
+                // step 2 : reconstruct state in current cell 
+                HydroState3d qin = reconstruct_state_3d(qprim, iCell, offsets, dtdx, dtdy, dtdz);
 
                 // step 3 : compute gravity
                 if (has_gravity) {
@@ -1864,11 +1878,13 @@ public:
               // lastly update conservative variable in U2
               uint32_t index_non_ghosted = i + bx * j + bx*by *k; //(i-1) + bx * (j-1);
 
-              U2(index_non_ghosted, fm[ID], iOct) = qcons[ID];
-              U2(index_non_ghosted, fm[IP], iOct) = qcons[IP];
-              U2(index_non_ghosted, fm[IU], iOct) = qcons[IU];
-              U2(index_non_ghosted, fm[IV], iOct) = qcons[IV];
-              U2(index_non_ghosted, fm[IW], iOct) = qcons[IW];
+              CellIndex iCell_non_ghosted = {iOct, index_non_ghosted, bx, by, bz};
+              SolverHydroMusclBlock::CellIterator U2_current( U2, iCell_non_ghosted, fm );
+              U2_current[ID] = qcons[ID];
+              U2_current[IP] = qcons[IP];
+              U2_current[IU] = qcons[IU];
+              U2_current[IV] = qcons[IV];
+              U2_current[IW] = qcons[IW];
 
             } // end if inside inner block
           }); // end TeamVectorRange
