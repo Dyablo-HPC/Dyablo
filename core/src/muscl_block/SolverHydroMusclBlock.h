@@ -112,6 +112,14 @@ public:
       CellArray& operator=(const CellArray& ) = default;
       CellArray(CellArray&& ) = default;
 
+      static CellArray create_same_size( const std::string& name, const CellArray& other )
+      {
+        return CellArray{
+          DataArrayBlock( name, other.U.extent(0), other.U.extent(1), other.U.extent(2) ),
+          other.bx , other.by, other.by, other.fm
+        };
+      }
+
       KOKKOS_INLINE_FUNCTION
       real_t& getField(const CellIndex& iCell, VarIndex field) const
       {

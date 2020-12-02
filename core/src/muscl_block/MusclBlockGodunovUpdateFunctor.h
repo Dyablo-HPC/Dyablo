@@ -17,6 +17,7 @@
 
 // utils block
 #include "muscl_block/utils_block.h"
+#include "muscl_block/GenericGodunovUpdateFunctor.h"
 
 
 namespace dyablo
@@ -145,23 +146,11 @@ public:
     this->Qgroup = CellArray(Qgroup, bx_g, by_g, bz_g, fm);
     this->U2 = CellArray(U2, bx, by, bz, fm);
 
-    // memory allocation for slopes arrays
-    SlopesX = CellArray( DataArrayBlock("SlopesX",
-                             Qgroup.extent(0),
-                             Qgroup.extent(1),
-                             Qgroup.extent(2)), 
-                          bx_g, by_g, bz_g, fm);
-    SlopesY = CellArray( DataArrayBlock("SlopesY",
-                             Qgroup.extent(0),
-                             Qgroup.extent(1),
-                             Qgroup.extent(2)), 
-                          bx_g, by_g, bz_g, fm);
-    if (params.dimType == THREE_D)
-      SlopesZ = CellArray( DataArrayBlock("SlopesZ",
-                               Qgroup.extent(0),
-                               Qgroup.extent(1),
-                               Qgroup.extent(2)), 
-                          bx_g, by_g, bz_g, fm);
+    generic_godunov = GenericGodunovUpdateFunctor<SolverHydroMusclBlock>( params, 
+                                                                          this->Ugroup, 
+                                                                          this->U2, 
+                                                                          this->Qgroup, 
+                                                                          dt );
 
     has_gravity = (params.gravity_type != GRAVITY_NONE);
 
@@ -324,211 +313,36 @@ public:
 
   // } // get_non_conformal_neighbors_2d
 
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Gets the gravity field inside a cell of the block
-   * 
-   * \param[in] index identifies location in the ghosted block
-   * \param[in] iOct_local identifies octant
-   * 
-   */
-  KOKKOS_INLINE_FUNCTION
-  GravityField 
-  get_gravity_field(const CellIndex& iCell) const
-  {
-    GravityField res{0.0, 0.0, 0.0};
-    if (params.gravity_type == GRAVITY_CST_SCALAR) {
-      res[IX] = params.gx;
-      res[IY] = params.gy;
-      if (params.dimType == THREE_D)
-        res[IZ] = params.gz;
-    }
-    else if (params.gravity_type == GRAVITY_CST_FIELD) {
-      res[IX] = Ugroup(iCell, IGX);
-      res[IY] = Ugroup(iCell, IGY);
-      if (params.dimType == THREE_D)
-        res[IZ] = Ugroup(iCell, IGZ);
-    }
+  // // ====================================================================
+  // // ====================================================================
+  // /**
+  //  * Gets the gravity field inside a cell of the block
+  //  * 
+  //  * \param[in] index identifies location in the ghosted block
+  //  * \param[in] iOct_local identifies octant
+  //  * 
+  //  */
+  // KOKKOS_INLINE_FUNCTION
+  // GravityField 
+  // get_gravity_field(const CellIndex& iCell) const
+  // {
+  //   GravityField res{0.0, 0.0, 0.0};
+  //   if (params.gravity_type == GRAVITY_CST_SCALAR) {
+  //     res[IX] = params.gx;
+  //     res[IY] = params.gy;
+  //     if (params.dimType == THREE_D)
+  //       res[IZ] = params.gz;
+  //   }
+  //   else if (params.gravity_type == GRAVITY_CST_FIELD) {
+  //     res[IX] = Ugroup(iCell, IGX);
+  //     res[IY] = Ugroup(iCell, IGY);
+  //     if (params.dimType == THREE_D)
+  //       res[IZ] = Ugroup(iCell, IGZ);
+  //   }
 
-    return res;
+  //   return res;
 
-  } // get_gravity_field
-
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Get conservative variables state vector.
-   *
-   * \param[in] index identifies location in the ghosted block
-   * \param[in] iOct_local identifies octant (local index relative to
-   *            a group of octant)
-   */
-  template <class HydroState>
-  KOKKOS_INLINE_FUNCTION
-  HydroState
-  get_cons_variables(const CellIndex& iCell) const
-  {
-    HydroState q;
-
-    q[ID] = Ugroup( iCell, ID );
-    q[IP] = Ugroup( iCell, IP );
-    q[IU] = Ugroup( iCell, IU );
-    q[IV] = Ugroup( iCell, IV );
-    if (std::is_same<HydroState, HydroState3d>::value)
-      q[IW] = Ugroup( iCell, IW );
-
-    return q;
-
-  } // get_cons_variables
-
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Get primitive variables state vector.
-   *
-   * \param[in] index identifies location in the ghosted block
-   * \param[in] iOct_local identifies octant (local index relative to
-   *            a group of octant)
-   */
-  template <class HydroState>
-  KOKKOS_INLINE_FUNCTION
-      HydroState
-      get_prim_variables(const CellIndex& iCell) const
-  {
-
-    HydroState q;
-
-    q[ID] = Qgroup( iCell, ID );
-    q[IP] = Qgroup( iCell, IP );
-    q[IU] = Qgroup( iCell, IU );
-    q[IV] = Qgroup( iCell, IV );
-    if (std::is_same<HydroState, HydroState3d>::value)
-      q[IW] = Qgroup( iCell, IW );
-
-    return q;
-
-  } // get_prim_variables
-
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Compute primitive variables slopes (dq) for one component from q and its neighbors.
-   * 
-   * Only slope_type 1 and 2 are supported.
-   *
-   * \param[in] q scalar value in current cell
-   * \param[in] qPlus scalar value in right neighbor 
-   * \param[in] qMinus scalar value in left neighbor
-   *
-   * \return dq limited slope (scalar)
-   */
-  KOKKOS_INLINE_FUNCTION
-  real_t slope_unsplit_scalar(real_t q,
-                              real_t qPlus,
-                              real_t qMinus) const
-  {
-    const real_t slope_type = params.settings.slope_type;
-
-    real_t dq = 0;
-
-    if (slope_type == 1 or slope_type == 2)
-    {
-
-      // slopes in first coordinate direction
-      const real_t dlft = slope_type * (q - qMinus);
-      const real_t drgt = slope_type * (qPlus - q);
-      const real_t dcen = HALF_F * (qPlus - qMinus);
-      const real_t dsgn = (dcen >= ZERO_F) ? ONE_F : -ONE_F;
-      if( std::isnan(dlft) or std::isnan(drgt)  ) return std::nan("");
-      const real_t slop = fmin(FABS(dlft), FABS(drgt));
-      real_t dlim = slop;
-      if ((dlft * drgt) <= ZERO_F)
-        dlim = ZERO_F;
-      dq = dsgn * fmin(dlim, FABS(dcen));
-    }
-
-    return dq;
-
-  } // slope_unsplit_scalar
-
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Compute primitive variables slopes (dq) for one component from q and its neighbors.
-   * 
-   * Only slope_type 1 and 2 are supported.
-   *
-   * Please note that indexes ic, ip and im refer to cell index
-   * computed in the full ghosted block.
-   *
-   * \param[in] ic index to current cell
-   * \param[in] ip index to next cell
-   * \param[in] im index to previous block
-   * \param[in] ivar identifies which variables to read
-   *
-   * \return dq limited slope (scalar)
-   */
-  KOKKOS_INLINE_FUNCTION
-  real_t slope_unsplit_scalar(CellIndex ic,
-                              CellIndex ip,
-                              CellIndex im,
-                              VarIndex ivar) const
-  {
-    const real_t slope_type = params.settings.slope_type;
-
-    real_t dq = 0;
-
-    if (slope_type == 1 or slope_type == 2)
-    {
-      const real_t q = Qgroup(ic, ivar);
-      const real_t qPlus = Qgroup(ip, ivar);
-      const real_t qMinus = Qgroup(im, ivar);
-
-      // slopes in first coordinate direction
-      const real_t dlft = slope_type * (q - qMinus);
-      const real_t drgt = slope_type * (qPlus - q);
-      const real_t dcen = HALF_F * (qPlus - qMinus);
-      const real_t dsgn = (dcen >= ZERO_F) ? ONE_F : -ONE_F;
-      if( std::isnan(dlft) or std::isnan(drgt)  ) return std::nan("");
-      const real_t slop = fmin(FABS(dlft), FABS(drgt));
-      real_t dlim = slop;
-      if ((dlft * drgt) <= ZERO_F)
-        dlim = ZERO_F;
-      dq = dsgn * fmin(dlim, FABS(dcen));
-    }
-
-    return dq;
-
-  } // slope_unsplit_scalar
-
-  // ====================================================================
-  // ====================================================================
-  /**
-   * Compute slope (vector value using minmod limiter).
-   */
-  template <class HydroState>
-  KOKKOS_INLINE_FUNCTION
-  HydroState
-  slope_unsplit_hydro(const HydroState &q,
-                      const HydroState &qPlus,
-                      const HydroState &qMinus) const
-  {
-
-    const real_t slope_type = params.settings.slope_type;
-
-    HydroState dq;
-
-    dq[IX] = slope_unsplit_scalar(q[ID], qPlus[ID], qMinus[ID]);
-    dq[IP] = slope_unsplit_scalar(q[IP], qPlus[IP], qMinus[IP]);
-    dq[IU] = slope_unsplit_scalar(q[IU], qPlus[IU], qMinus[IU]);
-    dq[IV] = slope_unsplit_scalar(q[IV], qPlus[IV], qMinus[IV]);
-    if (std::is_same<HydroState, HydroState3d>::value)
-      dq[IW] = slope_unsplit_scalar(q[IW], qPlus[IW], qMinus[IW]);
-
-    return dq;
-
-  } // slope_unsplit_hydro
+  // } // get_gravity_field
 
   // // ====================================================================
   // // ====================================================================
@@ -768,67 +582,6 @@ public:
 
   // ====================================================================
   // ====================================================================
-  /**
-   * Reconstruct an hydro state at a cell border location specified by offsets (3d version).
-   *
-   * \sa reconstruct_state_2d
-   */
-  KOKKOS_INLINE_FUNCTION
-  HydroState3d reconstruct_state_3d(const HydroState3d& q,
-                                    const CellIndex& iCell,
-                                    CellIndex::offset_t offsets,
-                                    real_t dtdx,
-                                    real_t dtdy,
-                                    real_t dtdz) const
-  {
-    const double gamma = params.settings.gamma0;
-    const double smallr = params.settings.smallr;
-
-    // retrieve primitive variables in current quadrant
-    const real_t r = q[ID];
-    const real_t p = q[IP];
-    const real_t u = q[IU];
-    const real_t v = q[IV];
-    const real_t w = q[IW];
-
-    // retrieve variations = dx * slopes
-    const real_t drx = SlopesX(iCell, ID) * 0.5;
-    const real_t dpx = SlopesX(iCell, IP) * 0.5;
-    const real_t dux = SlopesX(iCell, IU) * 0.5;
-    const real_t dvx = SlopesX(iCell, IV) * 0.5;
-    const real_t dwx = SlopesX(iCell, IW) * 0.5;    
-    const real_t dry = SlopesY(iCell, ID) * 0.5;
-    const real_t dpy = SlopesY(iCell, IP) * 0.5;
-    const real_t duy = SlopesY(iCell, IU) * 0.5;
-    const real_t dvy = SlopesY(iCell, IV) * 0.5;
-    const real_t dwy = SlopesY(iCell, IW) * 0.5;    
-    const real_t drz = SlopesZ(iCell, ID) * 0.5;
-    const real_t dpz = SlopesZ(iCell, IP) * 0.5;
-    const real_t duz = SlopesZ(iCell, IU) * 0.5;
-    const real_t dvz = SlopesZ(iCell, IV) * 0.5;
-    const real_t dwz = SlopesZ(iCell, IW) * 0.5;
-
-    // source terms (with transverse derivatives)
-    const real_t sr0 = (-u * drx - dux * r) * dtdx + (-v * dry - dvy * r) * dtdy + (-w * drz - dwz * r) * dtdz;
-    const real_t su0 = (-u * dux - dpx / r) * dtdx + (-v * duy) * dtdy + (-w * duz) * dtdz;
-    const real_t sv0 = (-u * dvx) * dtdx + (-v * dvy - dpy / r) * dtdy + (-w * dvz) * dtdz;
-    const real_t sw0 = (-u * dwx) * dtdx + (-v * dwy) * dtdy + (-w * dwz - dpz / r) * dtdz;
-    const real_t sp0 = (-u * dpx - dux * gamma * p) * dtdx + (-v * dpy - dvy * gamma * p) * dtdy + (-w * dpz - dwz * gamma * p) * dtdz;
-
-    // reconstruct state on interface
-    HydroState3d qr;
-
-    qr[ID] = r + sr0 + offsets[IX] * drx + offsets[IY] * dry + offsets[IZ] * drz;
-    qr[IP] = p + sp0 + offsets[IX] * dpx + offsets[IY] * dpy + offsets[IZ] * dpz;
-    qr[IU] = u + su0 + offsets[IX] * dux + offsets[IY] * duy + offsets[IZ] * duz;
-    qr[IV] = v + sv0 + offsets[IX] * dvx + offsets[IY] * dvy + offsets[IZ] * dvz;
-    qr[IW] = w + sw0 + offsets[IX] * dwx + offsets[IY] * dwy + offsets[IZ] * dwz;
-
-    qr[ID] = fmax(smallr, qr[ID]);
-
-    return qr;
-
-  } // reconstruct_state_3d
 
   // // ====================================================================
   // // ====================================================================
@@ -1664,54 +1417,7 @@ public:
 
             CellIndex ib{iOct_local, ib_index, bx_g, by_g, bz_g};
 
-            // neighbor along x axis
-            //uint32_t ibp1 = ib + 1;
-            //uint32_t ibm1 = ib - 1;
-            CellIndex ibp1 = ib + CellIndex::offset_t{ 1, 0, 0};
-            CellIndex ibm1 = ib + CellIndex::offset_t{-1, 0, 0};
-
-            SlopesX(ib, ID) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-            SlopesX(ib, IP) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-            SlopesX(ib, IU) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-            SlopesX(ib, IV) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-            SlopesX(ib, IW) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IW);
-
-            // neighbor along y axis
-            //ibp1 = ib + bx_g;
-            //ibm1 = ib - bx_g;
-            ibp1 = ib + CellIndex::offset_t{0, 1, 0};
-            ibm1 = ib + CellIndex::offset_t{0,-1, 0};
-
-            SlopesY(ib, ID) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-            SlopesY(ib, IP) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-            SlopesY(ib, IU) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-            SlopesY(ib, IV) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-            SlopesY(ib, IW) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IW);
-
-            // neighbor along y axis
-            ibp1 = ib + CellIndex::offset_t{0,0, 1};
-            ibm1 = ib + CellIndex::offset_t{0,0,-1};
-
-            SlopesZ(ib, ID) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-            SlopesZ(ib, IP) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-            SlopesZ(ib, IU) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-            SlopesZ(ib, IV) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-            SlopesZ(ib, IW) =
-                slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+            generic_godunov.compute_slopes_3d(ib);
 
             // DEBUG : write into Ugroup
             //Ugroup(ib,fm[ID],iOct_local) = slopesX(ib,fm[ID]);
@@ -1752,10 +1458,6 @@ public:
       const real_t dy = lmesh.getSize({iOct,false}) * Ly / by;
       const real_t dz = lmesh.getSize({iOct,false}) * Lz / bz;
 
-      const real_t dtdx = dt / dx;
-      const real_t dtdy = dt / dy;
-      const real_t dtdz = dt / dz;
-
       /*
        * reconstruct states on cells face and update
        */
@@ -1780,105 +1482,13 @@ public:
                 /*k >= 0 and*/ k < bz )
             {
               CellIndex iCell = {iOct_local, ig, bx_g, by_g, bz_g};
-
-              // get current location primitive variables state
-              HydroState3d qprim = get_prim_variables<HydroState3d>(iCell);
-              GravityField gc = get_gravity_field(iCell);
-              GravityField g;
-
-              // fluxes will be accumulated in qcons
-              HydroState3d qcons = get_cons_variables<HydroState3d>(iCell);
-
-              auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
-              {
-                CellIndex::offset_t offsets = {0,0,0};
-                int32_t face_sign = (face == FACE_LEFT) ? -1 : 1;
-                offsets[dir] = face_sign; 
-
-                //int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] + bx_g*by_g*offsets[IZ] );
-                
-                CellIndex iCell_neighbor = iCell + offsets;
-
-                // get state in neighbor along dir
-                HydroState3d qprim_n = get_prim_variables<HydroState3d>(iCell_neighbor);
-
-                // reconstruct "left/right" state (offset is negated compared to other cell)
-                CellIndex::offset_t reconstruct_offset_out = {(int8_t)(-offsets[IX]), 
-                                                              (int8_t)(-offsets[IY]), 
-                                                              (int8_t)(-offsets[IZ])};
-                HydroState3d qout =
-                    reconstruct_state_3d(qprim_n, iCell_neighbor, reconstruct_offset_out, dtdx, dtdy, dtdz);
-
-                // step 2 : reconstruct state in current cell 
-                HydroState3d qin = reconstruct_state_3d(qprim, iCell, offsets, dtdx, dtdy, dtdz);
-
-                // step 3 : compute gravity
-                if (has_gravity) {
-                  assert(false); // 3d gravity not implemented
-                  //apply_gravity_prediction(qin, gc); // Prediction for local cell
-                  //g = get_gravity_field(ig + ioffset, iOct_local);
-                  //apply_gravity_prediction(qout, g); // Prediction for neighbor cell
-                }
-
-                HydroState3d& qL = (face==FACE_LEFT) ? qout : qin;
-                HydroState3d& qR = (face==FACE_LEFT) ? qin : qout;
-
-                VarIndex swap_component = (dir==IX) ? IU : (dir==IY) ? IV : IW;
-
-                // riemann solver along Y or Z direction requires to 
-                // swap velocity components
-                swap(qL[IU], qL[swap_component]);
-                swap(qR[IU], qR[swap_component]);
-
-                // step 4 : compute flux (Riemann solver)
-                HydroState3d flux = riemann_hydro(qL, qR, params);
-
-                swap(flux[IU], flux[swap_component]);
-
-                // step 5 : accumulate flux in current cell
-                qcons -= flux * ( offsets[IX] * dtdx + offsets[IY] * dtdy + offsets[IZ] * dtdz ) ;
-              };
-
-              // compute from left face along x dir
-              if (i > 0 or interface_flags.isFaceConformal(iOct_local, FACE_LEFT))
-              {
-                process_axis(IX, FACE_LEFT);
-              }
-              // compute flux from right face along x dir
-              if (i < bx - 1 or interface_flags.isFaceConformal(iOct_local, FACE_RIGHT))
-              {
-                process_axis(IX, FACE_RIGHT);
-              }
-              // compute flux from left face along y dir
-              if (j > 0 or interface_flags.isFaceConformal(iOct_local, FACE_BOTTOM))
-              {
-                process_axis(IY, FACE_LEFT);
-              }
-              // compute flux from right face along y dir
-              if (j < by - 1 or interface_flags.isFaceConformal(iOct_local, FACE_TOP))
-              {
-                process_axis(IY, FACE_RIGHT);
-              }
-              // compute flux from left face along y dir
-              if (k > 0 or interface_flags.isFaceConformal(iOct_local, FACE_REAR))
-              {
-                process_axis(IZ, FACE_LEFT);
-              }
-              // compute flux from right face along y dir
-              if (k < bz - 1 or interface_flags.isFaceConformal(iOct_local, FACE_FRONT))
-              {
-                process_axis(IZ, FACE_RIGHT);
-              }
-
               // lastly update conservative variable in U2
               uint32_t index_non_ghosted = i + bx * j + bx*by *k; //(i-1) + bx * (j-1);
 
               CellIndex iCell_non_ghosted = {iOct, index_non_ghosted, bx, by, bz};
-              U2( iCell_non_ghosted, ID ) = qcons[ID];
-              U2( iCell_non_ghosted, IP ) = qcons[IP];
-              U2( iCell_non_ghosted, IU ) = qcons[IU];
-              U2( iCell_non_ghosted, IV ) = qcons[IV];
-              U2( iCell_non_ghosted, IW ) = qcons[IW];
+
+              generic_godunov.compute_fluxes_and_update_3d_conformal(iCell, iCell_non_ghosted, 
+                                                                     dx, dy, dz);
 
             } // end if inside inner block
           }); // end TeamVectorRange
@@ -2003,17 +1613,10 @@ public:
   //! time step
   real_t dt;
 
-  //! slopes along x for current group
-  CellArray SlopesX;
-
-  //! slopes along y for current group
-  CellArray SlopesY;
-
-  //! slopes along z for current group
-  CellArray SlopesZ;
-
   //! should we calculate gravity ?
   bool has_gravity;
+
+  GenericGodunovUpdateFunctor<SolverHydroMusclBlock> generic_godunov;
 
 }; // MusclBlockGodunovUpdateFunctor
 
