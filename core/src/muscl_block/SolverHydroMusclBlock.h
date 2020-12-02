@@ -77,6 +77,54 @@ public:
     return solver;
   }
 
+  struct CellIndex{
+    uint32_t iOct, iCell; 
+    uint32_t bx, by, bz;
+
+    using offset_t = Kokkos::Array<int8_t,3>;
+    KOKKOS_INLINE_FUNCTION
+    CellIndex getNeighbor( const offset_t& offset )
+    {
+      CellIndex res = *this;
+      res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
+      assert(res.iCell < bx*by*bz);
+
+      return res;
+    }
+    KOKKOS_INLINE_FUNCTION
+    CellIndex operator+( const offset_t& offset )
+    {
+      return getNeighbor(offset);
+    }
+  };
+
+  class CellIterator{
+    public:
+      KOKKOS_INLINE_FUNCTION
+      CellIterator( const DataArrayBlock& U, const CellIndex& i, const id2index_t& fm)
+      : U(U), iOct(i.iOct), iCell(i.iCell), bx(i.bx), by(i.by), bz(i.bz), fm(fm)
+      {}
+      CellIterator(const CellIterator& ) = default;
+      CellIterator(CellIterator&& ) = default;
+
+      KOKKOS_INLINE_FUNCTION
+      real_t& getField(VarIndex field) const
+      {
+        return U(iCell, fm[field], iOct);
+      }
+      KOKKOS_INLINE_FUNCTION
+      real_t& operator[](VarIndex field) const
+      {
+        return getField(field);
+      }      
+
+    private:
+      const DataArrayBlock& U;      
+      uint32_t iOct, iCell;
+      uint32_t bx, by, bz;
+      const id2index_t& fm;
+  };
+
   LightOctree lmesh;
 
   //! hydrodynamics conservative variables arrays at t_n - no ghost
