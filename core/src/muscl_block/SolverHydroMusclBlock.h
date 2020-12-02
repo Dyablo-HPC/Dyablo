@@ -98,31 +98,38 @@ public:
     }
   };
 
-  class CellIterator{
+  class CellArray{
     public:
       KOKKOS_INLINE_FUNCTION
-      CellIterator( const DataArrayBlock& U, const CellIndex& i, const id2index_t& fm)
-      : U(U), iOct(i.iOct), iCell(i.iCell), bx(i.bx), by(i.by), bz(i.bz), fm(fm)
-      {}
-      CellIterator(const CellIterator& ) = default;
-      CellIterator(CellIterator&& ) = default;
+      CellArray(){}
+      CellArray( const DataArrayBlock& U, uint32_t bx, uint32_t by, uint32_t bz, const id2index_t& fm)
+      : U(U), bx(bx), by(by), bz(bz), fm(fm)
+      {
+        assert( bx*by*bz == U.extent(0) ); //Block sizes don't match 
+      }
+
+      CellArray(const CellArray& ) = default;
+      CellArray& operator=(const CellArray& ) = default;
+      CellArray(CellArray&& ) = default;
 
       KOKKOS_INLINE_FUNCTION
-      real_t& getField(VarIndex field) const
+      real_t& getField(const CellIndex& iCell, VarIndex field) const
       {
-        return U(iCell, fm[field], iOct);
+        assert( iCell.bx == bx ); // iCell is not compatible with this array
+        assert( iCell.by == by );
+        assert( iCell.bz == bz );
+        return U(iCell.iCell, fm[field], iCell.iOct);
       }
       KOKKOS_INLINE_FUNCTION
-      real_t& operator[](VarIndex field) const
+      real_t& operator()(const CellIndex& iCell, VarIndex field) const
       {
-        return getField(field);
+        return getField(iCell, field);
       }      
 
     private:
-      const DataArrayBlock& U;      
-      uint32_t iOct, iCell;
+      DataArrayBlock U;      
       uint32_t bx, by, bz;
-      const id2index_t& fm;
+      id2index_t fm;
   };
 
   LightOctree lmesh;
