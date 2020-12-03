@@ -22,7 +22,6 @@
 // Compute functors
 #include "muscl_block/ComputeDtHydroFunctor.h"
 #include "muscl_block/ConvertToPrimitivesHydroFunctor.h"
-#include "muscl_block/MusclBlockGodunovUpdateFunctor.h"
 #include "muscl_block/MarkOctantsHydroFunctor.h"
 
 // // compute functor for low Mach flows
@@ -33,6 +32,8 @@
 #include "muscl_block/CopyGhostBlockCellData.h"
 
 #include "muscl_block/MapUserData.h"
+#include "muscl_block/AMRBlockForeachCell.h"
+#include "muscl_block/GenericGodunovUpdateFunctor.h"
 
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataComm.h"
@@ -542,28 +543,25 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
     //                                             data_out,
     //                                             Qgroup,
     //                                             dt);
-
-    /*
-     * algorithmic variant not using shared memory, so extra
-     * heap memory is required (array SlopesX, ... are regular
-     * Kokkos::View arrays sized upon the group of octant)
-     */
-    MusclBlockGodunovUpdateFunctor::apply(lmesh,
+    {
+      AMRBlockForeachCell foreach_cell( lmesh,
                                           configMap,
                                           params,
-                                          fm,
                                           blockSizes,
                                           ghostWidth,
-                                          nbOcts,
                                           nbOctsPerGroup,
-                                          iGroup,
-                                          Ugroup,
-                                          U,
-                                          Ughost,
-                                          data_out,
-                                          Qgroup,
-                                          interface_flags,
-                                          dt);
+                                          iGroup );
+      CellArray Ugroup_CellArray( Ugroup, bx_g, by_g, bz_g, fm );
+      CellArray Qgroup_CellArray( Qgroup, bx_g, by_g, bz_g, fm );
+      CellArray U2_CellArray( U2, bx, by, bz, fm );
+      GenericGodunovUpdateFunctor<AMRBlockForeachCell>::
+        godunov_unsplit_3d( foreach_cell,
+                            params,
+                            Ugroup_CellArray,
+                            U2_CellArray,
+                            Qgroup_CellArray,
+                            dt );
+    }
 
     m_timers[TIMER_NUM_SCHEME]->stop();
 
