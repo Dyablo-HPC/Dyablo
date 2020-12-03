@@ -1,26 +1,77 @@
 #pragma once
 
-#include "MusclBlockGodunovUpdateFunctor.h"
+#include "shared/RiemannSolvers.h"
 
 namespace dyablo {
 namespace muscl_block {
 
-template< typename Solver >
+/**
+ * Generic algorithm for time integration (MUSCL Godunov 3D)
+ * @tparam ForEachCell interface to iterate over cells (ex : AMRBlockForeachCell)
+ *         that contains both a CellArray and CellIndex type to access cell data
+ **/
+template< typename ForEachCell >
 class GenericGodunovUpdateFunctor{
-  using CellArray = typename Solver::CellArray;
-  using CellIndex = typename Solver::CellIndex;
+  using CellArray = typename ForEachCell::CellArray;
+  using CellIndex = typename ForEachCell::CellIndex;
 public : 
-  GenericGodunovUpdateFunctor(){}
-  GenericGodunovUpdateFunctor( const GenericGodunovUpdateFunctor& ) = default;
-  GenericGodunovUpdateFunctor( GenericGodunovUpdateFunctor&& ) = default;
-  GenericGodunovUpdateFunctor& operator=( const GenericGodunovUpdateFunctor& ) = default;
-  GenericGodunovUpdateFunctor& operator=( GenericGodunovUpdateFunctor&& ) = default;
-  GenericGodunovUpdateFunctor(  HydroParams params,
-                                CellArray& Ugroup,
-                                CellArray& U2,
-                                CellArray& Qgroup,
+
+  /**
+   * Perform time integration (MUSCL Godunov 3D)
+   * 
+   * * The algorithm contains two stages (parallel loops)
+   *  - one for slopes computations
+   *  - one for flux / update computations
+   *
+   * input data is Ugroup / Qgroup (containing ghosted block data)
+   * result is written in U2 (non ghosted block data)
+   *
+   * We start by computing slopes (along X,Y,Z directions) and
+   * store results in locally allocated array (sized upon Qgroup).
+   *
+   * Then we compute fluxes (using Riemann solver) and perform
+   * update directly in external array U2.
+   * Loop through all cell (sub-)faces.
+   **/ 
+  static void godunov_unsplit_3d( const ForEachCell& foreach_cell,
+                                  const HydroParams& params,
+                                  const CellArray& Ugroup,
+                                  const CellArray& U2,
+                                  const CellArray& Qgroup,
+                                  real_t dt)
+  {
+    GenericGodunovUpdateFunctor generic_godunov(params, Ugroup, U2, Qgroup, dt);
+
+    int ghost_compute_slope = 1; //Need to compute slopes for 1st ghosts
+    foreach_cell.foreach_cell("GenericGodunov:update_slopes_3d",
+                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
+                                             real_t dx, real_t dy, real_t dz )
+    {
+      generic_godunov.compute_slopes_3d(iCell_group);
+    }, ghost_compute_slope);
+
+    foreach_cell.foreach_cell("GenericGodunov:compute_fluxes_and_update_3d",
+                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
+                                             real_t dx, real_t dy, real_t dz )
+    {
+      generic_godunov.compute_fluxes_and_update_3d_nonconservative(iCell_group, iCell_output, dx, dy, dz);
+    });
+  }
+
+private:
+  HydroParams params;
+  CellArray Ugroup;
+  CellArray Qgroup;
+  CellArray U2;
+  CellArray SlopesX, SlopesY, SlopesZ;
+  real_t dt;
+
+  GenericGodunovUpdateFunctor(  const HydroParams& params,
+                                const CellArray& Ugroup,
+                                const CellArray& U2,
+                                const CellArray& Qgroup,
                                 real_t dt)
-    : params(params), 
+    : params(params),  
       Ugroup(Ugroup), 
       Qgroup(Qgroup), 
       U2(U2),
@@ -32,6 +83,16 @@ public :
       SlopesZ = CellArray::create_same_size("SlopesZ", Qgroup);
   }
 
+  /**
+   * Compute primitive variables slopes in 
+   * every direction for every component of a cell
+   * 
+   * Only slope_type 1 and 2 are supported.
+   * 
+   * Reads Qgroup and writes SlopesX/Y/Z
+   *
+   * \param[in] ib index to current cell
+   */
   // ib is cell index in group
   KOKKOS_INLINE_FUNCTION
   void compute_slopes_3d(CellIndex ib) const
@@ -84,12 +145,19 @@ public :
         slope_unsplit_scalar(ib, ibp1, ibm1, IW);
   }
 
-
-  // iCell_group is cell index in group
-  // iCell_out is cell index in global user data
+  /**
+   * Compute fluxes (using Riemann solver) and perform
+   * update directly in external array U2.
+   * 
+   * @param iCell cell index in group data
+   * @param iCell_non_ghosted cell index in global user data
+   * @param dx,dy,dz cell dimensions
+   * 
+   * @note this version is non-conservative because non-conforming interfaces are not taken into account
+   **/
   KOKKOS_INLINE_FUNCTION
-  void compute_fluxes_and_update_3d_conformal(CellIndex iCell, CellIndex iCell_non_ghosted, 
-                                              real_t dx, real_t dy, real_t dz) const
+  void compute_fluxes_and_update_3d_nonconservative(CellIndex iCell, CellIndex iCell_non_ghosted, 
+                                                    real_t dx, real_t dy, real_t dz) const
   {
      using offset_t = typename CellIndex::offset_t;
 
@@ -193,14 +261,6 @@ public :
     U2( iCell_non_ghosted, IW ) = qcons[IW];
   }
 
-
-private:
-  HydroParams params;
-  CellArray Ugroup;
-  CellArray U2;
-  CellArray Qgroup;
-  CellArray SlopesX, SlopesY, SlopesZ ;
-  real_t dt;
 
   /**
    * Get conservative variables state vector.

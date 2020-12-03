@@ -1,0 +1,166 @@
+#pragma once
+
+#include "shared/kokkos_shared.h"
+#include "shared/FieldManager.h"
+#include "shared/HydroState.h"
+
+#include "shared/LightOctree.h"
+
+// utils block
+#include "muscl_block/utils_block.h"
+
+
+namespace dyablo {
+namespace muscl_block {
+
+
+class AMRBlockForeachCell
+{
+public:
+  using CellArray = SolverHydroMusclBlock::CellArray;
+  using CellIndex = SolverHydroMusclBlock::CellIndex;
+
+  AMRBlockForeachCell(LightOctree lmesh,
+                        const ConfigMap& configMap,
+                        const HydroParams& params,
+                        blockSize_t blockSizes,
+                        uint32_t ghostWidth,
+                        uint32_t nbOctsPerGroup,
+                        uint32_t iGroup) : lmesh(lmesh),
+                                    ghostWidth(ghostWidth),
+                                    nbOctsPerGroup(nbOctsPerGroup),
+                                    iGroup(iGroup)
+  {
+    bx_i = blockSizes[IX];
+    by_i = blockSizes[IY];
+    bz_i = params.dimType == TWO_D ? 1 : blockSizes[IZ];
+
+    bx_g = bx_i + 2 * (ghostWidth);
+    by_g = by_i + 2 * (ghostWidth);
+    bz_g = params.dimType == TWO_D ? 1 : bz_i + 2 * (ghostWidth);
+
+    nbTeams = configMap.getInteger("amr", "nbTeams", 16);
+
+    Lx = params.xmax - params.xmin;
+    Ly = params.ymax - params.ymin;
+    Lz = params.zmax - params.zmin;
+  };
+
+  /**
+   * Iterate over cells and apply f for each cell in the domain
+   * @param name Name of the Kokkos parallel region
+   * @param F ( CellIndex iCell_group, CellIndex iCell_output, real_t dx, real_t dy, real_t dz ) -> void
+   *          iCell_group : position in ghosted data
+   *          iCell_output : position in output domain (with ghost_size_compute ghosts)
+   *          dx, dy, dy : cell size
+   * @param ghost_size_compute number of ghosts in iteration space 
+   *                           (iCell_output x position in [-ghost_size_compute, bx_i+ghost_size_compute[)
+   * 
+   * @note for block AMR, only iterate through the cells of the current group (set in the constructor)
+   **/
+  template<typename F>
+  void foreach_cell( const std::string& name, const F& f, int ghost_size_compute=0 ) const
+  {
+    // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA
+    uint32_t nbTeams = this->nbTeams;
+    uint32_t iGroup = this->iGroup;
+    uint32_t nbOctsPerGroup = this->nbOctsPerGroup;
+
+    uint32_t bx_g = this->bx_g;
+    uint32_t by_g = this->by_g;
+    uint32_t bz_g = this->bz_g;
+
+    real_t dx_scale = this->Lx / this->bx_i;
+    real_t dy_scale = this->Ly / this->by_i;
+    real_t dz_scale = this->Lz / this->bz_i;
+
+    const LightOctree& lmesh = this->lmesh;
+
+    //Size of the block to iterate over
+    uint32_t bx = this->bx_i + 2*ghost_size_compute;
+    uint32_t by = this->by_i + 2*ghost_size_compute;
+    uint32_t bz = this->bz_i + 2*ghost_size_compute;
+    uint32_t nbCellsPerBlock = bx*by*bz;
+    uint32_t ghost_shift = this->ghostWidth - ghost_size_compute;
+
+    uint32_t nbOcts = lmesh.getNumOctants();
+
+    // launch computation
+    using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>;
+    Kokkos::parallel_for( name, 
+                          team_policy_t(nbTeams, Kokkos::AUTO()), 
+                          KOKKOS_LAMBDA(team_policy_t::member_type member)
+    {
+      // iOct must span the range [iGroup*nbOctsPerGroup ,(iGroup+1)*nbOctsPerGroup [
+      uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
+      // octant id inside the Ugroup data array
+      uint32_t iOct_local = member.league_rank();
+      // compute first octant index after current group
+      uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup; 
+
+      // for each octant in group
+      while (iOct < iOctNextGroup and iOct < nbOcts)
+      {
+        // compute dx / dy
+        const real_t oct_size = lmesh.getSize({iOct,false});
+        const real_t dx = oct_size * dx_scale;
+        const real_t dy = oct_size * dy_scale;
+        const real_t dz = oct_size * dz_scale;
+
+        // for each cell in octant
+        Kokkos::parallel_for(
+            Kokkos::TeamVectorRange(member, nbCellsPerBlock),
+            [&](const uint32_t index) 
+        {
+          // convert index to coordinates in output block
+          // index = i + bx * j + bx * by * k
+          const uint32_t k = index / (bx*by);
+          const uint32_t j = (index - k*bx*by) / bx;
+          const uint32_t i = index - k*bx*by - j*bx;
+          CellIndex iCell_output = {iOct, index, bx, by, bz};
+
+          //Compute position in group octant
+          const uint32_t ig = (i + ghost_shift) + bx_g * (j + ghost_shift) + bx_g * by_g * (k + ghost_shift);
+          CellIndex iCell_group = {iOct_local, ig, bx_g, by_g, bz_g};
+          
+          // Call user-defined function
+          f(iCell_group, iCell_output, dx, dy, dz);
+        });
+        iOct += nbTeams;
+        iOct_local += nbTeams;
+      }
+    });
+  }
+
+  //! Kokkos-compatible AMR mesh
+  LightOctree lmesh;
+
+  //! blockSizes with ghost
+  uint32_t bx_g;
+  uint32_t by_g;
+  uint32_t bz_g;
+
+  //! blockSizes of inner domain
+  int32_t bx_i;
+  int32_t by_i;
+  int32_t bz_i;
+
+  //! total domain size
+  real_t Lx, Ly, Lz;
+
+  //! ghost width
+  uint32_t ghostWidth;
+
+  //! number of octant per group
+  uint32_t nbOctsPerGroup;
+
+  //! integer which identifies a group of octants
+  uint32_t iGroup;
+
+  //! Number of Kokkos teams
+  uint32_t nbTeams;
+
+};
+
+} // namespace muscl_block
+} // namespace dyablo
