@@ -4,26 +4,6 @@
 #ifndef HYDRO_INIT_MUSCL_BLOCK_FUNCTORS_H_
 #define HYDRO_INIT_MUSCL_BLOCK_FUNCTORS_H_
 
-#include "shared/init/InitialConditionsFactory.h"
-#include "muscl_block/init/InitAnalyticalMusclBlock.h"
-#include "shared/init/AnalyticalBlast.h"
-
-namespace dyablo{
-namespace init{
-
-using solver_t = dyablo::muscl_block::SolverHydroMusclBlock;
-
-template<>
-InitialConditionsFactory<solver_t> InitialConditionsFactory<solver_t>::init_initialConditionsFactory()
-{
-  InitialConditionsFactory<solver_t> res;
-  res.register_init<InitBlast<solver_t>>("blast");
-  return res;
-}
-
-} // namespace init
-} // namespace dyablo
-
 namespace dyablo {
 namespace muscl_block {
 

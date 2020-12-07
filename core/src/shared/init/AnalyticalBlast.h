@@ -15,9 +15,7 @@ namespace init{
  * Hydrodynamical blast Test.
  * http://www.astro.princeton.edu/~jstone/Athena/tests/blast/blast.html
  *
- * Initial condition is mostly done on host, the final refined initial
- * condition data are uploaded to kokkos device.
- *
+ * This uses InitAnalytical that initialize::init fields from an analytical formula
  */
 template< typename solver_t >
 class InitBlast : public InitialConditions<solver_t>{
@@ -90,8 +88,9 @@ public:
 
     InitAnalytical<solver_t>::init(psolver, refine, data);
   }
-  //static const bool registered_ = InitialConditionsFactory<solver_t>::instance().template register_init<InitBlast<solver_t>>("blast");
 };
+
+INITIALCONDITIONSFACTORY_REGISTER("blast", InitBlast);
 
 } // namespace init
 } // namespace dyablo
