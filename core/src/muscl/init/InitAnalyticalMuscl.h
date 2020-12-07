@@ -1,22 +1,23 @@
-/**
- * Initialize fields with an analytic formula
- * A user-given (x,y,z) -> <field values> function is used to initialize the fields
- **/
-
 #pragma once
 
 #include "muscl/SolverHydroMuscl.h"
+#include "shared/init/InitAnalytical.h"
+#include "shared/HydroState.h"
 
 namespace dyablo { 
-namespace muscl {
+namespace init {
 
-class InitAnalyticalMuscl{
+/// Implementation of InitAnalytical interface for SolverHydroMuscl
+template<>
+class InitAnalytical<dyablo::muscl::SolverHydroMuscl>{
 public:
-  using solver_t = SolverHydroMuscl;
+  using solver_t = dyablo::muscl::SolverHydroMuscl;
 
   template< typename RefineFunctor, typename DataFunctor >
-  static void init( SolverHydroMuscl *psolver, const RefineFunctor& refine, const DataFunctor& data )
+  static void init( solver_t *psolver, const RefineFunctor& refine, const DataFunctor& data )
   {
+    using namespace dyablo::muscl;
+
     std::shared_ptr<AMRmesh> amr_mesh  = psolver->amr_mesh;
     ConfigMap&               configMap = psolver->configMap;
     HydroParams&             params    = psolver->params;

@@ -35,6 +35,8 @@
 #include "muscl_block/AMRBlockForeachCell.h"
 #include "muscl_block/GenericGodunovUpdateFunctor.h"
 
+#include "shared/init/InitialConditionsFactory.h"
+
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataComm.h"
 #include "muscl_block/UserDataLB.h"
@@ -259,16 +261,16 @@ void SolverHydroMusclBlock::init(DataArrayBlock Udata)
     /*
      * initialize hydro array at t=0
      */
-
-    if ( !m_problem_name.compare("implode") ) {
+    if( init::InitialConditions<SolverHydroMusclBlock>* initialConditions = 
+          init::InitialConditionsFactory<SolverHydroMusclBlock>::instance().getInit(m_problem_name) )
+    {
+      initialConditions->init(this);
+    }
+    else if ( !m_problem_name.compare("implode") ) {
       
       init_implode(this);
       
-    } else if ( !m_problem_name.compare("blast") ) {
-      
-      init_blast(this);
-      
-    }
+    } 
     else if ( !m_problem_name.compare("sod") ) {
       
       init_sod(this);
@@ -310,8 +312,8 @@ void SolverHydroMusclBlock::init(DataArrayBlock Udata)
       std::cout << "Problem : " << m_problem_name
 		<< " is not recognized / implemented."
 		<< std::endl;
-      std::cout <<  "Use default - implode" << std::endl;
-      init_implode(this);
+      init::InitialConditionsFactory<SolverHydroMusclBlock>::instance().print_registered();
+      assert(false);
       
     }  
     

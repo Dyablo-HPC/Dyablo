@@ -29,6 +29,8 @@
 // compute functor for low Mach flows
 #include "muscl/UpdateRSSTHydroFunctor.h"
 
+#include "shared/init/InitialConditionsFactory.h"
+
 #if BITPIT_ENABLE_MPI==1
 #include "muscl/UserDataComm.h"
 #include "muscl/UserDataLB.h"
@@ -215,17 +217,18 @@ void SolverHydroMuscl::init(DataArray Udata)
     /*
      * initialize hydro array at t=0
      */
-    if ( !m_problem_name.compare("implode") ) {
+    if( init::InitialConditions<SolverHydroMuscl>* initialConditions = 
+          init::InitialConditionsFactory<SolverHydroMuscl>::instance().getInit(m_problem_name) )
+    {
+      initialConditions->init(this);
+    }
+    else if ( !m_problem_name.compare("implode") ) {
       
       init_implode(this);
       
     } else if ( !m_problem_name.compare("sod") ) {
       
       init_sod(this);
-      
-    } else if ( !m_problem_name.compare("blast") ) {
-      
-      init_blast(this);
       
     } else if ( !m_problem_name.compare("kelvin_helmholtz") ) {
       
