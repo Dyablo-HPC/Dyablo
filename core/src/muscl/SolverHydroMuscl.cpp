@@ -238,10 +238,6 @@ void SolverHydroMuscl::init(DataArray Udata)
       
       init_gresho_vortex(this);
       
-    } else if ( !m_problem_name.compare("four_quadrant") ) {
-      
-      init_four_quadrant(this);
-      
     } else if ( !m_problem_name.compare("isentropic_vortex") ) {
       
       init_isentropic_vortex(this);
@@ -259,8 +255,7 @@ void SolverHydroMuscl::init(DataArray Udata)
       std::cout << "Problem : " << m_problem_name
 		<< " is not recognized / implemented."
 		<< std::endl;
-      std::cout <<  "Use default - implode" << std::endl;
-      init_implode(this);
+      assert(false);
       
     }
 

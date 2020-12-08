@@ -283,10 +283,6 @@ void SolverHydroMusclBlock::init(DataArrayBlock Udata)
       
       init_gresho_vortex(this);
       
-    } else if ( !m_problem_name.compare("four_quadrant") ) {
-      
-      init_four_quadrant(this);
-      
     } else if ( !m_problem_name.compare("isentropic_vortex") ) {
       
       init_isentropic_vortex(this);
