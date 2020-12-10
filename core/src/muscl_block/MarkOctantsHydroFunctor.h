@@ -46,11 +46,11 @@ class MarkOctantsHydroFunctor {
 
 private:
   uint32_t nbTeams; //!< number of thread teams
-  using markers_t = Kokkos::View<int*>;
 
 public:
   using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<int32_t>>;
   using thread_t = team_policy_t::member_type;
+  using markers_t = Kokkos::View<int*>;
 
   void setNbTeams(uint32_t nbTeams_) {nbTeams = nbTeams_;};
 
@@ -130,12 +130,10 @@ public:
                     uint32_t       nbOctsPerGroup,
                     DataArrayBlock Qgroup,
                     uint32_t       iGroup,
+                    markers_t      markers,
                     real_t         error_min,
                     real_t         error_max)
   {
-    markers_t markers("dyablo::muscl_block::MarkOctantsHydroFunctor::markers", nbOctsPerGroup );
-    
-
     MarkOctantsHydroFunctor functor(lmesh, params, fm,
                                     blockSizes,
                                     ghostWidth,
@@ -159,26 +157,22 @@ public:
                          policy, 
                             functor,
                             Kokkos::Sum<uint32_t>(need_refine));
-    
-    //Feed markers to PABLO octree
-    {
-      auto markers_host = Kokkos::create_mirror(markers);
-      Kokkos::deep_copy(markers_host, markers);
-
-      // iOct must span the range [iGroup*nbOctsPerGroup ,
-      // (iGroup+1)*nbOctsPerGroup [
-      //TODO : parallel_for OpenMP
-      uint32_t iOctBegin = iGroup * nbOctsPerGroup;
-      for( uint32_t iOct_local=0; 
-           iOct_local<nbOctsPerGroup && iOct_local + iOctBegin < nbOcts ; 
-           iOct_local++)
-      {
-        uint32_t iOct_global = iOct_local + iOctBegin;
-        pmesh->setMarker(iOct_global, markers_host(iOct_local));
-      }
-    }
     return need_refine;
   } // apply
+
+  /// Feed markers to PABLO octree
+  static void apply_markers(std::shared_ptr<AMRmesh> pmesh, markers_t markers)
+  {
+    auto markers_host = Kokkos::create_mirror(markers);
+    Kokkos::deep_copy(markers_host, markers);
+
+    Kokkos::parallel_for("MarkOctantsHydroFunctor::apply_markers",
+                         Kokkos::RangePolicy<Kokkos::OpenMP>(0, pmesh->getNumOctants()),
+                         [=](uint32_t iOct)
+    {
+      pmesh->setMarker(iOct, markers_host(iOct));
+    });
+  }
 
   // ======================================================
   // ======================================================
@@ -236,7 +230,7 @@ public:
   // ======================================================
   // ======================================================
   KOKKOS_INLINE_FUNCTION
-  void functor_2d(const thread_t& member, uint32_t need_refine) const
+  void functor_2d(const thread_t& member, uint32_t& need_refine) const
   {
     
     // iOct must span the range [iGroup*nbOctsPerGroup ,
@@ -270,30 +264,35 @@ public:
 				  }
 				  
 				}, Kokkos::Max<real_t>(error)); // end TeamVectorRange
+
+      member.team_barrier();
       // now error has been computed, we can mark / flag octant for 
       // refinement or coarsening
-      
-      // -1 means coarsen
-      //  0 means don't modify
-      // +1 means refine
-      int criterion = -1;
+      Kokkos::single( Kokkos::PerTeam(member), 
+                      [&]()
+      {
+        // -1 means coarsen
+        //  0 means don't modify
+        // +1 means refine
+        int criterion = -1;
 
-      if (error > error_min)
-	      criterion = criterion < 0 ? 0 : criterion;      
-      if (error > error_max)
-	      criterion = criterion < 1 ? 1 : criterion;
-      
-      // get current cell level
-      uint8_t level = lmesh.getLevel({iOct,false});
-      if ( level < params.level_max and criterion==1 )
-	      markers(iOct_local)=1;      
-      else if ( level > params.level_min and criterion==-1)
-        markers(iOct_local)=-1;      
-      else
-        markers(iOct_local)=0;
-      
-      if(markers(iOct_local)==1)
-        need_refine ++;
+        if (error > error_min)
+          criterion = criterion < 0 ? 0 : criterion;      
+        if (error > error_max)
+          criterion = criterion < 1 ? 1 : criterion;
+        
+        // get current cell level
+        uint8_t level = lmesh.getLevel({iOct,false});
+        if ( level < params.level_max and criterion==1 )
+          markers(iOct)=1;      
+        else if ( level > params.level_min and criterion==-1)
+          markers(iOct)=-1;      
+        else
+          markers(iOct)=0;
+        
+        if(markers(iOct)==1)
+          need_refine ++;
+      });
       
       iOct       += nbTeams;
       iOct_local += nbTeams;
@@ -397,32 +396,37 @@ public:
             }
           },
           Kokkos::Max<real_t>(error)); // end TeamVectorRange
+
+      member.team_barrier();
       // now error has been computed, we can mark / flag octant for
       // refinement or coarsening
+      Kokkos::single( Kokkos::PerTeam(member), 
+                      [&]()
+      {
+        // get current cell level
+        uint8_t level = lmesh.getLevel({iOct,false});
 
-      // get current cell level
-      uint8_t level = lmesh.getLevel({iOct,false});
+        // -1 means coarsen
+        //  0 means don't modify
+        // +1 means refine
+        int criterion = -1;
 
-      // -1 means coarsen
-      //  0 means don't modify
-      // +1 means refine
-      int criterion = -1;
+        if (error > error_min)
+          criterion = criterion < 0 ? 0 : criterion;
 
-      if (error > error_min)
-        criterion = criterion < 0 ? 0 : criterion;
+        if (error > error_max)
+          criterion = criterion < 1 ? 1 : criterion;
 
-      if (error > error_max)
-        criterion = criterion < 1 ? 1 : criterion;
+        if (level < params.level_max and criterion == 1)
+          markers(iOct)=1; 
+        else if (level > params.level_min and criterion == -1)
+          markers(iOct)=-1; 
+        else
+          markers(iOct)=0; 
 
-      if (level < params.level_max and criterion == 1)
-        markers(iOct_local)=1; 
-      else if (level > params.level_min and criterion == -1)
-        markers(iOct_local)=-1; 
-      else
-        markers(iOct_local)=0; 
-
-      if(markers(iOct_local)==1)
-        need_refine ++;
+        if(markers(iOct)==1)
+          need_refine ++;
+      });
 
       iOct += nbTeams;
       iOct_local += nbTeams;

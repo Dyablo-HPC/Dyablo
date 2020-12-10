@@ -857,6 +857,7 @@ uint32_t SolverHydroMusclBlock::mark_cells()
   uint32_t nbGroup = (nbOcts + nbOctsPerGroup - 1) / nbOctsPerGroup;
 
   uint32_t need_refine = 0;
+  MarkOctantsHydroFunctor::markers_t markers("dyablo::muscl_block::MarkOctantsHydroFunctor::markers", nbOcts );
 
   for (uint32_t iGroup = 0; iGroup < nbGroup; ++iGroup) {
 
@@ -884,12 +885,16 @@ uint32_t SolverHydroMusclBlock::mark_cells()
                                    amr_mesh, lmesh, configMap, params, fm,
                                    blockSizes, ghostWidth,
                                    nbOcts, nbOctsPerGroup,
-                                   Qgroup, iGroup,
+                                   Qgroup, iGroup, 
+                                   markers,
                                    error_min, error_max);
 
     m_timers[TIMER_AMR_CYCLE_MARK_CELLS]->stop();
 
   } // end for iGroup
+
+  if(need_refine > 0)
+    MarkOctantsHydroFunctor::apply_markers(amr_mesh, markers);
 
   std::cout << "Need refine : " << need_refine << std::endl;
 
