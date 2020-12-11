@@ -480,6 +480,10 @@ SolverBase::should_save_solution()
   if (ISFUZZYNULL (m_t - m_tEnd)) {
     return true;
   }
+  /* always write the first time step */
+  if (ISFUZZYNULL (m_t - m_tBeg)) {
+    return true;
+  }
 
   return false;
   

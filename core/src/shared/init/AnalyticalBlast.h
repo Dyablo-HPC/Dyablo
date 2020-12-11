@@ -86,7 +86,36 @@ public:
       return celldata;
     };
 
-    InitAnalytical<solver_t>::init(psolver, refine, data);
+    int supersample = 8;
+    auto data2 = [=](Kokkos::Array<real_t, 3> cell_center, Kokkos::Array<real_t, 3> cell_size) -> HydroState3d
+    {
+      Kokkos::Array<real_t, 3> sub_size = {
+        cell_size[IX]/supersample,
+        cell_size[IY]/supersample,
+        cell_size[IZ]/supersample
+      };
+      HydroState3d res = {};
+      for(int px = 0; px < supersample; px++)
+      for(int py = 0; py < supersample; py++)
+      for(int pz = 0; pz < supersample; pz++)
+      {
+        Kokkos::Array<real_t, 3> pos{
+          cell_center[IX] - cell_size[IX]/2 + sub_size[IX]/2 + (px+1)*sub_size[IX],
+          cell_center[IY] - cell_size[IY]/2 + sub_size[IY]/2 + (py+1)*sub_size[IY],
+          cell_center[IZ] - cell_size[IZ]/2 + sub_size[IZ]/2 + (pz+1)*sub_size[IZ]
+        };
+
+        HydroState3d sub_res = data(pos, sub_size);
+        res[ID] += sub_res[ID];
+        res[IP] += sub_res[IP];
+      }
+      res[ID]/=supersample*supersample*supersample;
+      res[IP]/=supersample*supersample*supersample;
+
+      return res;
+    };
+
+    InitAnalytical<solver_t>::init(psolver, refine, data2);
   }
 };
 
