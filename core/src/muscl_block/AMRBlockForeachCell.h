@@ -9,17 +9,79 @@
 // utils block
 #include "muscl_block/utils_block.h"
 
-
 namespace dyablo {
 namespace muscl_block {
 
-
-class AMRBlockForeachCell_RangePolicy
+class AMRBlockForeachCell_Base
 {
 public:
-  using CellArray = SolverHydroMusclBlock::CellArray;
-  using CellIndex = SolverHydroMusclBlock::CellIndex;
+  struct CellIndex{
+    uint32_t iOct, iCell; 
+    uint32_t bx, by, bz;
 
+    using offset_t = Kokkos::Array<int8_t,3>;
+    KOKKOS_INLINE_FUNCTION
+    CellIndex getNeighbor( const offset_t& offset )
+    {
+      CellIndex res = *this;
+      res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
+      assert(res.iCell < bx*by*bz);
+
+      return res;
+    }
+    KOKKOS_INLINE_FUNCTION
+    CellIndex operator+( const offset_t& offset )
+    {
+      return getNeighbor(offset);
+    }
+  };
+
+  class CellArray{
+    public:
+      KOKKOS_INLINE_FUNCTION
+      CellArray(){}
+      CellArray( const DataArrayBlock& U, uint32_t bx, uint32_t by, uint32_t bz, const id2index_t& fm)
+      : U(U), bx(bx), by(by), bz(bz), fm(fm)
+      {
+        assert( bx*by*bz == U.extent(0) ); //Block sizes don't match 
+      }
+
+      CellArray(const CellArray& ) = default;
+      CellArray& operator=(const CellArray& ) = default;
+      CellArray(CellArray&& ) = default;
+
+      static CellArray create_same_size( const std::string& name, const CellArray& other )
+      {
+        return CellArray{
+          DataArrayBlock( name, other.U.extent(0), other.U.extent(1), other.U.extent(2) ),
+          other.bx , other.by, other.by, other.fm
+        };
+      }
+
+      KOKKOS_INLINE_FUNCTION
+      real_t& getField(const CellIndex& iCell, VarIndex field) const
+      {
+        assert( iCell.bx == bx ); // iCell is not compatible with this array
+        assert( iCell.by == by );
+        assert( iCell.bz == bz );
+        return U(iCell.iCell, fm[field], iCell.iOct);
+      }
+      KOKKOS_INLINE_FUNCTION
+      real_t& operator()(const CellIndex& iCell, VarIndex field) const
+      {
+        return getField(iCell, field);
+      }      
+
+    private:
+      DataArrayBlock U;      
+      uint32_t bx, by, bz;
+      id2index_t fm;
+  };
+};
+
+class AMRBlockForeachCell_RangePolicy : public AMRBlockForeachCell_Base
+{
+public:
   AMRBlockForeachCell_RangePolicy(LightOctree lmesh,
                         const ConfigMap& configMap,
                         const HydroParams& params,
@@ -149,12 +211,9 @@ public:
 
 };
 
-class AMRBlockForeachCell_TeamVectorOctant
+class AMRBlockForeachCell_TeamVectorOctant : public AMRBlockForeachCell_Base
 {
 public:
-  using CellArray = SolverHydroMusclBlock::CellArray;
-  using CellIndex = SolverHydroMusclBlock::CellIndex;
-
   AMRBlockForeachCell_TeamVectorOctant(LightOctree lmesh,
                         const ConfigMap& configMap,
                         const HydroParams& params,
