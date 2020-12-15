@@ -38,9 +38,10 @@ public :
                                   const CellArray& Ugroup,
                                   const CellArray& U2,
                                   const CellArray& Qgroup,
+                                  const InterfaceFlags& interface_flags,
                                   real_t dt)
   {
-    GenericGodunovUpdateFunctor generic_godunov(params, Ugroup, U2, Qgroup, dt);
+    GenericGodunovUpdateFunctor generic_godunov(params, Ugroup, U2, Qgroup, interface_flags, dt);
 
     int ghost_compute_slope = 1; //Need to compute slopes for 1st ghosts
     foreach_cell.foreach_cell("GenericGodunov:update_slopes_3d",
@@ -63,6 +64,7 @@ private:
   CellArray Ugroup;
   CellArray Qgroup;
   CellArray U2;
+  InterfaceFlags interface_flags;
   CellArray SlopesX, SlopesY, SlopesZ;
   real_t dt;
 
@@ -70,11 +72,13 @@ private:
                                 const CellArray& Ugroup,
                                 const CellArray& U2,
                                 const CellArray& Qgroup,
+                                const InterfaceFlags& interface_flags,
                                 real_t dt)
     : params(params),  
       Ugroup(Ugroup), 
       Qgroup(Qgroup), 
       U2(U2),
+      interface_flags(interface_flags),
       dt(dt)
   {
     SlopesX = CellArray::create_same_size("SlopesX", Qgroup);
@@ -224,32 +228,32 @@ private:
     };
 
     // compute from left face along x dir
-    //if (i > 0 or interface_flags.isFaceConformal(iOct_local, FACE_LEFT))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_LEFT))
     {
       process_axis(IX, FACE_LEFT);
     }
     // compute flux from right face along x dir
-    //if (i < bx - 1 or interface_flags.isFaceConformal(iOct_local, FACE_RIGHT))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_RIGHT))
     {
       process_axis(IX, FACE_RIGHT);
     }
     // compute flux from left face along y dir
-    //if (j > 0 or interface_flags.isFaceConformal(iOct_local, FACE_BOTTOM))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_BOTTOM))
     {
       process_axis(IY, FACE_LEFT);
     }
     // compute flux from right face along y dir
-    //if (j < by - 1 or interface_flags.isFaceConformal(iOct_local, FACE_TOP))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_TOP))
     {
       process_axis(IY, FACE_RIGHT);
     }
     // compute flux from left face along y dir
-    //if (k > 0 or interface_flags.isFaceConformal(iOct_local, FACE_REAR))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_REAR))
     {
       process_axis(IZ, FACE_LEFT);
     }
     // compute flux from right face along y dir
-    //if (k < bz - 1 or interface_flags.isFaceConformal(iOct_local, FACE_FRONT))
+    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_FRONT))
     {
       process_axis(IZ, FACE_RIGHT);
     }

@@ -44,6 +44,9 @@
 
 namespace dyablo { namespace muscl_block {
 
+using CellArray = AMRBlockForeachCell::CellArray;
+using CellIndex = AMRBlockForeachCell::CellIndex;
+
 // =======================================================
 // ==== CLASS SolverHydroMusclBlock IMPL =================
 // =======================================================
@@ -560,6 +563,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                             Ugroup_CellArray,
                             U2_CellArray,
                             Qgroup_CellArray,
+                            interface_flags,
                             dt );
     }
 
