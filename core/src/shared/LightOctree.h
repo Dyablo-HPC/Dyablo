@@ -519,7 +519,7 @@ public:
         return {};
     }
 
-private:
+protected:
     using morton_t = uint64_t; //! Type of morton index
     using level_t = uint8_t; //! Type for level
     using key_t = uint64_t; //! key type for hashmap (morton+level)
@@ -641,10 +641,63 @@ public: // init() has to be public for KOKKOS_LAMBDA
     }
 };
 
-#ifdef KOKKOS_ENABLE_CUDA
-using LightOctree = LightOctree_hashmap;
-#else
-using LightOctree = LightOctree_pablo;
-#endif
+class LightOctree_precompute : public LightOctree_hashmap{
+public:
+    LightOctree_precompute() = default;
+    LightOctree_precompute(const LightOctree_precompute& lmesh) = default;
+
+    LightOctree_precompute( std::shared_ptr<AMRmesh> pmesh, const HydroParams& params )
+    : LightOctree_hashmap(pmesh, params)
+    {
+        //Kokkos::fence();
+        init_cache(*this, neighbors_cache, ndim);
+    }
+
+    KOKKOS_INLINE_FUNCTION NeighborList findNeighbors( const OctantIndex& iOct, 
+                                                       const offset_t& offset )  const
+    {
+        uint32_t iNeigh = (offset[IX]+1) + 
+                     (offset[IY]+1) * 3 + 
+                     (offset[IZ]+1) * 3*3 * (ndim==3);
+
+        return neighbors_cache(iNeigh, iOct.iOct);
+    }
+
+public:
+    Kokkos::View<NeighborList**> neighbors_cache;
+    bool initialized = false;
+
+    static void init_cache( const LightOctree_hashmap& hashmap_this, Kokkos::View<NeighborList**>& neighbors_cache, uint8_t ndim )
+    {
+        uint32_t n_neighbors = std::pow(3,ndim);
+        uint32_t nbOcts = hashmap_this.getNumOctants();
+        neighbors_cache = Kokkos::View<NeighborList**>( "LightOctree_precompute::neighbors_cache", 
+                                                        n_neighbors, nbOcts );
+
+        Kokkos::parallel_for( "LightOctree_precompute::init_cache", n_neighbors*nbOcts, 
+                              KOKKOS_LAMBDA(uint32_t index)
+        {
+            uint32_t iOct = index/n_neighbors;
+            uint32_t iNeigh = index-iOct*n_neighbors;
+            int8_t nz = iNeigh/(3*3);
+            int8_t ny = (iNeigh-(3*3)*nz)/3;
+            int8_t nx = iNeigh-(3*3)*nz-3*ny;
+            offset_t n_offset = {(int8_t)(nx-1),
+                                 (int8_t)(ny-1),
+                                 (int8_t)((ndim==2)?0:(nz-1))};
+            if( n_offset[IX]!=0 or n_offset[IY]!=0 or n_offset[IZ]!=0 )
+                neighbors_cache(iNeigh, iOct) = hashmap_this.findNeighbors({iOct, false}, n_offset);
+        });
+    }
+};
+
+using LightOctree = LightOctree_precompute;
+//using LightOctree = LightOctree_hashmap;
+
+// #ifdef KOKKOS_ENABLE_CUDA
+// using LightOctree = LightOctree_hashmap;
+// #else
+// using LightOctree = LightOctree_pablo;
+// #endif
 
 } //namespace dyablo
