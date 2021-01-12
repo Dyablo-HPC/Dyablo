@@ -121,7 +121,7 @@ public:
    * @note for block AMR, only iterate through the cells of the current group (set in the constructor)
    **/
   template<typename F>
-  void foreach_cell( const std::string& name, const F& f, int ghost_size_compute=0 ) const
+  void foreach_subcell( const std::string& name, const F& f, int n_subcell, int ghost_size_compute=0 ) const
   {
     // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA
     uint32_t nbTeams = this->nbTeams;
@@ -151,13 +151,16 @@ public:
     // launch computation
     using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>;
     Kokkos::parallel_for( name, 
-                          nbOctsCurrentGroup*nbCellsPerBlock, 
+                          nbOctsCurrentGroup*nbCellsPerBlock*n_subcell, 
                           KOKKOS_LAMBDA(uint32_t index)
     {
-      uint32_t iOct_local = index/nbCellsPerBlock;
+      uint32_t iOct_local = index/(nbCellsPerBlock*n_subcell);
       uint32_t iOct = iOct_local + iGroup * nbOctsPerGroup;
 
-      uint32_t iCell = index - iOct_local*nbCellsPerBlock;
+      uint32_t iSubcell = index - iOct_local*(nbCellsPerBlock*n_subcell);
+
+      uint32_t subcell = iSubcell/nbCellsPerBlock;
+      uint32_t iCell = iSubcell%nbCellsPerBlock; 
 
       // compute dx / dy
       const real_t oct_size = lmesh.getSize({iOct,false});
@@ -177,8 +180,19 @@ public:
       CellIndex iCell_group = {iOct_local, ig, bx_g, by_g, bz_g};
       
       // Call user-defined function
-      f(iCell_group, iCell_output, dx, dy, dz);
+      f(subcell, iCell_group, iCell_output, dx, dy, dz);
     });
+  }
+
+  template<typename F>
+  void foreach_cell( const std::string& name, const F& f, int ghost_size_compute=0 ) const
+  {
+    auto f_cell = KOKKOS_LAMBDA(int, CellIndex iCell, CellIndex iCell_non_ghosted, 
+                                     real_t dx, real_t dy, real_t dz)
+    {
+      f(iCell, iCell_non_ghosted, dx, dy, dz);
+    };
+    foreach_subcell(name, f_cell, 1, ghost_size_compute);
   }
 
   //! Kokkos-compatible AMR mesh
@@ -253,7 +267,7 @@ public:
    * @note for block AMR, only iterate through the cells of the current group (set in the constructor)
    **/
   template<typename F>
-  void foreach_cell( const std::string& name, const F& f, int ghost_size_compute=0 ) const
+  void foreach_subcell( const std::string& name, const F& f, int n_subcell, int ghost_size_compute=0 ) const
   {
     // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA
     uint32_t nbTeams = this->nbTeams;
@@ -303,9 +317,12 @@ public:
 
         // for each cell in octant
         Kokkos::parallel_for(
-            Kokkos::TeamVectorRange(member, nbCellsPerBlock),
-            [&](const uint32_t index) 
+            Kokkos::TeamVectorRange(member, nbCellsPerBlock*n_subcell),
+            [&](const uint32_t index_subcell) 
         {
+          uint32_t subcell = index_subcell/nbCellsPerBlock;
+          uint32_t index = index_subcell%nbCellsPerBlock;         
+
           // convert index to coordinates in output block
           // index = i + bx * j + bx * by * k
           const uint32_t k = index / (bx*by);
@@ -318,12 +335,23 @@ public:
           CellIndex iCell_group = {iOct_local, ig, bx_g, by_g, bz_g};
           
           // Call user-defined function
-          f(iCell_group, iCell_output, dx, dy, dz);
+          f(subcell, iCell_group, iCell_output, dx, dy, dz);
         });
         iOct += nbTeams;
         iOct_local += nbTeams;
       }
     });
+  }
+
+  template<typename F>
+  void foreach_cell( const std::string& name, const F& f, int ghost_size_compute=0 ) const
+  {
+    auto f_cell = KOKKOS_LAMBDA(int, CellIndex iCell, CellIndex iCell_non_ghosted, 
+                                     real_t dx, real_t dy, real_t dz)
+    {
+      f(iCell, iCell_non_ghosted, dx, dy, dz);
+    };
+    foreach_subcell(name, f_cell, 1, ghost_size_compute);
   }
 
   //! Kokkos-compatible AMR mesh
@@ -357,6 +385,7 @@ public:
 };
 
 using AMRBlockForeachCell = AMRBlockForeachCell_RangePolicy;
+//using AMRBlockForeachCell = AMRBlockForeachCell_TeamVectorOctant;
 
 } // namespace muscl_block
 } // namespace dyablo
