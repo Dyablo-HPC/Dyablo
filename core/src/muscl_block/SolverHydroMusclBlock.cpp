@@ -506,6 +506,17 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
   // number of group of octants, rounding to upper value
   uint32_t nbGroup = (nbOcts + nbOctsPerGroup - 1) / nbOctsPerGroup;
 
+  CellArray Ugroup_CellArray( Ugroup, bx_g, by_g, bz_g, fm );
+  CellArray Qgroup_CellArray( Qgroup, bx_g, by_g, bz_g, fm );
+  CellArray U2_CellArray( U2, bx, by, bz, fm );
+
+  GenericGodunovUpdateFunctor<AMRBlockForeachCell> functor(params, 
+                        Ugroup_CellArray,
+                        U2_CellArray,
+                        Qgroup_CellArray,
+                        interface_flags, 
+                        dt);
+
   for (uint32_t iGroup = 0; iGroup < nbGroup; ++iGroup) {
 
     timers.get("block copy").start();
@@ -554,17 +565,9 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                                           ghostWidth,
                                           nbOctsPerGroup,
                                           iGroup );
-      CellArray Ugroup_CellArray( Ugroup, bx_g, by_g, bz_g, fm );
-      CellArray Qgroup_CellArray( Qgroup, bx_g, by_g, bz_g, fm );
-      CellArray U2_CellArray( U2, bx, by, bz, fm );
+
       GenericGodunovUpdateFunctor<AMRBlockForeachCell>::
-        godunov_unsplit_3d( foreach_cell,
-                            params,
-                            Ugroup_CellArray,
-                            U2_CellArray,
-                            Qgroup_CellArray,
-                            interface_flags,
-                            dt );
+        godunov_unsplit_3d( functor, foreach_cell );
     }
 
     timers.get("godunov").stop();

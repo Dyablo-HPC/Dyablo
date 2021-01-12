@@ -33,16 +33,9 @@ public :
    * update directly in external array U2.
    * Loop through all cell (sub-)faces.
    **/ 
-  static void godunov_unsplit_3d( const ForEachCell& foreach_cell,
-                                  const HydroParams& params,
-                                  const CellArray& Ugroup,
-                                  const CellArray& U2,
-                                  const CellArray& Qgroup,
-                                  const InterfaceFlags& interface_flags,
-                                  real_t dt)
+  static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor& generic_godunov,
+                                  const ForEachCell& foreach_cell)
   {
-    GenericGodunovUpdateFunctor generic_godunov(params, Ugroup, U2, Qgroup, interface_flags, dt);
-
     int ghost_compute_slope = 1; //Need to compute slopes for 1st ghosts
     foreach_cell.foreach_cell("GenericGodunov:update_slopes_3d",
                               KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
@@ -73,17 +66,6 @@ public :
     });
   }
 
-private:
-  HydroParams params;
-  CellArray Ugroup;
-  CellArray Qgroup;
-  CellArray U2;
-  InterfaceFlags interface_flags;
-  CellArray SlopesX, SlopesY, SlopesZ;
-  CellArray FluxX, FluxY, FluxZ;
-  CellArray Source;
-  real_t dt;
-
   GenericGodunovUpdateFunctor(  const HydroParams& params,
                                 const CellArray& Ugroup,
                                 const CellArray& U2,
@@ -107,6 +89,17 @@ private:
     FluxZ = CellArray::create_same_size("FluxZ", Qgroup);
     Source = CellArray::create_same_size("Source", Qgroup);
   }
+
+private:
+  HydroParams params;
+  CellArray Ugroup;
+  CellArray Qgroup;
+  CellArray U2;
+  InterfaceFlags interface_flags;
+  CellArray SlopesX, SlopesY, SlopesZ;
+  CellArray FluxX, FluxY, FluxZ;
+  CellArray Source;
+  real_t dt;
 
   /**
    * Compute primitive variables slopes in 
