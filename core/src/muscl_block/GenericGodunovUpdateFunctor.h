@@ -55,7 +55,14 @@ public :
                               KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
                                              real_t dx, real_t dy, real_t dz )
     {
-      generic_godunov.compute_fluxes_and_update_3d_nonconservative(iCell_group, iCell_output, dx, dy, dz);
+      generic_godunov.compute_fluxes(iCell_group, iCell_output, dx, dy, dz);
+    }, ghost_compute_slope);
+
+    foreach_cell.foreach_cell("GenericGodunov:compute_fluxes_and_update_3d",
+                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
+                                             real_t dx, real_t dy, real_t dz )
+    {
+      generic_godunov.update(iCell_group, iCell_output, dx, dy, dz);
     });
   }
 
@@ -66,6 +73,7 @@ private:
   CellArray U2;
   InterfaceFlags interface_flags;
   CellArray SlopesX, SlopesY, SlopesZ;
+  CellArray FluxX, FluxY, FluxZ;
   real_t dt;
 
   GenericGodunovUpdateFunctor(  const HydroParams& params,
@@ -85,6 +93,10 @@ private:
     SlopesY = CellArray::create_same_size("SlopesY", Qgroup);
     if (params.dimType == THREE_D)
       SlopesZ = CellArray::create_same_size("SlopesZ", Qgroup);
+
+    FluxX = CellArray::create_same_size("FluxX", Qgroup);
+    FluxY = CellArray::create_same_size("FluxY", Qgroup);
+    FluxZ = CellArray::create_same_size("FluxZ", Qgroup);
   }
 
   /**
@@ -160,10 +172,10 @@ private:
    * @note this version is non-conservative because non-conforming interfaces are not taken into account
    **/
   KOKKOS_INLINE_FUNCTION
-  void compute_fluxes_and_update_3d_nonconservative(CellIndex iCell, CellIndex iCell_non_ghosted, 
-                                                    real_t dx, real_t dy, real_t dz) const
+  void compute_fluxes(CellIndex iCell, CellIndex iCell_non_ghosted, 
+                      real_t dx, real_t dy, real_t dz) const
   {
-     using offset_t = typename CellIndex::offset_t;
+    using offset_t = typename CellIndex::offset_t;
 
     const real_t dtdx = dt / dx;
     const real_t dtdy = dt / dy;
@@ -173,9 +185,6 @@ private:
     HydroState3d qprim = get_prim_variables<HydroState3d>(iCell);
     // GravityField gc = get_gravity_field(iCell);
     // GravityField g;
-
-    // fluxes will be accumulated in qcons
-    HydroState3d qcons = get_cons_variables<HydroState3d>(iCell);
 
     auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
     {
@@ -224,45 +233,60 @@ private:
       swap(flux[IU], flux[swap_component]);
 
       // step 5 : accumulate flux in current cell
-      qcons -= flux * ( offsets[IX] * dtdx + offsets[IY] * dtdy + offsets[IZ] * dtdz ) ;
+      if( dir == IX )
+      {
+        FluxX(iCell, ID) = flux[ID];
+        FluxX(iCell, IP) = flux[IP];
+        FluxX(iCell, IU) = flux[IU];
+        FluxX(iCell, IV) = flux[IV];
+        FluxX(iCell, IW) = flux[IW];
+      }
+      else if( dir == IY )
+      {
+        FluxY(iCell, ID) = flux[ID];
+        FluxY(iCell, IP) = flux[IP];
+        FluxY(iCell, IU) = flux[IU];
+        FluxY(iCell, IV) = flux[IV];
+        FluxY(iCell, IW) = flux[IW];
+      }
+      else //if( dir == IZ )
+      {
+        FluxZ(iCell, ID) = flux[ID];
+        FluxZ(iCell, IP) = flux[IP];
+        FluxZ(iCell, IU) = flux[IU];
+        FluxZ(iCell, IV) = flux[IV];
+        FluxZ(iCell, IW) = flux[IW];
+      }
     };
 
-    // compute from left face along x dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_LEFT))
-    {
-      process_axis(IX, FACE_LEFT);
-    }
-    // compute flux from right face along x dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_RIGHT))
-    {
-      process_axis(IX, FACE_RIGHT);
-    }
-    // compute flux from left face along y dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_BOTTOM))
-    {
-      process_axis(IY, FACE_LEFT);
-    }
-    // compute flux from right face along y dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_TOP))
-    {
-      process_axis(IY, FACE_RIGHT);
-    }
-    // compute flux from left face along y dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_REAR))
-    {
-      process_axis(IZ, FACE_LEFT);
-    }
-    // compute flux from right face along y dir
-    //if (interface_flags.isFaceConformal(iCell_non_ghosted, FACE_FRONT))
-    {
-      process_axis(IZ, FACE_RIGHT);
-    }
+    process_axis(IX, FACE_LEFT);    
+    process_axis(IY, FACE_LEFT);
+    process_axis(IZ, FACE_LEFT);
+  }
 
-    U2( iCell_non_ghosted, ID ) = qcons[ID];
-    U2( iCell_non_ghosted, IP ) = qcons[IP];
-    U2( iCell_non_ghosted, IU ) = qcons[IU];
-    U2( iCell_non_ghosted, IV ) = qcons[IV];
-    U2( iCell_non_ghosted, IW ) = qcons[IW];
+  KOKKOS_INLINE_FUNCTION
+  void update(CellIndex iCell, CellIndex iCell_non_ghosted, 
+                       real_t dx, real_t dy, real_t dz) const
+  {
+    using offset_t = typename CellIndex::offset_t;
+
+    const real_t dtdx = dt / dx;
+    const real_t dtdy = dt / dy;
+    const real_t dtdz = dt / dz;
+
+    HydroState3d qcons = get_cons_variables<HydroState3d>(iCell);
+
+    for(VarIndex var : {ID, IP, IU, IV, IW})
+    {
+      qcons[var] += FluxX(iCell        , var) * dtdx ;
+      qcons[var] -= FluxX(iCell+offset_t{1,0,0}, var) * dtdx ;
+      qcons[var] += FluxY(iCell        , var) * dtdy ;
+      qcons[var] -= FluxY(iCell+offset_t{0,1,0}, var) * dtdy ;
+      qcons[var] += FluxZ(iCell        , var) * dtdz ;
+      qcons[var] -= FluxZ(iCell+offset_t{0,0,1}, var) * dtdz ;
+
+      U2( iCell_non_ghosted, var ) = qcons[var];
+    }
   }
 
 
