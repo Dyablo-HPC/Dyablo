@@ -51,12 +51,19 @@ public :
       generic_godunov.compute_slopes_3d(iCell_group);
     }, ghost_compute_slope);
 
-    foreach_cell.foreach_cell("GenericGodunov:compute_fluxes_and_update_3d",
+    foreach_cell.foreach_cell("GenericGodunov:compute_sources",
                               KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
                                              real_t dx, real_t dy, real_t dz )
     {
-      generic_godunov.compute_fluxes(iCell_group, iCell_output, dx, dy, dz);
+      generic_godunov.compute_sources( iCell_group, iCell_output, dx, dy, dz);
     }, ghost_compute_slope);
+
+    foreach_cell.foreach_subcell("GenericGodunov:compute_fluxes_and_update_3d",
+                              KOKKOS_LAMBDA( int subcell, CellIndex iCell_group, CellIndex iCell_output,
+                                             real_t dx, real_t dy, real_t dz )
+    {
+      generic_godunov.compute_fluxes(subcell, iCell_group, iCell_output, dx, dy, dz);
+    }, 3, ghost_compute_slope);
 
     foreach_cell.foreach_cell("GenericGodunov:compute_fluxes_and_update_3d",
                               KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
@@ -74,6 +81,7 @@ private:
   InterfaceFlags interface_flags;
   CellArray SlopesX, SlopesY, SlopesZ;
   CellArray FluxX, FluxY, FluxZ;
+  CellArray Source;
   real_t dt;
 
   GenericGodunovUpdateFunctor(  const HydroParams& params,
@@ -97,6 +105,7 @@ private:
     FluxX = CellArray::create_same_size("FluxX", Qgroup);
     FluxY = CellArray::create_same_size("FluxY", Qgroup);
     FluxZ = CellArray::create_same_size("FluxZ", Qgroup);
+    Source = CellArray::create_same_size("Source", Qgroup);
   }
 
   /**
@@ -172,7 +181,7 @@ private:
    * @note this version is non-conservative because non-conforming interfaces are not taken into account
    **/
   KOKKOS_INLINE_FUNCTION
-  void compute_fluxes(CellIndex iCell, CellIndex iCell_non_ghosted, 
+  void compute_fluxes(int subcell, CellIndex iCell, CellIndex iCell_non_ghosted, 
                       real_t dx, real_t dy, real_t dz) const
   {
     using offset_t = typename CellIndex::offset_t;
@@ -186,11 +195,11 @@ private:
     // GravityField gc = get_gravity_field(iCell);
     // GravityField g;
 
-    auto process_axis = [&]( ComponentIndex3D dir, FACE_ID face)
+    //auto process_axis = [&]( ComponentIndex3D dir)
+    ComponentIndex3D dir = (ComponentIndex3D)subcell;
     {
       offset_t offsets = {0,0,0};
-      int32_t face_sign = (face == FACE_LEFT) ? -1 : 1;
-      offsets[dir] = face_sign; 
+      offsets[dir] = -1; 
 
       //int32_t ioffset = - ( offsets[IX] + bx_g * offsets[IY] + bx_g*by_g*offsets[IZ] );
       
@@ -201,8 +210,8 @@ private:
 
       // reconstruct "left/right" state (offset is negated compared to other cell)
       offset_t reconstruct_offset_out = {(int8_t)(-offsets[IX]), 
-                                                    (int8_t)(-offsets[IY]), 
-                                                    (int8_t)(-offsets[IZ])};
+                                         (int8_t)(-offsets[IY]), 
+                                         (int8_t)(-offsets[IZ])};
       HydroState3d qout =
           reconstruct_state_3d(qprim_n, iCell_neighbor, reconstruct_offset_out, dtdx, dtdy, dtdz);
 
@@ -217,8 +226,8 @@ private:
       //   apply_gravity_prediction(qout, g); // Prediction for neighbor cell
       // }
 
-      HydroState3d& qL = (face==FACE_LEFT) ? qout : qin;
-      HydroState3d& qR = (face==FACE_LEFT) ? qin : qout;
+      HydroState3d& qL = qout;
+      HydroState3d& qR = qin;
 
       VarIndex swap_component = (dir==IX) ? IU : (dir==IY) ? IV : IW;
 
@@ -257,11 +266,22 @@ private:
         FluxZ(iCell, IV) = flux[IV];
         FluxZ(iCell, IW) = flux[IW];
       }
-    };
+    }
+  }
 
-    process_axis(IX, FACE_LEFT);    
-    process_axis(IY, FACE_LEFT);
-    process_axis(IZ, FACE_LEFT);
+  KOKKOS_INLINE_FUNCTION
+  void compute_sources(CellIndex iCell, CellIndex iCell_non_ghosted, 
+                      real_t dx, real_t dy, real_t dz) const
+  {
+    using offset_t = typename CellIndex::offset_t;
+
+    const real_t dtdx = dt / dx;
+    const real_t dtdy = dt / dy;
+    const real_t dtdz = dt / dz;
+
+    // get current location primitive variables state
+    HydroState3d qprim = get_prim_variables<HydroState3d>(iCell);
+    write_source_3d(qprim, iCell, dtdx, dtdy, dtdz);
   }
 
   KOKKOS_INLINE_FUNCTION
@@ -430,11 +450,11 @@ private:
     const real_t dwz = SlopesZ(iCell, IW) * 0.5;
 
     // source terms (with transverse derivatives)
-    const real_t sr0 = (-u * drx - dux * r) * dtdx + (-v * dry - dvy * r) * dtdy + (-w * drz - dwz * r) * dtdz;
-    const real_t su0 = (-u * dux - dpx / r) * dtdx + (-v * duy) * dtdy + (-w * duz) * dtdz;
-    const real_t sv0 = (-u * dvx) * dtdx + (-v * dvy - dpy / r) * dtdy + (-w * dvz) * dtdz;
-    const real_t sw0 = (-u * dwx) * dtdx + (-v * dwy) * dtdy + (-w * dwz - dpz / r) * dtdz;
-    const real_t sp0 = (-u * dpx - dux * gamma * p) * dtdx + (-v * dpy - dvy * gamma * p) * dtdy + (-w * dpz - dwz * gamma * p) * dtdz;
+    const real_t sr0 = Source(iCell, ID);
+    const real_t sp0 = Source(iCell, IP);
+    const real_t su0 = Source(iCell, IU);
+    const real_t sv0 = Source(iCell, IV);
+    const real_t sw0 = Source(iCell, IW); 
 
     // reconstruct state on interface
     HydroState3d qr;
@@ -450,6 +470,54 @@ private:
     return qr;
 
   } // reconstruct_state_3d
+
+  KOKKOS_INLINE_FUNCTION
+  void write_source_3d(const HydroState3d& q,
+                                    const CellIndex& iCell,
+                                    real_t dtdx,
+                                    real_t dtdy,
+                                    real_t dtdz) const
+  {
+    const double gamma = params.settings.gamma0;
+    const double smallr = params.settings.smallr;
+
+    // retrieve primitive variables in current quadrant
+    const real_t r = q[ID];
+    const real_t p = q[IP];
+    const real_t u = q[IU];
+    const real_t v = q[IV];
+    const real_t w = q[IW];
+
+    // retrieve variations = dx * slopes
+    const real_t drx = SlopesX(iCell, ID) * 0.5;
+    const real_t dpx = SlopesX(iCell, IP) * 0.5;
+    const real_t dux = SlopesX(iCell, IU) * 0.5;
+    const real_t dvx = SlopesX(iCell, IV) * 0.5;
+    const real_t dwx = SlopesX(iCell, IW) * 0.5;    
+    const real_t dry = SlopesY(iCell, ID) * 0.5;
+    const real_t dpy = SlopesY(iCell, IP) * 0.5;
+    const real_t duy = SlopesY(iCell, IU) * 0.5;
+    const real_t dvy = SlopesY(iCell, IV) * 0.5;
+    const real_t dwy = SlopesY(iCell, IW) * 0.5;    
+    const real_t drz = SlopesZ(iCell, ID) * 0.5;
+    const real_t dpz = SlopesZ(iCell, IP) * 0.5;
+    const real_t duz = SlopesZ(iCell, IU) * 0.5;
+    const real_t dvz = SlopesZ(iCell, IV) * 0.5;
+    const real_t dwz = SlopesZ(iCell, IW) * 0.5;
+
+    // source terms (with transverse derivatives)
+    const real_t sr0 = (-u * drx - dux * r) * dtdx + (-v * dry - dvy * r) * dtdy + (-w * drz - dwz * r) * dtdz;
+    const real_t su0 = (-u * dux - dpx / r) * dtdx + (-v * duy) * dtdy + (-w * duz) * dtdz;
+    const real_t sv0 = (-u * dvx) * dtdx + (-v * dvy - dpy / r) * dtdy + (-w * dvz) * dtdz;
+    const real_t sw0 = (-u * dwx) * dtdx + (-v * dwy) * dtdy + (-w * dwz - dpz / r) * dtdz;
+    const real_t sp0 = (-u * dpx - dux * gamma * p) * dtdx + (-v * dpy - dvy * gamma * p) * dtdy + (-w * dpz - dwz * gamma * p) * dtdz;
+
+    Source(iCell, ID) = sr0;
+    Source(iCell, IP) = sp0;
+    Source(iCell, IU) = su0;
+    Source(iCell, IV) = sv0;
+    Source(iCell, IW) = sw0;
+  }
 };
 
 } // namespace muscl_block
