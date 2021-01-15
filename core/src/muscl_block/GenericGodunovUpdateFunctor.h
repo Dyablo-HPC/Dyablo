@@ -34,35 +34,37 @@ public :
    * Loop through all cell (sub-)faces.
    **/ 
   static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor& generic_godunov,
-                                  const ForEachCell& foreach_cell)
+                                  const ForEachCell& foreach_patch)
   {
-    int ghost_compute_slope = 1; //Need to compute slopes for 1st ghosts
-    foreach_cell.foreach_cell("GenericGodunov:update_slopes_3d",
-                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
-                                             real_t dx, real_t dy, real_t dz )
+    foreach_patch.foreach_patch("godunov_unsplit_3d(patch)",
+                                KOKKOS_LAMBDA(const typename ForEachCell::Patch& patch)
     {
-      generic_godunov.compute_slopes_3d(iCell_group);
-    }, ghost_compute_slope);
+      int ghost_compute_slope = 1; //Need to compute slopes for 1st ghosts
+      patch.foreach_cell( [&]( CellIndex iCell_group, CellIndex iCell_output,
+                               real_t dx, real_t dy, real_t dz )
+      {
+        generic_godunov.compute_slopes_3d(iCell_group);
+      }, ghost_compute_slope);
 
-    foreach_cell.foreach_cell("GenericGodunov:compute_sources",
-                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
-                                             real_t dx, real_t dy, real_t dz )
-    {
-      generic_godunov.compute_sources( iCell_group, iCell_output, dx, dy, dz);
-    }, ghost_compute_slope);
+      patch.foreach_cell([&]( CellIndex iCell_group, CellIndex iCell_output,
+                              real_t dx, real_t dy, real_t dz )
+      {
+        generic_godunov.compute_sources( iCell_group, iCell_output, dx, dy, dz);
+      }, ghost_compute_slope);
 
-    foreach_cell.foreach_subcell("GenericGodunov:compute_fluxes_and_update_3d",
-                              KOKKOS_LAMBDA( int subcell, CellIndex iCell_group, CellIndex iCell_output,
-                                             real_t dx, real_t dy, real_t dz )
-    {
-      generic_godunov.compute_fluxes(subcell, iCell_group, iCell_output, dx, dy, dz);
-    }, 3, ghost_compute_slope);
+      patch.foreach_cell([&]( CellIndex iCell_group, CellIndex iCell_output,
+                                real_t dx, real_t dy, real_t dz )
+      {
+        generic_godunov.compute_fluxes(0, iCell_group, iCell_output, dx, dy, dz);
+        generic_godunov.compute_fluxes(1, iCell_group, iCell_output, dx, dy, dz);
+        generic_godunov.compute_fluxes(2, iCell_group, iCell_output, dx, dy, dz);
+      }, ghost_compute_slope);
 
-    foreach_cell.foreach_cell("GenericGodunov:compute_fluxes_and_update_3d",
-                              KOKKOS_LAMBDA( CellIndex iCell_group, CellIndex iCell_output,
-                                             real_t dx, real_t dy, real_t dz )
-    {
-      generic_godunov.update(iCell_group, iCell_output, dx, dy, dz);
+      patch.foreach_cell([&]( CellIndex iCell_group, CellIndex iCell_output,
+                              real_t dx, real_t dy, real_t dz )
+      {
+        generic_godunov.update(iCell_group, iCell_output, dx, dy, dz);
+      });
     });
   }
 

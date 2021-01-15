@@ -384,7 +384,146 @@ public:
 
 };
 
-using AMRBlockForeachCell = AMRBlockForeachCell_RangePolicy;
+class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
+  public: 
+    using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>;
+    using team_t = team_policy_t::member_type;
+
+    struct ConstData{
+      LightOctree lmesh;
+      uint32_t bx_i, by_i, bz_i;
+      uint32_t bx_g, by_g, bz_g;
+      uint32_t ghostWidth;
+      real_t dx_scale, dy_scale, dz_scale;
+    };
+
+    class Patch{
+    private:
+      const ConstData& c; //! Data common to all patches
+      const team_t& member;
+      uint32_t iOct_local, iOct_global;    
+
+    public:
+      KOKKOS_INLINE_FUNCTION
+      Patch(const ConstData& c, const team_t& member, uint32_t iOct_local, uint32_t iOct_global)
+      : c(c),
+        member(member),
+        iOct_local(iOct_local), 
+        iOct_global(iOct_global)
+      {}
+      
+      template<typename F>
+      KOKKOS_INLINE_FUNCTION
+      void foreach_cell(const F& f_cell, int ghost_size_compute=0) const
+      {
+        uint32_t bx = c.bx_i + 2*ghost_size_compute;
+        uint32_t by = c.by_i + 2*ghost_size_compute;
+        uint32_t bz = c.bz_i + 2*ghost_size_compute;
+        uint32_t nbCellsPerBlock = bx*by*bz;
+        uint32_t ghost_shift = c.ghostWidth - ghost_size_compute;
+
+        // compute dx / dy
+        const real_t oct_size = c.lmesh.getSize({iOct_global,false});
+        const real_t dx = oct_size * c.dx_scale;
+        const real_t dy = oct_size * c.dy_scale;
+        const real_t dz = oct_size * c.dz_scale;
+        Kokkos::parallel_for( Kokkos::TeamVectorRange(member, nbCellsPerBlock),
+                              [&](uint32_t index) 
+        {
+          CellIndex iCell_output = {iOct_global, index, bx, by, bz};
+          // convert index to coordinates in output block
+          // index = i + bx * j + bx * by * k
+          const uint32_t k = index / (bx*by);
+          const uint32_t j = (index - k*bx*by) / bx;
+          const uint32_t i = index - k*bx*by - j*bx;
+          const uint32_t ig = (i + ghost_shift) + c.bx_g * (j + ghost_shift) + c.bx_g * c.by_g * (k + ghost_shift);
+          CellIndex iCell_group = {iOct_local, ig, c.bx_g, c.by_g, c.bz_g};
+
+          f_cell(iCell_group, iCell_output, dx, dy, dz);
+        });
+
+        member.team_barrier();
+      }
+    };
+
+    template<typename F>
+    void foreach_patch(const std::string& name, const F& f_patch) const {
+      // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA 
+
+      ConstData cdata = this->cdata;      
+
+      uint32_t nbTeams = this->nbTeams;
+      uint32_t iGroup = this->iGroup;
+      uint32_t nbOctsPerGroup = this->nbOctsPerGroup;    
+
+      uint32_t nbOcts = cdata.lmesh.getNumOctants();
+
+      // launch computation
+      Kokkos::parallel_for( name, 
+                            team_policy_t(nbTeams, Kokkos::AUTO()), 
+                            KOKKOS_LAMBDA(team_policy_t::member_type member)
+      {
+        // iOct must span the range [iGroup*nbOctsPerGroup ,(iGroup+1)*nbOctsPerGroup [
+        uint32_t iOct = member.league_rank() + iGroup * nbOctsPerGroup;
+        // octant id inside the Ugroup data array
+        uint32_t iOct_local = member.league_rank();
+        // compute first octant index after current group
+        uint32_t iOctNextGroup = (iGroup + 1) * nbOctsPerGroup; 
+
+        // for each octant in group
+        while (iOct < iOctNextGroup and iOct < nbOcts)
+        {
+          Patch patch(cdata, member, iOct_local, iOct );
+          f_patch(patch);
+          iOct += nbTeams;
+          iOct_local += nbTeams;
+        }       
+      });
+    }
+
+  AMRBlockForeachCell_Patch(LightOctree lmesh,
+                        const ConfigMap& configMap,
+                        const HydroParams& params,
+                        blockSize_t blockSizes,
+                        uint32_t ghostWidth,
+                        uint32_t nbOctsPerGroup,
+                        uint32_t iGroup) : 
+                                    nbOctsPerGroup(nbOctsPerGroup),
+                                    iGroup(iGroup)
+  {
+    cdata.lmesh = lmesh;
+
+    cdata.bx_i = blockSizes[IX];
+    cdata.by_i = blockSizes[IY];
+    cdata.bz_i = params.dimType == TWO_D ? 1 : blockSizes[IZ];
+
+    cdata.ghostWidth = ghostWidth;
+
+    cdata.bx_g = cdata.bx_i + 2 * (cdata.ghostWidth);
+    cdata.by_g = cdata.by_i + 2 * (cdata.ghostWidth);
+    cdata.bz_g = params.dimType == TWO_D ? 1 : cdata.bz_i + 2 * (cdata.ghostWidth);
+
+    this->nbTeams = configMap.getInteger("amr", "nbTeams", 16);
+
+    real_t Lx = params.xmax - params.xmin;
+    real_t Ly = params.ymax - params.ymin;
+    real_t Lz = params.zmax - params.zmin;
+
+    cdata.dx_scale = Lx / cdata.bx_i;
+    cdata.dy_scale = Ly / cdata.by_i;
+    cdata.dz_scale = Lz / cdata.bz_i;
+  };
+
+private:
+  ConstData cdata;
+  uint32_t nbTeams;
+  uint32_t nbOctsPerGroup;
+  uint32_t iGroup;
+
+};
+
+using AMRBlockForeachCell = AMRBlockForeachCell_Patch;
+//using AMRBlockForeachCell = AMRBlockForeachCell_RangePolicy;
 //using AMRBlockForeachCell = AMRBlockForeachCell_TeamVectorOctant;
 
 } // namespace muscl_block
