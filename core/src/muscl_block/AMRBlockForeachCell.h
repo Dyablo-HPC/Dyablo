@@ -70,7 +70,13 @@ public:
       real_t& operator()(const CellIndex& iCell, VarIndex field) const
       {
         return getField(iCell, field);
-      }      
+      }
+
+      KOKKOS_INLINE_FUNCTION
+      size_t extent( int i) const
+      {
+        return U.extent(i);
+      }   
 
     private:
       DataArrayBlock U;      
@@ -384,6 +390,8 @@ public:
 
 };
 
+#define TEAM_SCRATCH_LEVEL 1
+
 class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
   public: 
     using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>;
@@ -395,15 +403,40 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       uint32_t bx_g, by_g, bz_g;
       uint32_t ghostWidth;
       real_t dx_scale, dy_scale, dz_scale;
+      size_t shmem_size = 0;
     };
 
     class Patch{
     private:
       const ConstData& c; //! Data common to all patches
-      const team_t& member;
-      uint32_t iOct_local, iOct_global;    
+      const team_t member;
+      uint32_t iOct_local, iOct_global;
 
     public:
+      class TmpArray{
+        public:
+          using ScratchArray = Kokkos::View<real_t**, Kokkos::DefaultExecutionSpace::scratch_memory_space, Kokkos::MemoryTraits<Kokkos::Unmanaged> >;
+
+          KOKKOS_INLINE_FUNCTION
+          TmpArray(const Patch& patch, const CellArray& shape)
+           : data(patch.member.team_scratch(TEAM_SCRATCH_LEVEL), shape.extent(0), shape.extent(1))
+          {}
+
+          KOKKOS_INLINE_FUNCTION
+          const real_t& operator()(const CellIndex& iCell, VarIndex var) const
+          {
+            return data(iCell.iCell, var);
+          }
+          KOKKOS_INLINE_FUNCTION
+          real_t& operator()(const CellIndex& iCell, VarIndex var)
+          {
+            return data(iCell.iCell, var);
+          }
+        private:
+          ScratchArray data;
+
+      };
+
       KOKKOS_INLINE_FUNCTION
       Patch(const ConstData& c, const team_t& member, uint32_t iOct_local, uint32_t iOct_global)
       : c(c),
@@ -411,6 +444,12 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
         iOct_local(iOct_local), 
         iOct_global(iOct_global)
       {}
+
+      KOKKOS_INLINE_FUNCTION
+      TmpArray allocate_scratch(const CellArray& shape)
+      {
+        return TmpArray(*this, shape);
+      }
       
       template<typename F>
       KOKKOS_INLINE_FUNCTION
@@ -427,6 +466,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
         const real_t dx = oct_size * c.dx_scale;
         const real_t dy = oct_size * c.dy_scale;
         const real_t dz = oct_size * c.dz_scale;
+
         Kokkos::parallel_for( Kokkos::TeamVectorRange(member, nbCellsPerBlock),
                               [&](uint32_t index) 
         {
@@ -446,11 +486,20 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       }
     };
 
+    ///! Set scratch size from the number of expected arrays and the shape of cellArray
+    void set_scratch_size(uint32_t scratch_arrays_count, const CellArray& cellArray )
+    {
+      uint32_t nbCellsPerOct = cellArray.extent(0);
+      uint32_t nbVars = cellArray.extent(1);
+      size_t array_size = Patch::TmpArray::ScratchArray::shmem_size(nbCellsPerOct, nbVars);
+      this->cdata.shmem_size = scratch_arrays_count * array_size;
+    }
+
     template<typename F>
     void foreach_patch(const std::string& name, const F& f_patch) const {
       // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA 
 
-      ConstData cdata = this->cdata;      
+      const ConstData& cdata = this->cdata;      
 
       uint32_t nbTeams = this->nbTeams;
       uint32_t iGroup = this->iGroup;
@@ -460,7 +509,8 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
 
       // launch computation
       Kokkos::parallel_for( name, 
-                            team_policy_t(nbTeams, Kokkos::AUTO()), 
+                            team_policy_t(nbTeams, Kokkos::AUTO())
+                                .set_scratch_size(TEAM_SCRATCH_LEVEL, Kokkos::PerTeam(cdata.shmem_size)), 
                             KOKKOS_LAMBDA(team_policy_t::member_type member)
       {
         // iOct must span the range [iGroup*nbOctsPerGroup ,(iGroup+1)*nbOctsPerGroup [
