@@ -43,14 +43,16 @@ public :
                                 KOKKOS_LAMBDA(typename ForEachCell::Patch& patch)
     {
       int one_ghost = 1; //Need to compute slopes for 1st ghosts
+      
+      id2index_t fm = generic_godunov.Qgroup.get_fm();
 
-      PatchArray SlopesX = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray SlopesY = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray SlopesZ = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray Sources = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray FluxX = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray FluxY = patch.allocate_scratch(generic_godunov.Qgroup);
-      PatchArray FluxZ = patch.allocate_scratch(generic_godunov.Qgroup);
+      PatchArray SlopesX = patch.allocate_scratch(2,2,2,fm,5);
+      PatchArray SlopesY = patch.allocate_scratch(2,2,2,fm,5);
+      PatchArray SlopesZ = patch.allocate_scratch(2,2,2,fm,5);
+      PatchArray Sources = patch.allocate_scratch(2,2,2,fm,5);
+      PatchArray FluxX = patch.allocate_scratch(1,0,0,fm,5);
+      PatchArray FluxY = patch.allocate_scratch(0,1,0,fm,5);
+      PatchArray FluxZ = patch.allocate_scratch(0,0,1,fm,5);
 
       patch.foreach_cell( [&]( CellIndex iCell_group, CellIndex iCell_output,
                                real_t dx, real_t dy, real_t dz )
@@ -186,6 +188,9 @@ private:
                       PatchArray& Flux
                       ) const
   {
+    CellIndex iCell_flux = Flux.convert_index(iCell);
+    if(!iCell_flux.is_valid()) return;
+
     using offset_t = typename CellIndex::offset_t;
 
     // get current location primitive variables state
@@ -237,11 +242,13 @@ private:
 
       // step 5 : accumulate flux in current cell
 
-      Flux(iCell, ID) = flux[ID];
-      Flux(iCell, IP) = flux[IP];
-      Flux(iCell, IU) = flux[IU];
-      Flux(iCell, IV) = flux[IV];
-      Flux(iCell, IW) = flux[IW];
+      
+
+      Flux(iCell_flux, ID) = flux[ID];
+      Flux(iCell_flux, IP) = flux[IP];
+      Flux(iCell_flux, IU) = flux[IU];
+      Flux(iCell_flux, IV) = flux[IV];
+      Flux(iCell_flux, IW) = flux[IW];
     }
   }
 
@@ -280,14 +287,21 @@ private:
 
     HydroState3d qcons = get_cons_variables<HydroState3d>(iCell);
 
+    CellIndex ixm = FluxX.convert_index(iCell);
+    CellIndex ixp = ixm + offset_t{1,0,0};
+    CellIndex iym = FluxY.convert_index(iCell);
+    CellIndex iyp = iym + offset_t{0,1,0};
+    CellIndex izm = FluxZ.convert_index(iCell);
+    CellIndex izp = izm + offset_t{0,0,1};
+
     for(VarIndex var : {ID, IP, IU, IV, IW})
     {
-      qcons[var] += FluxX(iCell        , var) * dtdx ;
-      qcons[var] -= FluxX(iCell+offset_t{1,0,0}, var) * dtdx ;
-      qcons[var] += FluxY(iCell        , var) * dtdy ;
-      qcons[var] -= FluxY(iCell+offset_t{0,1,0}, var) * dtdy ;
-      qcons[var] += FluxZ(iCell        , var) * dtdz ;
-      qcons[var] -= FluxZ(iCell+offset_t{0,0,1}, var) * dtdz ;
+      qcons[var] += FluxX(ixm, var) * dtdx ;
+      qcons[var] -= FluxX(ixp, var) * dtdx ;
+      qcons[var] += FluxY(iym, var) * dtdy ;
+      qcons[var] -= FluxY(iyp, var) * dtdy ;
+      qcons[var] += FluxZ(izm, var) * dtdz ;
+      qcons[var] -= FluxZ(izp, var) * dtdz ;
 
       U2( iCell_non_ghosted, var ) = qcons[var];
     }
