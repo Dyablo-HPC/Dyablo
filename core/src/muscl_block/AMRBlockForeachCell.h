@@ -20,6 +20,18 @@ public:
     uint32_t bx, by, bz;
 
     using offset_t = Kokkos::Array<int8_t,3>;
+
+    KOKKOS_INLINE_FUNCTION
+    static CellIndex invalid(){
+      return CellIndex{0,0,(uint32_t)-1};
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    bool is_valid()
+    {
+      return bx != invalid().bx;
+    }
+
     KOKKOS_INLINE_FUNCTION
     CellIndex getNeighbor( const offset_t& offset )
     {
@@ -36,54 +48,105 @@ public:
     }
   };
 
-  class CellArray{
+  template< typename View_t >
+  class CellArray_impl{
     public:
       KOKKOS_INLINE_FUNCTION
-      CellArray(){}
-      CellArray( const DataArrayBlock& U, uint32_t bx, uint32_t by, uint32_t bz, const id2index_t& fm)
+      CellArray_impl(){}
+
+      KOKKOS_INLINE_FUNCTION
+      CellArray_impl( const View_t& U, uint32_t bx, uint32_t by, uint32_t bz, const id2index_t& fm)
       : U(U), bx(bx), by(by), bz(bz), fm(fm)
       {
         assert( bx*by*bz == U.extent(0) ); //Block sizes don't match 
       }
 
-      CellArray(const CellArray& ) = default;
-      CellArray& operator=(const CellArray& ) = default;
-      CellArray(CellArray&& ) = default;
-
-      static CellArray create_same_size( const std::string& name, const CellArray& other )
-      {
-        return CellArray{
-          DataArrayBlock( name, other.U.extent(0), other.U.extent(1), other.U.extent(2) ),
-          other.bx , other.by, other.by, other.fm
-        };
-      }
+      CellArray_impl(const CellArray_impl& ) = default;
+      CellArray_impl& operator=(const CellArray_impl& ) = default;
+      CellArray_impl(CellArray_impl&& ) = default;
 
       KOKKOS_INLINE_FUNCTION
-      real_t& getField(const CellIndex& iCell, VarIndex field) const
-      {
-        assert( iCell.bx == bx ); // iCell is not compatible with this array
-        assert( iCell.by == by );
-        assert( iCell.bz == bz );
-        return U(iCell.iCell, fm[field], iCell.iOct);
-      }
+      real_t& getField(const CellIndex& iCell, VarIndex field) const;
+
       KOKKOS_INLINE_FUNCTION
       real_t& operator()(const CellIndex& iCell, VarIndex field) const
       {
         return getField(iCell, field);
       }
 
+      /***
+       * Get the index of cell at position i',j',k' in current Array 
+       * corresponding to cell at position i,j,k in array referenced by in
+       * 
+       * ex : assuming `this` has one more ghost compared to the array pointed by in
+       * in : has blocks 4x4
+       * this : has blocks 6x6
+       * 
+       * iCell in `in` :        iCell in result: 
+       * 1*bx+0 = 4             2*bx_g+1 = 13
+       *                         _ _ _ _ _ _
+       *    _ _ _ _             |g|g|g|g|g|g|
+       *   |_|_|_|_|            |g|_|_|_|_|g|
+       *   |x|_|_|_|            |g|x|_|_|_|g|
+       *   |...                 |...
+       ***/
+      KOKKOS_INLINE_FUNCTION   
+      CellIndex convert_index(const CellIndex& in) const
+      {
+        int32_t gx = ((int32_t)bx-(int32_t)in.bx)/2;
+        int32_t gy = ((int32_t)by-(int32_t)in.by)/2;
+        int32_t gz = ((int32_t)bz-(int32_t)in.bz)/2;
+        int32_t k = in.iCell / (in.bx*in.by);
+        int32_t j = (in.iCell - k*in.bx*in.by) / in.bx;
+        int32_t i = in.iCell - k*in.bx*in.by - j*in.bx;
+        i+=gx;
+        j+=gy;
+        k+=gz;
+
+        if( i<0 || i>=bx || j<0 || j>=by || k<0 || k>=bz )
+        {
+          return CellIndex::invalid();
+        }
+        else
+        {
+          int32_t ig = i + bx * j + bx * by * k;
+          // Convert global octant to group octant
+          const uint32_t iOct = in.iOct%U.extent(2);
+          return CellIndex{iOct, ig, bx, by, bz};
+        }
+      }
+
       KOKKOS_INLINE_FUNCTION
       size_t extent( int i) const
       {
         return U.extent(i);
-      }   
+      }
 
-    private:
-      DataArrayBlock U;      
+      KOKKOS_INLINE_FUNCTION
+      id2index_t get_fm() const
+      {
+        return fm;
+      }
+
+    protected:
+      View_t U;      
       uint32_t bx, by, bz;
       id2index_t fm;
   };
+
+  using CellArray = CellArray_impl<DataArrayBlock>;  
+  
 };
+
+template<>
+KOKKOS_INLINE_FUNCTION
+real_t& AMRBlockForeachCell_Base::CellArray::getField(const CellIndex& iCell, VarIndex field) const
+{
+  assert( iCell.bx == bx ); // iCell is not compatible with this array
+  assert( iCell.by == by );
+  assert( iCell.bz == bz );
+  return U(iCell.iCell, fm[field], iCell.iOct);
+}
 
 class AMRBlockForeachCell_RangePolicy : public AMRBlockForeachCell_Base
 {
@@ -413,29 +476,8 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       uint32_t iOct_local, iOct_global;
 
     public:
-      class TmpArray{
-        public:
-          using ScratchArray = Kokkos::View<real_t**, Kokkos::DefaultExecutionSpace::scratch_memory_space, Kokkos::MemoryTraits<Kokkos::Unmanaged> >;
-
-          KOKKOS_INLINE_FUNCTION
-          TmpArray(const Patch& patch, const CellArray& shape)
-           : data(patch.member.team_scratch(TEAM_SCRATCH_LEVEL), shape.extent(0), shape.extent(1))
-          {}
-
-          KOKKOS_INLINE_FUNCTION
-          const real_t& operator()(const CellIndex& iCell, VarIndex var) const
-          {
-            return data(iCell.iCell, var);
-          }
-          KOKKOS_INLINE_FUNCTION
-          real_t& operator()(const CellIndex& iCell, VarIndex var)
-          {
-            return data(iCell.iCell, var);
-          }
-        private:
-          ScratchArray data;
-
-      };
+      using ScratchArray = Kokkos::View<real_t**, Kokkos::DefaultExecutionSpace::scratch_memory_space, Kokkos::MemoryTraits<Kokkos::Unmanaged> >;
+      using TmpArray = CellArray_impl<ScratchArray>;
 
       KOKKOS_INLINE_FUNCTION
       Patch(const ConstData& c, const team_t& member, uint32_t iOct_local, uint32_t iOct_global)
@@ -446,9 +488,14 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       {}
 
       KOKKOS_INLINE_FUNCTION
-      TmpArray allocate_scratch(const CellArray& shape)
+      TmpArray allocate_scratch( uint32_t gx, uint32_t gy, uint32_t gz, const id2index_t& fm, uint32_t nvars )
       {
-        return TmpArray(*this, shape);
+        uint32_t bx = c.bx_i + 2*gx;
+        uint32_t by = c.by_i + 2*gy;
+        uint32_t bz = c.bz_i + 2*gz;
+        ScratchArray scratchView(this->member.team_scratch(TEAM_SCRATCH_LEVEL), bx*by*bz, nvars);
+
+        return TmpArray(scratchView, bx, by, bz, fm);
       }
       
       template<typename F>
@@ -491,7 +538,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
     {
       uint32_t nbCellsPerOct = cellArray.extent(0);
       uint32_t nbVars = cellArray.extent(1);
-      size_t array_size = Patch::TmpArray::ScratchArray::shmem_size(nbCellsPerOct, nbVars);
+      size_t array_size = Patch::ScratchArray::shmem_size(nbCellsPerOct, nbVars);
       this->cdata.shmem_size = scratch_arrays_count * array_size;
     }
 
@@ -571,6 +618,16 @@ private:
   uint32_t iGroup;
 
 };
+
+template<>
+KOKKOS_INLINE_FUNCTION
+real_t& AMRBlockForeachCell_Patch::Patch::TmpArray::getField(const AMRBlockForeachCell_Patch::CellIndex& iCell, VarIndex field) const
+{
+  assert( iCell.bx == bx ); // iCell is not compatible with this array
+  assert( iCell.by == by );
+  assert( iCell.bz == bz );
+  return U(iCell.iCell, fm[field]);
+}
 
 using AMRBlockForeachCell = AMRBlockForeachCell_Patch;
 //using AMRBlockForeachCell = AMRBlockForeachCell_RangePolicy;
