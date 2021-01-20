@@ -58,11 +58,6 @@ public :
                                real_t dx, real_t dy, real_t dz )
       {
         generic_godunov.compute_slopes_3d(iCell_oneghost, SlopesX, SlopesY, SlopesZ);
-      }, one_ghost);
-
-      patch.foreach_cell([&]( CellIndex iCell_oneghost,
-                              real_t dx, real_t dy, real_t dz )
-      {
         generic_godunov.compute_sources( iCell_oneghost, dx, dy, dz, SlopesX, SlopesY, SlopesZ, Sources);
       }, one_ghost);
 
