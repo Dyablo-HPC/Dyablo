@@ -37,14 +37,21 @@ public:
     {
       CellIndex res = *this;
       res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
-      assert(res.iCell < bx*by*bz);
 
-      return res;
+      if(res.iCell >= bx*by*bz)
+        return invalid();
+      else
+        return res;
     }
     KOKKOS_INLINE_FUNCTION
     CellIndex operator+( const offset_t& offset )
     {
-      return getNeighbor(offset);
+      CellIndex res = *this;
+      res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
+
+      assert(res.iCell < bx*by*bz);
+
+      return res;      
     }
   };
 
@@ -506,7 +513,6 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
         uint32_t by = c.by_i + 2*ghost_size_compute;
         uint32_t bz = c.bz_i + 2*ghost_size_compute;
         uint32_t nbCellsPerBlock = bx*by*bz;
-        uint32_t ghost_shift = c.ghostWidth - ghost_size_compute;
 
         // compute dx / dy
         const real_t oct_size = c.lmesh.getSize({iOct_global,false});
@@ -518,15 +524,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
                               [&](uint32_t index) 
         {
           CellIndex iCell_output = {iOct_global, index, bx, by, bz};
-          // convert index to coordinates in output block
-          // index = i + bx * j + bx * by * k
-          const uint32_t k = index / (bx*by);
-          const uint32_t j = (index - k*bx*by) / bx;
-          const uint32_t i = index - k*bx*by - j*bx;
-          const uint32_t ig = (i + ghost_shift) + c.bx_g * (j + ghost_shift) + c.bx_g * c.by_g * (k + ghost_shift);
-          CellIndex iCell_group = {iOct_local, ig, c.bx_g, c.by_g, c.bz_g};
-
-          f_cell(iCell_group, iCell_output, dx, dy, dz);
+          f_cell(iCell_output, dx, dy, dz);
         });
 
         member.team_barrier();
