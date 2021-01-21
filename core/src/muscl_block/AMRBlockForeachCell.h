@@ -16,7 +16,7 @@ class AMRBlockForeachCell_Base
 {
 public:
   struct CellIndex{
-    uint32_t iOct, iCell; 
+    uint32_t iOct, i, j, k; 
     uint32_t bx, by, bz;
 
     using offset_t = Kokkos::Array<int8_t,3>;
@@ -29,16 +29,18 @@ public:
     KOKKOS_INLINE_FUNCTION
     bool is_valid()
     {
-      return bx != invalid().bx;
+      return j != invalid().j;
     }
 
     KOKKOS_INLINE_FUNCTION
     CellIndex getNeighbor( const offset_t& offset )
     {
       CellIndex res = *this;
-      res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
+      res.i += offset[IX];
+      res.j += offset[IY];
+      res.k += offset[IZ];
 
-      if(res.iCell >= bx*by*bz)
+      if(res.i >= bx || res.j >= by || res.k >= bz )
         return invalid();
       else
         return res;
@@ -47,10 +49,12 @@ public:
     CellIndex operator+( const offset_t& offset )
     {
       CellIndex res = *this;
-      res.iCell += offset[IX] + bx*offset[IY] + bx*by*offset[IZ];
+      res.i += offset[IX];
+      res.j += offset[IY];
+      res.k += offset[IZ];
 
-      assert(res.iCell < bx*by*bz);
-
+      assert(res.i < bx || res.j < by || res.k < bz );
+      
       return res;      
     }
   };
@@ -103,23 +107,18 @@ public:
         int32_t gx = ((int32_t)bx-(int32_t)in.bx)/2;
         int32_t gy = ((int32_t)by-(int32_t)in.by)/2;
         int32_t gz = ((int32_t)bz-(int32_t)in.bz)/2;
-        int32_t k = in.iCell / (in.bx*in.by);
-        int32_t j = (in.iCell - k*in.bx*in.by) / in.bx;
-        int32_t i = in.iCell - k*in.bx*in.by - j*in.bx;
-        i+=gx;
-        j+=gy;
-        k+=gz;
+        uint32_t i = in.i + gx;
+        uint32_t j = in.j + gy;
+        uint32_t k = in.k + gz;
 
-        if( i<0 || i>=bx || j<0 || j>=by || k<0 || k>=bz )
+        if( i>=bx || j>=by || k>=bz )
         {
           return CellIndex::invalid();
         }
         else
         {
-          int32_t ig = i + bx * j + bx * by * k;
-          // Convert global octant to group octant
-          const uint32_t iOct = in.iOct%U.extent(2);
-          return CellIndex{iOct, ig, bx, by, bz};
+          uint32_t iOct = in.iOct%U.extent(2);
+          return CellIndex{iOct, i, j, k, bx, by, bz};
         }
       }
 
@@ -152,7 +151,8 @@ real_t& AMRBlockForeachCell_Base::CellArray::getField(const CellIndex& iCell, Va
   assert( iCell.bx == bx ); // iCell is not compatible with this array
   assert( iCell.by == by );
   assert( iCell.bz == bz );
-  return U(iCell.iCell, fm[field], iCell.iOct);
+  uint32_t i = iCell.i + iCell.j*iCell.bx + iCell.k*iCell.bx*iCell.by;
+  return U(i, fm[field], iCell.iOct);
 }
 
 class AMRBlockForeachCell_RangePolicy : public AMRBlockForeachCell_Base
@@ -480,18 +480,19 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
     private:
       const ConstData& c; //! Data common to all patches
       const team_t member;
-      uint32_t iOct_local, iOct_global;
+      uint32_t iOct_local, iOct_global,iCell_k;
 
     public:
       using ScratchArray = Kokkos::View<real_t**, Kokkos::DefaultExecutionSpace::scratch_memory_space, Kokkos::MemoryTraits<Kokkos::Unmanaged> >;
       using TmpArray = CellArray_impl<ScratchArray>;
 
       KOKKOS_INLINE_FUNCTION
-      Patch(const ConstData& c, const team_t& member, uint32_t iOct_local, uint32_t iOct_global)
+      Patch(const ConstData& c, const team_t& member, uint32_t iOct_local, uint32_t iOct_global, uint32_t iCell_k)
       : c(c),
         member(member),
         iOct_local(iOct_local), 
-        iOct_global(iOct_global)
+        iOct_global(iOct_global),
+        iCell_k(iCell_k)
       {}
 
       KOKKOS_INLINE_FUNCTION
@@ -499,7 +500,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       {
         uint32_t bx = c.bx_i + 2*gx;
         uint32_t by = c.by_i + 2*gy;
-        uint32_t bz = c.bz_i + 2*gz;
+        uint32_t bz = 1 + 2*gz;
         ScratchArray scratchView(this->member.team_scratch(TEAM_SCRATCH_LEVEL), bx*by*bz, nvars);
 
         return TmpArray(scratchView, bx, by, bz, fm);
@@ -511,20 +512,25 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       {
         uint32_t bx = c.bx_i + 2*ghost_size_compute;
         uint32_t by = c.by_i + 2*ghost_size_compute;
-        uint32_t bz = c.bz_i + 2*ghost_size_compute;
-        uint32_t nbCellsPerBlock = bx*by*bz;
+        uint32_t bz_tmp = 1 + 2*ghost_size_compute;
+        uint32_t bz_octant = c.bz_i+2*ghost_size_compute;
 
         // compute dx / dy
         const real_t oct_size = c.lmesh.getSize({iOct_global,false});
         const real_t dx = oct_size * c.dx_scale;
         const real_t dy = oct_size * c.dy_scale;
         const real_t dz = oct_size * c.dz_scale;
-
-        Kokkos::parallel_for( Kokkos::TeamVectorRange(member, nbCellsPerBlock),
+        
+        Kokkos::parallel_for( Kokkos::TeamVectorRange(member, bx*by*bz_tmp),
                               [&](uint32_t index) 
         {
-          CellIndex iCell_output = {iOct_global, index, bx, by, bz};
-          f_cell(iCell_output, dx, dy, dz);
+          uint32_t k_tmp = index/(bx*by);
+          uint32_t j = (index - k_tmp*bx*by)/bx;
+          uint32_t i = index - j*bx - k_tmp*bx*by; 
+
+          CellIndex iCell_output = {iOct_global, i, j, iCell_k+k_tmp, bx, by, bz_octant};
+          CellIndex iCell_tmp = {iOct_global, i, j, k_tmp, bx, by, bz_tmp};
+          f_cell(iCell_tmp, iCell_output, dx, dy, dz);
         });
 
         member.team_barrier();
@@ -535,7 +541,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
     {
       uint32_t bx = this->cdata.bx_i + 2*gx;
       uint32_t by = this->cdata.by_i + 2*gy;
-      uint32_t bz = this->cdata.bz_i + 2*gz;
+      uint32_t bz = 1 + 2*gz;
       size_t scratch_size = Patch::ScratchArray::shmem_size(bx*by*bz, nvars);
       this->cdata.shmem_size += scratch_size;
     }
@@ -543,6 +549,8 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
     template<typename F>
     void foreach_patch(const std::string& name, const F& f_patch) const {
       // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA 
+
+      std::cout << "foreach_patch shmem = " << cdata.shmem_size / 1024. << " Ko / oct" << std::endl;
 
       const ConstData& cdata = this->cdata;      
 
@@ -568,8 +576,11 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
         // for each octant in group
         while (iOct < iOctNextGroup and iOct < nbOcts)
         {
-          Patch patch(cdata, member, iOct_local, iOct );
-          f_patch(patch);
+          for(uint32_t k=0; k<cdata.bz_i; k++)
+          {
+            Patch patch(cdata, member, iOct_local, iOct, k );
+            f_patch(patch);
+          }
           iOct += nbTeams;
           iOct_local += nbTeams;
         }       
@@ -624,7 +635,8 @@ real_t& AMRBlockForeachCell_Patch::Patch::TmpArray::getField(const AMRBlockForea
   assert( iCell.bx == bx ); // iCell is not compatible with this array
   assert( iCell.by == by );
   assert( iCell.bz == bz );
-  return U(iCell.iCell, fm[field]);
+  uint32_t i = iCell.i + iCell.j*iCell.bx + iCell.k*iCell.bx*iCell.by;
+  return U(i, fm[field]);
 }
 
 using AMRBlockForeachCell = AMRBlockForeachCell_Patch;

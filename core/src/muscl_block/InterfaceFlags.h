@@ -80,12 +80,15 @@ private :
   KOKKOS_INLINE_FUNCTION bool isEdgeCell( const CellIndex& iOct, uint8_t iface ) const
   {
     // Compute pos in block
-    uint32_t i = iOct.iCell;
     uint32_t bx = iOct.bx;
     uint32_t by = iOct.by;
-    uint32_t pz = i/(bx*by);
-    uint32_t py = (i - pz*bx*by)/bx;
-    uint32_t px = i - py*bx - pz*bx*by;
+    uint32_t px = iOct.i;
+    uint32_t py = iOct.j;
+    uint32_t pz = iOct.k;
+    // uint32_t i = iOct.iCell;
+    // uint32_t pz = i/(bx*by);
+    // uint32_t py = (i - pz*bx*by)/bx;
+    // uint32_t px = i - py*bx - pz*bx*by;
     Kokkos::Array<uint32_t, 3> pos = {px,py,pz};
     Kokkos::Array<uint32_t, 3> blockSizes = {bx,by,iOct.bz};
     // Compute face index + side
