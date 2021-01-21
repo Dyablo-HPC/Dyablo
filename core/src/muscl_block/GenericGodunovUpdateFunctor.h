@@ -37,7 +37,13 @@ public :
   static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor& generic_godunov,
                                   ForEachCell& foreach_patch)
   {
-    foreach_patch.set_scratch_size(7, generic_godunov.Qgroup);
+    foreach_patch.reserve_scratch(1,1,1,5);
+    foreach_patch.reserve_scratch(1,1,1,5);
+    foreach_patch.reserve_scratch(1,1,1,5);
+    foreach_patch.reserve_scratch(1,1,1,5);
+    foreach_patch.reserve_scratch(1,0,0,5);
+    foreach_patch.reserve_scratch(0,1,0,5);
+    foreach_patch.reserve_scratch(0,0,1,5);
 
     foreach_patch.foreach_patch("godunov_unsplit_3d(patch)",
                                 KOKKOS_LAMBDA(typename ForEachCell::Patch& patch)
