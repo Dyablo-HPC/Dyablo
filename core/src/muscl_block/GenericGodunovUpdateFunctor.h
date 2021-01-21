@@ -37,9 +37,9 @@ public :
   static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor& generic_godunov,
                                   ForEachCell& foreach_patch)
   {
-    foreach_patch.reserve_scratch(1,1,1,5);
-    foreach_patch.reserve_scratch(1,1,1,5);
-    foreach_patch.reserve_scratch(1,1,1,5);
+    foreach_patch.reserve_scratch(1,0,0,5);
+    foreach_patch.reserve_scratch(0,1,0,5);
+    foreach_patch.reserve_scratch(0,0,1,5);
     foreach_patch.reserve_scratch(1,1,1,5);
     foreach_patch.reserve_scratch(1,0,0,5);
     foreach_patch.reserve_scratch(0,1,0,5);
@@ -52,9 +52,9 @@ public :
       
       id2index_t fm = generic_godunov.Qgroup.get_fm();
 
-      PatchArray SlopesX = patch.allocate_scratch(1,1,1,fm,5);
-      PatchArray SlopesY = patch.allocate_scratch(1,1,1,fm,5);
-      PatchArray SlopesZ = patch.allocate_scratch(1,1,1,fm,5);
+      PatchArray SlopesX = patch.allocate_scratch(1,0,0,fm,5);
+      PatchArray SlopesY = patch.allocate_scratch(0,1,0,fm,5);
+      PatchArray SlopesZ = patch.allocate_scratch(0,0,1,fm,5);
       PatchArray Sources = patch.allocate_scratch(1,1,1,fm,5);
       PatchArray FluxX = patch.allocate_scratch(1,0,0,fm,5);
       PatchArray FluxY = patch.allocate_scratch(0,1,0,fm,5);
@@ -63,8 +63,7 @@ public :
       patch.foreach_cell( [&]( CellIndex iCell_tmp, CellIndex iCell_oneghost,
                                real_t dx, real_t dy, real_t dz )
       {
-        generic_godunov.compute_slopes_3d(iCell_oneghost, iCell_tmp, SlopesX, SlopesY, SlopesZ);
-        generic_godunov.compute_sources( iCell_oneghost, iCell_tmp, dx, dy, dz, SlopesX, SlopesY, SlopesZ, Sources);
+        generic_godunov.compute_slopes_3d(iCell_oneghost, iCell_tmp, dx, dy, dz, SlopesX, SlopesY, SlopesZ, Sources);
       }, one_ghost);
 
       patch.foreach_cell([&]( CellIndex iCell_tmp, CellIndex iCell_oneghost,
@@ -120,12 +119,16 @@ private:
   KOKKOS_INLINE_FUNCTION
   void compute_slopes_3d(CellIndex iCell_oneghost, 
     CellIndex itmp,
+    real_t dx, real_t dy, real_t dz,
     PatchArray& SlopesX,
     PatchArray& SlopesY,
-    PatchArray& SlopesZ
+    PatchArray& SlopesZ,
+    PatchArray& Source
     ) const
   {
     using offset_t = typename CellIndex::offset_t;
+
+    HydroState3d sx, sy, sz;
 
     CellIndex ib = Qgroup.convert_index(iCell_oneghost);
 
@@ -134,16 +137,20 @@ private:
       CellIndex ibp1 = ib + offset_t{ 1, 0, 0};
       CellIndex ibm1 = ib + offset_t{-1, 0, 0};
 
-      SlopesX(itmp, ID) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-      SlopesX(itmp, IP) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-      SlopesX(itmp, IU) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-      SlopesX(itmp, IV) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-      SlopesX(itmp, IW) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      sx[ID] = slope_unsplit_scalar(ib, ibp1, ibm1, ID);
+      sx[IP] = slope_unsplit_scalar(ib, ibp1, ibm1, IP);
+      sx[IU] = slope_unsplit_scalar(ib, ibp1, ibm1, IU);
+      sx[IV] = slope_unsplit_scalar(ib, ibp1, ibm1, IV);
+      sx[IW] = slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      CellIndex iCell_x = SlopesX.convert_index(itmp);
+      if(iCell_x.is_valid())
+      {
+        SlopesX(iCell_x, ID) = sx[ID];
+        SlopesX(iCell_x, IP) = sx[IP];
+        SlopesX(iCell_x, IU) = sx[IU];
+        SlopesX(iCell_x, IV) = sx[IV];
+        SlopesX(iCell_x, IW) = sx[IW];
+      }
     }
 
     {
@@ -151,16 +158,20 @@ private:
       CellIndex ibp1 = ib + offset_t{0, 1, 0};
       CellIndex ibm1 = ib + offset_t{0,-1, 0};
 
-      SlopesY(itmp, ID) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-      SlopesY(itmp, IP) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-      SlopesY(itmp, IU) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-      SlopesY(itmp, IV) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-      SlopesY(itmp, IW) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      sy[ID] = slope_unsplit_scalar(ib, ibp1, ibm1, ID);
+      sy[IP] = slope_unsplit_scalar(ib, ibp1, ibm1, IP);
+      sy[IU] = slope_unsplit_scalar(ib, ibp1, ibm1, IU);
+      sy[IV] = slope_unsplit_scalar(ib, ibp1, ibm1, IV);
+      sy[IW] = slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      CellIndex iCell_y = SlopesY.convert_index(itmp);
+      if(iCell_y.is_valid())
+      {
+        SlopesY(iCell_y, ID) = sy[ID];
+        SlopesY(iCell_y, IP) = sy[IP];
+        SlopesY(iCell_y, IU) = sy[IU];
+        SlopesY(iCell_y, IV) = sy[IV];
+        SlopesY(iCell_y, IW) = sy[IW];
+      }
     }
 
     {      
@@ -168,16 +179,28 @@ private:
       CellIndex ibp1 = ib + offset_t{0,0, 1};
       CellIndex ibm1 = ib + offset_t{0,0,-1};
 
-      SlopesZ(itmp, ID) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, ID);
-      SlopesZ(itmp, IP) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IP);
-      SlopesZ(itmp, IU) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IU);
-      SlopesZ(itmp, IV) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IV);
-      SlopesZ(itmp, IW) =
-          slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      sz[ID] = slope_unsplit_scalar(ib, ibp1, ibm1, ID);
+      sz[IP] = slope_unsplit_scalar(ib, ibp1, ibm1, IP);
+      sz[IU] = slope_unsplit_scalar(ib, ibp1, ibm1, IU);
+      sz[IV] = slope_unsplit_scalar(ib, ibp1, ibm1, IV);
+      sz[IW] = slope_unsplit_scalar(ib, ibp1, ibm1, IW);
+      CellIndex iCell_z = SlopesZ.convert_index(itmp);
+      if(iCell_z.is_valid())
+      {
+        SlopesZ(iCell_z, ID) = sz[ID];
+        SlopesZ(iCell_z, IP) = sz[IP];
+        SlopesZ(iCell_z, IU) = sz[IU];
+        SlopesZ(iCell_z, IV) = sz[IV];
+        SlopesZ(iCell_z, IW) = sz[IW];
+      }
+    }
+
+    {
+      const real_t dtdx = dt / dx;
+      const real_t dtdy = dt / dy;
+      const real_t dtdz = dt / dz;
+      HydroState3d qprim = get_prim_variables<HydroState3d>(ib);
+      write_source_3d(qprim, sx, sy, sz, itmp, dx, dy, dz, Source );
     }
   }
 
@@ -239,28 +262,6 @@ private:
       Flux(iCell_flux, IV) = flux[IV];
       Flux(iCell_flux, IW) = flux[IW];
     }
-  }
-
-  KOKKOS_INLINE_FUNCTION
-  void compute_sources(CellIndex iCell_oneghost,
-                      CellIndex iCell_tmp,
-                      real_t dx, real_t dy, real_t dz,
-                      const PatchArray& SlopesX,
-                      const PatchArray& SlopesY,
-                      const PatchArray& SlopesZ,
-                      PatchArray& Source
-                      ) const
-  {
-    using offset_t = typename CellIndex::offset_t;
-
-    const real_t dtdx = dt / dx;
-    const real_t dtdy = dt / dy;
-    const real_t dtdz = dt / dz;
-
-    // get current location primitive variables state
-    CellIndex iCell_group = Qgroup.convert_index(iCell_oneghost);
-    HydroState3d qprim = get_prim_variables<HydroState3d>(iCell_group);
-    write_source_3d(qprim, iCell_tmp, dtdx, dtdy, dtdz, SlopesX, SlopesY, SlopesZ, Source);
   }
 
   KOKKOS_INLINE_FUNCTION
@@ -413,11 +414,12 @@ private:
     const double smallr = params.settings.smallr;
 
     // retrieve variations = dx * slopes
-    const real_t dr = Slopes(iCell, ID) * 0.5;
-    const real_t dp = Slopes(iCell, IP) * 0.5;
-    const real_t du = Slopes(iCell, IU) * 0.5;
-    const real_t dv = Slopes(iCell, IV) * 0.5;
-    const real_t dw = Slopes(iCell, IW) * 0.5;    
+    CellIndex iCell_Slopes = Slopes.convert_index(iCell);
+    const real_t dr = Slopes(iCell_Slopes, ID) * 0.5;
+    const real_t dp = Slopes(iCell_Slopes, IP) * 0.5;
+    const real_t du = Slopes(iCell_Slopes, IU) * 0.5;
+    const real_t dv = Slopes(iCell_Slopes, IV) * 0.5;
+    const real_t dw = Slopes(iCell_Slopes, IW) * 0.5;    
 
     // source terms (with transverse derivatives)
     const real_t sr0 = Source(iCell, ID);
@@ -442,15 +444,16 @@ private:
   } // reconstruct_state_3d
 
   KOKKOS_INLINE_FUNCTION
-  void write_source_3d(const HydroState3d& q,
-                                    const CellIndex& iCell,
-                                    real_t dtdx,
-                                    real_t dtdy,
-                                    real_t dtdz,
-                                    const PatchArray& SlopesX,
-                                    const PatchArray& SlopesY,
-                                    const PatchArray& SlopesZ,
-                                    PatchArray& Source) const
+  void write_source_3d( const HydroState3d& q,
+                        const HydroState3d& sx,
+                        const HydroState3d& sy,
+                        const HydroState3d& sz,
+                        const CellIndex& iCell,
+                        real_t dtdx,
+                        real_t dtdy,
+                        real_t dtdz,
+                        
+                        PatchArray& Source) const
   {
     const double gamma = params.settings.gamma0;
 
@@ -462,21 +465,21 @@ private:
     const real_t w = q[IW];
 
     // retrieve variations = dx * slopes
-    const real_t drx = SlopesX(iCell, ID) * 0.5;
-    const real_t dpx = SlopesX(iCell, IP) * 0.5;
-    const real_t dux = SlopesX(iCell, IU) * 0.5;
-    const real_t dvx = SlopesX(iCell, IV) * 0.5;
-    const real_t dwx = SlopesX(iCell, IW) * 0.5;    
-    const real_t dry = SlopesY(iCell, ID) * 0.5;
-    const real_t dpy = SlopesY(iCell, IP) * 0.5;
-    const real_t duy = SlopesY(iCell, IU) * 0.5;
-    const real_t dvy = SlopesY(iCell, IV) * 0.5;
-    const real_t dwy = SlopesY(iCell, IW) * 0.5;    
-    const real_t drz = SlopesZ(iCell, ID) * 0.5;
-    const real_t dpz = SlopesZ(iCell, IP) * 0.5;
-    const real_t duz = SlopesZ(iCell, IU) * 0.5;
-    const real_t dvz = SlopesZ(iCell, IV) * 0.5;
-    const real_t dwz = SlopesZ(iCell, IW) * 0.5;
+    const real_t drx = sx[ID] * 0.5;
+    const real_t dpx = sx[IP] * 0.5;
+    const real_t dux = sx[IU] * 0.5;
+    const real_t dvx = sx[IV] * 0.5;
+    const real_t dwx = sx[IW] * 0.5;    
+    const real_t dry = sy[ID] * 0.5;
+    const real_t dpy = sy[IP] * 0.5;
+    const real_t duy = sy[IU] * 0.5;
+    const real_t dvy = sy[IV] * 0.5;
+    const real_t dwy = sy[IW] * 0.5;    
+    const real_t drz = sz[ID] * 0.5;
+    const real_t dpz = sz[IP] * 0.5;
+    const real_t duz = sz[IU] * 0.5;
+    const real_t dvz = sz[IV] * 0.5;
+    const real_t dwz = sz[IW] * 0.5;
 
     // source terms (with transverse derivatives)
     const real_t sr0 = (-u * drx - dux * r) * dtdx + (-v * dry - dvy * r) * dtdy + (-w * drz - dwz * r) * dtdz;

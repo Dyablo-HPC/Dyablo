@@ -550,7 +550,7 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
     void foreach_patch(const std::string& name, const F& f_patch) const {
       // TRICKY : shadowing this->* to avoid capturing this in the KOKKOS_LAMBDA 
 
-      std::cout << "foreach_patch shmem = " << cdata.shmem_size / 1024. << " Ko / oct" << std::endl;
+      std::cout << "foreach_patch shmem = " << cdata.shmem_size / 1024. << " Ko / patch" << std::endl;
 
       const ConstData& cdata = this->cdata;      
 
