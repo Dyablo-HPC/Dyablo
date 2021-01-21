@@ -562,7 +562,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                                           configMap,
                                           params,
                                           blockSizes,
-                                          ghostWidth,
+                                          1,
                                           nbOctsPerGroup,
                                           iGroup );
 

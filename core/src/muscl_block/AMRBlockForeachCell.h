@@ -531,13 +531,13 @@ class AMRBlockForeachCell_Patch : public AMRBlockForeachCell_Base{
       }
     };
 
-    ///! Set scratch size from the number of expected arrays and the shape of cellArray
-    void set_scratch_size(uint32_t scratch_arrays_count, const CellArray& cellArray )
+    void reserve_scratch( uint32_t gx, uint32_t gy, uint32_t gz, uint32_t nvars )
     {
-      uint32_t nbCellsPerOct = cellArray.extent(0);
-      uint32_t nbVars = cellArray.extent(1);
-      size_t array_size = Patch::ScratchArray::shmem_size(nbCellsPerOct, nbVars);
-      this->cdata.shmem_size = scratch_arrays_count * array_size;
+      uint32_t bx = this->cdata.bx_i + 2*gx;
+      uint32_t by = this->cdata.by_i + 2*gy;
+      uint32_t bz = this->cdata.bz_i + 2*gz;
+      size_t scratch_size = Patch::ScratchArray::shmem_size(bx*by*bz, nvars);
+      this->cdata.shmem_size += scratch_size;
     }
 
     template<typename F>
