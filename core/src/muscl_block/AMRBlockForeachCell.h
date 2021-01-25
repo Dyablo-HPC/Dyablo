@@ -85,6 +85,22 @@ public:
         return getField(iCell, field);
       }
 
+      KOKKOS_INLINE_FUNCTION
+      HydroState3d at(const CellIndex& iCell) const
+      {
+        HydroState3d res;
+        for(VarIndex v : {ID,IP,IU,IV,IW})
+          res[v] = getField(iCell,v);
+        return res;
+      }
+
+      KOKKOS_INLINE_FUNCTION
+      void set(const CellIndex& iCell, const HydroState3d& val)
+      {
+        for(VarIndex v : {ID,IP,IU,IV,IW})
+          getField(iCell,v) = val[v];
+      }
+
       /***
        * Get the index of cell at position i',j',k' in current Array 
        * corresponding to cell at position i,j,k in array referenced by in
