@@ -95,7 +95,7 @@ public:
       }
 
       KOKKOS_INLINE_FUNCTION
-      void set(const CellIndex& iCell, const HydroState3d& val)
+      void set(const CellIndex& iCell, const HydroState3d& val) const
       {
         for(VarIndex v : {ID,IP,IU,IV,IW})
           getField(iCell,v) = val[v];

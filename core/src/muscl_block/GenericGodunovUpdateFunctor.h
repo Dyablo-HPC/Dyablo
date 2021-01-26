@@ -20,10 +20,9 @@ public :
   /**
    * Perform time integration (MUSCL Godunov 3D)
    * 
-   * The algorithm contains one kernel with 3 steps (parallel loops on teams)
+   * The algorithm contains one kernel with 2 steps (parallel loops on teams)
    *  - slopes computations
-   *  - flux computations
-   *  - update U2
+   *  - flux computations + update U2
    *
    * input data is Ugroup / Qgroup (containing ghosted block data)
    * result is written in U2 (non ghosted block data)
@@ -42,9 +41,8 @@ public :
     foreach_patch.reserve_scratch(0,1,0,5);
     foreach_patch.reserve_scratch(0,0,1,5);
     foreach_patch.reserve_scratch(1,1,1,5);
-    foreach_patch.reserve_scratch(1,0,0,5);
-    foreach_patch.reserve_scratch(0,1,0,5);
-    foreach_patch.reserve_scratch(0,0,1,5);
+
+    real_t dt = generic_godunov.dt;
 
     foreach_patch.foreach_patch("godunov_unsplit_3d(patch)",
                                 KOKKOS_LAMBDA(typename ForEachCell::Patch& patch)
@@ -57,9 +55,6 @@ public :
       PatchArray SlopesY = patch.allocate_scratch(0,1,0,fm,5);
       PatchArray SlopesZ = patch.allocate_scratch(0,0,1,fm,5);
       PatchArray Sources = patch.allocate_scratch(1,1,1,fm,5);
-      PatchArray FluxX = patch.allocate_scratch(1,0,0,fm,5);
-      PatchArray FluxY = patch.allocate_scratch(0,1,0,fm,5);
-      PatchArray FluxZ = patch.allocate_scratch(0,0,1,fm,5);
 
       patch.foreach_cell( [&]( CellIndex iCell_tmp, CellIndex iCell_oneghost,
                                real_t dx, real_t dy, real_t dz )
@@ -67,18 +62,15 @@ public :
         generic_godunov.compute_slopes_3d(iCell_oneghost, iCell_tmp, dx, dy, dz, SlopesX, SlopesY, SlopesZ, Sources);
       }, one_ghost);
 
-      patch.foreach_cell([&]( CellIndex iCell_tmp, CellIndex iCell_oneghost,
-                                real_t dx, real_t dy, real_t dz )
-      {
-        generic_godunov.compute_fluxes(IX, iCell_tmp, SlopesX, Sources, FluxX);
-        generic_godunov.compute_fluxes(IY, iCell_tmp, SlopesY, Sources, FluxY);
-        generic_godunov.compute_fluxes(IZ, iCell_tmp, SlopesZ, Sources, FluxZ);
-      }, one_ghost);
-
       patch.foreach_cell([&]( CellIndex iCell_tmp, CellIndex iCell_U,
-                              real_t dx, real_t dy, real_t dz )
-      {
-        generic_godunov.update(iCell_U, iCell_tmp, dx, dy, dz, FluxX, FluxY, FluxZ);
+                                real_t dx, real_t dy, real_t dz )
+      {    
+        CellIndex iCell_Ugroup = generic_godunov.Ugroup.convert_index(iCell_U);
+        HydroState3d u0 = generic_godunov.Ugroup.at(iCell_Ugroup);
+        generic_godunov.U2.set(iCell_U, u0);
+        generic_godunov.compute_fluxes(IX, iCell_U, iCell_tmp, SlopesX, Sources, dt/dx);
+        generic_godunov.compute_fluxes(IY, iCell_U, iCell_tmp, SlopesY, Sources, dt/dy);
+        generic_godunov.compute_fluxes(IZ, iCell_U, iCell_tmp, SlopesZ, Sources, dt/dz);
       });
     });
   }
@@ -185,73 +177,43 @@ private:
   }
 
   /**
-   * Compute fluxes (using Riemann solver) and store the in tmp arrays
+   * Compute both fluxes (using Riemann solver) in a direction for one cell and update U2
    * @note this version is non-conservative because non-conforming interfaces are not taken into account
    **/
   KOKKOS_INLINE_FUNCTION
-  void compute_fluxes(ComponentIndex3D dir, CellIndex iCell_tmp, 
+  void compute_fluxes(ComponentIndex3D dir, 
+                      const CellIndex& iCell_U, 
+                      const CellIndex& iCell_tmp, 
                       const PatchArray& Slopes,
                       const PatchArray& Source,
-                      PatchArray& Flux
+                      real_t dtddir
                       ) const
   {
-    typename CellIndex::offset_t offset = {};
-    offset[dir] = -1;
+    typename CellIndex::offset_t offsetm = {};
+    typename CellIndex::offset_t offsetp = {};
+    offsetm[dir] = -1;
+    offsetp[dir] = 1;
 
-    CellIndex iCell_flux = Flux.convert_index(iCell_tmp);
     CellIndex iCell_source = Source.convert_index(iCell_tmp);
     CellIndex iCell_slopes = Slopes.convert_index(iCell_tmp);
-    CellIndex iCell_source_n = iCell_source.getNeighbor(offset);
-    CellIndex iCell_slopes_n = iCell_slopes.getNeighbor(offset);
-    if( !iCell_flux.is_valid() || !iCell_source_n.is_valid() || !iCell_slopes_n.is_valid()) 
-      return;
 
-    HydroState3d sourceL = Source.at(iCell_source_n);
-    HydroState3d sourceR = Source.at(iCell_source);
-    HydroState3d slopeL = Slopes.at(iCell_slopes_n);
-    HydroState3d slopeR = Slopes.at(iCell_slopes);
+    HydroState3d sourceL = Source.at(iCell_source + offsetm);
+    HydroState3d sourceC = Source.at(iCell_source);
+    HydroState3d sourceR = Source.at(iCell_source + offsetp);
+    HydroState3d slopeL  = Slopes.at(iCell_slopes + offsetm);
+    HydroState3d slopeC  = Slopes.at(iCell_slopes);
+    HydroState3d slopeR  = Slopes.at(iCell_slopes + offsetp);
 
-    HydroState3d flux = compute_flux( sourceL, sourceR, slopeL, slopeR, dir );
+    HydroState3d fluxL = compute_flux( sourceL, sourceC, slopeL, slopeC, dir );
+    HydroState3d fluxR = compute_flux( sourceC, sourceR, slopeC, slopeR, dir );
 
-    Flux.set(iCell_flux, flux);
-  }
-
-  KOKKOS_INLINE_FUNCTION
-  void update(CellIndex iCell_U, CellIndex iCell_tmp, 
-                       real_t dx, real_t dy, real_t dz,
-                       const PatchArray& FluxX,
-                       const PatchArray& FluxY,
-                       const PatchArray& FluxZ) const
-  {
-    using offset_t = typename CellIndex::offset_t;
-
-    const real_t dtdx = dt / dx;
-    const real_t dtdy = dt / dy;
-    const real_t dtdz = dt / dz;
-
-    CellIndex iCell_group = Ugroup.convert_index(iCell_U);
-    HydroState3d qcons = Ugroup.at(iCell_group);
-
-    CellIndex ixm = FluxX.convert_index(iCell_tmp);
-    CellIndex ixp = ixm + offset_t{1,0,0};
-    CellIndex iym = FluxY.convert_index(iCell_tmp);
-    CellIndex iyp = iym + offset_t{0,1,0};
-    CellIndex izm = FluxZ.convert_index(iCell_tmp);
-    CellIndex izp = izm + offset_t{0,0,1};
-
-    for(VarIndex var : {ID, IP, IU, IV, IW})
+    for(VarIndex ivar : {ID,IP,IU,IV,IW})
     {
-      qcons[var] += FluxX(ixm, var) * dtdx ;
-      qcons[var] -= FluxX(ixp, var) * dtdx ;
-      qcons[var] += FluxY(iym, var) * dtdy ;
-      qcons[var] -= FluxY(iyp, var) * dtdy ;
-      qcons[var] += FluxZ(izm, var) * dtdz ;
-      qcons[var] -= FluxZ(izp, var) * dtdz ;
-
-      U2( iCell_U, var ) = qcons[var];
+      U2(iCell_U, ivar) += (fluxL[ivar] - fluxR[ivar]) * dtddir;
     }
   }
 
+  /// Compute slope for one cell (q_) in one direction
   KOKKOS_INLINE_FUNCTION
   HydroState3d compute_slope( const HydroState3d& qMinus_, 
                               const HydroState3d& q_, 
@@ -348,6 +310,7 @@ private:
     return res;
   }
 
+  /// Reconstruct state and apply Riemann solver at the interface between cell L and R
   KOKKOS_INLINE_FUNCTION
   HydroState3d compute_flux( const HydroState3d& sourceL, const HydroState3d& sourceR, 
                             const HydroState3d& slopeL, const HydroState3d& slopeR,
