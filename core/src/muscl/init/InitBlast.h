@@ -76,10 +76,23 @@ public:
     // get cell center coordinate in the unit domain
     // FIXME : need to refactor AMRmesh interface to use Kokkos::Array
     std::array<double,3> center = pmesh->getCenter(i);
-    
-    const real_t x = center[0];
-    const real_t y = center[1];
-    const real_t z = center[2];
+
+    real_t x = center[0];
+    real_t y = center[1];
+    real_t z = center[2];
+
+    if (bParams.multi_blast) {
+      std::array<double,3> p0, p1;
+      pmesh->getBoundingBox(p0, p1);
+
+      const real_t lx = p1[0] - p0[0];
+      const real_t ly = p1[1] - p0[1]; 
+      const real_t lz = p1[2] - p0[2];
+
+      x = (x-p0[0]) / lx;
+      y = (y-p0[1]) / ly;
+      z = (z-p0[2]) / lz;
+    }
     
     real_t d2 = 
       (x-blast_center_x)*(x-blast_center_x)+
@@ -174,11 +187,24 @@ public:
       // FIXME : need to refactor AMRmesh interface to use Kokkos::Array
       std::array<double,3> center = pmesh->getCenter(i);
       
-      const real_t x = center[0];
-      const real_t y = center[1];
-      const real_t z = center[2];
+      real_t x = center[0];
+      real_t y = center[1];
+      real_t z = center[2];
 
-      double cellSize2 = pmesh->getSize(i)*0.75;
+      if (bParams.multi_blast) {
+        std::array<double,3> p0, p1;
+        pmesh->getBoundingBox(p0, p1);
+
+        const real_t lx = p1[0] - p0[0];
+        const real_t ly = p1[1] - p0[1]; 
+        const real_t lz = p1[2] - p0[2];
+
+        x = (x-p0[0]) / lx;
+        y = (y-p0[1]) / ly;
+        z = (z-p0[2]) / lz;
+      }
+
+      double cellSize2 = pmesh->getSize(i);
       
       bool should_refine = false;
 
@@ -190,10 +216,10 @@ public:
         d2 += (z-blast_center_z)*(z-blast_center_z);
 
       if ( fabs(sqrt(d2) - radius) < cellSize2 )
-	should_refine = true;
+	      should_refine = true;
       
       if (should_refine)
-	pmesh->setMarker(i, 1);
+	      pmesh->setMarker(i, 1);
 
     } // end if level == level_refine
     
