@@ -81,18 +81,19 @@ public:
     real_t y = center[1];
     real_t z = center[2];
 
-    if (bParams.multi_blast) {
-      std::array<double,3> p0, p1;
-      pmesh->getBoundingBox(p0, p1);
+    // Quadrant size
+    const real_t qx = 1.0 / bParams.blast_nx;
+    const real_t qy = 1.0 / bParams.blast_ny;
+    const real_t qz = 1.0 / bParams.blast_nz;
+    
+    const int qix = (int)(x / qx);
+    const int qiy = (int)(y / qy);
+    const int qiz = (int)(z / qz);
 
-      const real_t lx = p1[0] - p0[0];
-      const real_t ly = p1[1] - p0[1]; 
-      const real_t lz = p1[2] - p0[2];
-
-      x = (x-p0[0]) / lx;
-      y = (y-p0[1]) / ly;
-      z = (z-p0[2]) / lz;
-    }
+    // Rescaling position wrt the current blast quadrant
+    x = (x - qix * qx) / qx;
+    y = (y - qiy * qy) / qy;
+    z = (z - qiz * qz) / qz;
     
     real_t d2 = 
       (x-blast_center_x)*(x-blast_center_x)+
@@ -191,22 +192,24 @@ public:
       real_t y = center[1];
       real_t z = center[2];
 
-      if (bParams.multi_blast) {
-        std::array<double,3> p0, p1;
-        pmesh->getBoundingBox(p0, p1);
-
-        const real_t lx = p1[0] - p0[0];
-        const real_t ly = p1[1] - p0[1]; 
-        const real_t lz = p1[2] - p0[2];
-
-        x = (x-p0[0]) / lx;
-        y = (y-p0[1]) / ly;
-        z = (z-p0[2]) / lz;
-      }
-
-      double cellSize2 = pmesh->getSize(i);
+      // Quadrant size
+      const real_t qx = 1.0 / bParams.blast_nx;
+      const real_t qy = 1.0 / bParams.blast_ny;
+      const real_t qz = 1.0 / bParams.blast_nz;
       
-      bool should_refine = false;
+      const int qix = (int)(x / qx);
+      const int qiy = (int)(y / qy);
+      const int qiz = (int)(z / qz);
+
+      // Rescaling position wrt the current blast quadrant
+      x = (x - qix * qx) / qx;
+      y = (y - qiy * qy) / qy;
+      z = (z - qiz * qz) / qz;
+
+      double cellSize = pmesh->getSize(i)*2.0;
+      
+      // We refine if the current size is bigger than a cell
+      bool should_refine = (cellSize > std::min({qx, qy, qz}));
 
       real_t d2 = 
         (x-blast_center_x)*(x-blast_center_x)+
@@ -215,7 +218,7 @@ public:
       if (params.dimType == THREE_D)
         d2 += (z-blast_center_z)*(z-blast_center_z);
 
-      if ( fabs(sqrt(d2) - radius) < cellSize2 )
+      if ( fabs(sqrt(d2) - radius) < cellSize )
 	      should_refine = true;
       
       if (should_refine)
