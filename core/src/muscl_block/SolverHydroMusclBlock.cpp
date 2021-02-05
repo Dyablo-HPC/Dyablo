@@ -33,8 +33,8 @@
 #include "muscl_block/GhostCommunicator.h"
 
 #include "muscl_block/MapUserData.h"
-#include "muscl_block/AMRBlockForeachCell.h"
-#include "muscl_block/GenericGodunovUpdateFunctor.h"
+#include "muscl_block/foreach_cell/AMRBlockForEachCell.h"
+#include "muscl_block/GenericGodunovUpdateFunctor_patch.h"
 
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataLB.h"
@@ -510,7 +510,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
   CellArray Qgroup_CellArray( Qgroup, bx_g, by_g, bz_g, fm );
   CellArray U2_CellArray( U2, bx, by, bz, fm );
 
-  GenericGodunovUpdateFunctor<AMRBlockForeachCell> functor(params, 
+  GenericGodunovUpdateFunctor_patch<AMRBlockForeachCell> functor(params, 
                         Ugroup_CellArray,
                         U2_CellArray,
                         Qgroup_CellArray,
@@ -566,7 +566,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                                           nbOctsPerGroup,
                                           iGroup );
 
-      GenericGodunovUpdateFunctor<AMRBlockForeachCell>::
+      GenericGodunovUpdateFunctor_patch<AMRBlockForeachCell>::
         godunov_unsplit_3d( functor, foreach_cell );
     }
 

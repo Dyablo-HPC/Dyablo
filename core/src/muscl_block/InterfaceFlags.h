@@ -4,7 +4,7 @@
 #include "Kokkos_Atomic.hpp"
 #include "Kokkos_Array.hpp"
 #include "shared/enums.h"
-#include "AMRBlockForeachCell.h"
+#include "muscl_block/foreach_cell/AMRBlockForEachCell.h"
 
 
 namespace dyablo{

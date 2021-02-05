@@ -11,7 +11,7 @@ namespace muscl_block {
  *         that contains both a CellArray and CellIndex type to access cell data
  **/
 template< typename ForEachCell >
-class GenericGodunovUpdateFunctor{
+class GenericGodunovUpdateFunctor_patch{
   using CellArray = typename ForEachCell::CellArray;
   using CellIndex = typename ForEachCell::CellIndex;
   using PatchArray = typename ForEachCell::Patch::TmpArray;
@@ -34,7 +34,7 @@ public :
    * update directly in external array U2.
    * Loop through all cell (sub-)faces.
    **/ 
-  static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor& generic_godunov,
+  static void godunov_unsplit_3d( const GenericGodunovUpdateFunctor_patch& generic_godunov,
                                   ForEachCell& foreach_patch)
   {
     foreach_patch.reserve_scratch(1,0,0,5);
@@ -75,7 +75,7 @@ public :
     });
   }
 
-  GenericGodunovUpdateFunctor(  const HydroParams& params,
+  GenericGodunovUpdateFunctor_patch(  const HydroParams& params,
                                 const CellArray& Ugroup,
                                 const CellArray& U2,
                                 const CellArray& Qgroup,
