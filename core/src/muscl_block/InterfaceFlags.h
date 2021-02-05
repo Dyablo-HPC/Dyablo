@@ -4,7 +4,7 @@
 #include "Kokkos_Atomic.hpp"
 #include "Kokkos_Array.hpp"
 #include "shared/enums.h"
-#include "muscl_block/foreach_cell/AMRBlockForEachCell.h"
+#include "muscl_block/foreach_cell/AMRBlockForEachCell_Base.h"
 
 
 namespace dyablo{
@@ -15,7 +15,7 @@ class InterfaceFlags
 public :
   using BitMask = uint16_t;
   using FlagArrayBlock = Kokkos::View<BitMask*>;
-  using CellIndex = typename AMRBlockForeachCell::CellIndex;
+  using CellIndex = typename AMRBlockForeachCell_Base::CellIndex;
   
   InterfaceFlags() = default; 
   InterfaceFlags( const InterfaceFlags& interface_flag ) = default; 

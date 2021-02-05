@@ -5,10 +5,10 @@
 namespace dyablo {
 namespace muscl_block {
   
-class AMRBlockForeachCell_TeamVectorOctant : public AMRBlockForeachCell_Base
+class AMRBlockForEachCell_TeamVectorOctant : public AMRBlockForeachCell_Base
 {
 public:
-  AMRBlockForeachCell_TeamVectorOctant(LightOctree lmesh,
+  AMRBlockForEachCell_TeamVectorOctant(LightOctree lmesh,
                         const ConfigMap& configMap,
                         const HydroParams& params,
                         blockSize_t blockSizes,
@@ -108,11 +108,10 @@ public:
           const uint32_t k = index / (bx*by);
           const uint32_t j = (index - k*bx*by) / bx;
           const uint32_t i = index - k*bx*by - j*bx;
-          CellIndex iCell_output = {iOct, index, bx, by, bz};
+          CellIndex iCell_output = {iOct, i, j, k, bx, by, bz};
 
           //Compute position in group octant
-          const uint32_t ig = (i + ghost_shift) + bx_g * (j + ghost_shift) + bx_g * by_g * (k + ghost_shift);
-          CellIndex iCell_group = {iOct_local, ig, bx_g, by_g, bz_g};
+          CellIndex iCell_group = {iOct_local, (i + ghost_shift), (j + ghost_shift), (k + ghost_shift), bx_g, by_g, bz_g};
           
           // Call user-defined function
           f(subcell, iCell_group, iCell_output, dx, dy, dz);

@@ -99,11 +99,10 @@ public:
       const uint32_t k = iCell / (bx*by);
       const uint32_t j = (iCell - k*bx*by) / bx;
       const uint32_t i = iCell - k*bx*by - j*bx;
-      CellIndex iCell_output = {iOct, iCell, bx, by, bz};
+      CellIndex iCell_output = {iOct, i, j, k, bx, by, bz};
 
       //Compute position in group octant
-      const uint32_t ig = (i + ghost_shift) + bx_g * (j + ghost_shift) + bx_g * by_g * (k + ghost_shift);
-      CellIndex iCell_group = {iOct_local, ig, bx_g, by_g, bz_g};
+      CellIndex iCell_group = {iOct_local, (i + ghost_shift), (j + ghost_shift), (k + ghost_shift), bx_g, by_g, bz_g};
       
       // Call user-defined function
       f(subcell, iCell_group, iCell_output, dx, dy, dz);

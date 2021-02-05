@@ -157,6 +157,14 @@ public:
         return fm;
       }
 
+      static CellArray_impl create_same_size(const std::string& name, const CellArray_impl& base_array )
+      {
+        return CellArray_impl{
+          DataArrayBlock( name, base_array.U.extent(0), base_array.U.extent(1), base_array.U.extent(2) ),
+          base_array.bx , base_array.by, base_array.bz, base_array.fm
+        };
+      }
+
     protected:
       View_t U;      
       uint32_t bx, by, bz;

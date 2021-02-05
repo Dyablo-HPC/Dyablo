@@ -33,8 +33,32 @@
 #include "muscl_block/GhostCommunicator.h"
 
 #include "muscl_block/MapUserData.h"
-#include "muscl_block/foreach_cell/AMRBlockForEachCell.h"
-#include "muscl_block/GenericGodunovUpdateFunctor_patch.h"
+
+#define GODUNOV_PATCH 1
+#define GODUNOV_RANGEPOLICY 2 
+#define GODUNOV_TEAMVECTOROCTANT 3
+
+#define GODUNOV_IMPL GODUNOV_PATCH
+
+#if GODUNOV_IMPL == GODUNOV_PATCH
+  #include "muscl_block/GenericGodunovUpdateFunctor_patch.h"
+  template< typename T >
+  using GenericGodunovUpdateFunctor = dyablo::muscl_block::GenericGodunovUpdateFunctor_patch<T>;
+#elif GODUNOV_IMPL == GODUNOV_RANGEPOLICY
+  #include "muscl_block/foreach_cell/AMRBlockForEachCell_RangePolicy.h"
+  using AMRBlockForeachCell = dyablo::muscl_block::AMRBlockForeachCell_RangePolicy;
+  #include "muscl_block/GenericGodunovUpdateFunctor_fulldomain.h"
+  template< typename T >
+  using GenericGodunovUpdateFunctor = dyablo::muscl_block::GenericGodunovUpdateFunctor_fulldomain<T>;
+#elif GODUNOV_IMPL == GODUNOV_TEAMVECTOROCTANT
+  #include "muscl_block/foreach_cell/AMRBlockForEachCell_TeamVectorOctant.h"
+  using AMRBlockForeachCell = dyablo::muscl_block::AMRBlockForEachCell_TeamVectorOctant;
+  #include "muscl_block/GenericGodunovUpdateFunctor_fulldomain.h"
+  template< typename T >
+  using GenericGodunovUpdateFunctor = dyablo::muscl_block::GenericGodunovUpdateFunctor_fulldomain<T>;
+#else
+#error("Godunov implementation not set")
+#endif
 
 #if BITPIT_ENABLE_MPI==1
 #include "muscl_block/UserDataLB.h"
@@ -510,7 +534,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
   CellArray Qgroup_CellArray( Qgroup, bx_g, by_g, bz_g, fm );
   CellArray U2_CellArray( U2, bx, by, bz, fm );
 
-  GenericGodunovUpdateFunctor_patch<AMRBlockForeachCell> functor(params, 
+  GenericGodunovUpdateFunctor<AMRBlockForeachCell> functor(params, 
                         Ugroup_CellArray,
                         U2_CellArray,
                         Qgroup_CellArray,
@@ -566,7 +590,7 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                                           nbOctsPerGroup,
                                           iGroup );
 
-      GenericGodunovUpdateFunctor_patch<AMRBlockForeachCell>::
+      GenericGodunovUpdateFunctor<AMRBlockForeachCell>::
         godunov_unsplit_3d( functor, foreach_cell );
     }
 
