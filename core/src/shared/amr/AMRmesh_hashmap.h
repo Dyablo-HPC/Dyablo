@@ -28,9 +28,11 @@ private:
     uint8_t dim;
     std::array<bool,3> periodic;
 
-    uint64_t local_octs_count;
+    uint32_t local_octs_count;
     oct_view_t local_octs_coord;
-    markers_t markers;
+    uint32_t markers_capacity;
+    markers_t markers;    
+
     uint8_t level_min, level_max;
 
 public:
@@ -196,6 +198,7 @@ public:
     }
 
     void adaptGlobalRefine();
+    void setMarkersCapacity(uint32_t capa);
     void setMarker(uint32_t iOct, int marker);
     void adapt(bool dummy = true);
 

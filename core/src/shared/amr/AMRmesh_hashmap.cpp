@@ -4,10 +4,8 @@
 
 namespace dyablo{
 
-constexpr int INITIAL_MARKERS_CAPACITY = 1024;
-
 AMRmesh_hashmap::AMRmesh_hashmap( int dim, int balance_codim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max )
-        : dim(dim), periodic(periodic), markers(INITIAL_MARKERS_CAPACITY), level_min(level_min), level_max(level_max)
+        : dim(dim), periodic(periodic), markers_capacity(1024), markers(markers_capacity), level_min(level_min), level_max(level_max)
 {
     assert(dim == 2 || dim == 3);
     assert(balance_codim <= dim);
@@ -46,19 +44,17 @@ void AMRmesh_hashmap::adaptGlobalRefine()
     this->markers.clear();
 }
 
+void AMRmesh_hashmap::setMarkersCapacity(uint32_t capa)
+{
+    markers_capacity = capa;
+    this->markers.rehash( markers_capacity );
+}
+
 void AMRmesh_hashmap::setMarker(uint32_t iOct, int marker)
 {
     auto inserted = this->markers.insert( iOct, marker );
 
-    if(inserted.failed())
-    {
-        this->markers.rehash( 2*this->markers.capacity() );
-        this->setMarker(iOct, marker);
-    }
-    else
-    {
-        assert( !inserted.existing() ); //marker already registered for this octant
-    }
+    assert(inserted.success());
 }
 
 namespace {
@@ -77,31 +73,32 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
                         const markers_t& markers,
                         uint32_t iOct)
 {
+    //Position in parent octant
     uint16_t ix = local_octs_coord(iOct, IX);
     uint16_t iy = local_octs_coord(iOct, IY);
     uint16_t iz = local_octs_coord(iOct, IZ);
     uint16_t level = local_octs_coord(iOct, LEVEL);
     uint16_t target_level = level-1;
 
-    // Get origin of higher-level octant
-    ix = (ix/2)*2;
-    iy = (iy/2)*2;
-    iz = (iz/2)*2;
-
-    uint32_t iOct_corner = lmesh.getiOctFromCoordinates( ix, iy, iz, level ).iOct;
+    int sx = (ix%2==0)?1:-1;
+    int sy = (iy%2==0)?1:-1;
+    int sz = (iz%2==0)?1:-1;
 
     for(int8_t z=0; z<2; z++)
         for(int8_t y=0; y<2; y++)
             for(int8_t x=0; x<2; x++)
             {
-                uint32_t iOct_other = lmesh.findNeighbors({iOct_corner,false},{x,y,z})[0].iOct;
-                
-                uint16_t target_level_n = local_octs_coord(iOct_other, LEVEL);
-                uint32_t im = markers.find(iOct_other);
-                if( markers.valid_at(im) )
-                     target_level_n += markers.value_at(im);
-                
-                if( target_level_n < target_level ) return false;
+                if( x!=0 || y!=0 || z!=0 )
+                {
+                    uint32_t iOct_other = lmesh.findNeighbors({iOct,false},{sx*x,sy*y,sz*z})[0].iOct;
+                    
+                    uint16_t target_level_n = local_octs_coord(iOct_other, LEVEL);
+                    uint32_t im = markers.find(iOct_other);
+                    if( markers.valid_at(im) )
+                        target_level_n += markers.value_at(im);
+                    
+                    if( target_level_n < target_level ) return false;
+                }
             }
     return true;
 }
@@ -109,8 +106,10 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
 /// Clean markers, remove octants that are only partially coarsened from markers list
 void adapt_clean(   const LightOctree_hashmap& lmesh, 
                     const oct_view_t& local_octs_coord, 
-                    markers_t& markers )
+                    markers_t& markers, uint32_t markers_capacity )
 {
+    markers_t markers_out(markers_capacity);
+    
     Kokkos::parallel_for( "adapt::clean", markers.capacity(),
                             KOKKOS_LAMBDA(uint32_t idx)
     {
@@ -119,13 +118,15 @@ void adapt_clean(   const LightOctree_hashmap& lmesh,
         uint32_t iOct = markers.key_at(idx);
         int marker = markers.value_at(idx);
         assert( marker==-1 || marker==1 );
-        // Remove partial octants coarsening
-        if(marker==-1)
-        {
-            bool full_coarsening = is_full_coarsening(lmesh, local_octs_coord, markers, iOct);
-            if(!full_coarsening) markers.erase(iOct);
+        // Remove partial octants coarsening        
+        if(marker==1 /*||  ( marker==-1 && is_full_coarsening(lmesh, local_octs_coord, markers, iOct))*/)
+        { 
+            auto res = markers_out.insert(iOct, marker);
+            assert(res.success());
         }
     });
+
+    markers = markers_out;
 }
 
 /// Returns true if cell needs to be refined to verify 2:1 criterion
@@ -168,9 +169,9 @@ bool need_refine_to_balance(const LightOctree_hashmap& lmesh,
 /// Iterate over all octants and modify markers when not verifying 2:1
 bool adapt_21balance_step(  const LightOctree_hashmap& lmesh, 
                             const oct_view_t& local_octs_coord, 
-                            markers_t& markers )
+                            markers_t& markers, uint32_t markers_capacity )
 {
-    markers_t markers_out(markers.capacity());
+    markers_t markers_out(markers_capacity);
 
     int modified = 0;
     uint32_t nbOcts = lmesh.getNumOctants();
@@ -223,7 +224,7 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
     }, count_coarsen);
     uint32_t old_size = local_octs_coord.extent(0);
 
-    uint32_t new_size = old_size + (n_refine-1) * count_refine - (n_refine-1) * count_coarsen;
+    uint32_t new_size = (old_size - count_refine - count_coarsen) + n_refine * count_refine + count_coarsen/n_refine;
 
     oct_view_t local_octs_coord_out("local_octs_coord", new_size);
 
@@ -239,7 +240,6 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
             else
                 marker = 0;
         }
-
         //Compute number of new octants for current old octant
         uint32_t n_new_octants;
         {
@@ -274,26 +274,32 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
                 ix *= 2;
                 iy *= 2;
                 iz *= 2;
-            }
-            if(marker==-1)
-            {
-                ix /= 2;
-                iy /= 2;
-                iz /= 2;
-            }
-            level += marker;
+                for( uint32_t j=0; j<n_new_octants; j++ )
+                {
+                    uint32_t dz = j/(2*2);
+                    uint32_t dy = (j-dz*2*2)/2;
+                    uint32_t dx = j-dz*2*2-dy*2;
 
-            for( uint32_t j=0; j<n_new_octants; j++ )
-            {
-                uint32_t dz = j/(2*2);
-                uint32_t dy = (j-dz*2*2)/2;
-                uint32_t dx = j%2;
-
-                local_octs_coord_out(iOct_new + j, IX) = ix + dx;
-                local_octs_coord_out(iOct_new + j, IY) = iy + dy;
-                local_octs_coord_out(iOct_new + j, IZ) = iz + dz;
-                local_octs_coord_out(iOct_new + j, LEVEL) = level;
+                    local_octs_coord_out(iOct_new + j, IX) = ix + dx;
+                    local_octs_coord_out(iOct_new + j, IY) = iy + dy;
+                    local_octs_coord_out(iOct_new + j, IZ) = iz + dz;
+                    local_octs_coord_out(iOct_new + j, LEVEL) = level+1;
+                }
             }
+            else 
+            {
+                if(marker==-1)
+                {
+                    ix /= 2;
+                    iy /= 2;
+                    iz /= 2;
+                    level -= 1;
+                }
+                local_octs_coord_out(iOct_new, IX) = ix;
+                local_octs_coord_out(iOct_new, IY) = iy;
+                local_octs_coord_out(iOct_new, IZ) = iz;
+                local_octs_coord_out(iOct_new, LEVEL) = level;
+            }            
         }
 
         iOct_new += n_new_octants;
@@ -309,18 +315,24 @@ void AMRmesh_hashmap::adapt(bool dummy)
     std::shared_ptr<AMRmesh_hashmap> this_sptr(this, [](AMRmesh_hashmap*){});
     LightOctree_hashmap lmesh(this_sptr, level_min, level_max);
 
+    std::cout << "---- Adapt ----" << std::endl;
+    std::cout << "Octs before adapt " << local_octs_count << std::endl;
+
     bool modified = true;
     while(modified)
     {
-        adapt_clean(lmesh, local_octs_coord, markers);
-        modified = adapt_21balance_step(lmesh, local_octs_coord, markers);
+        adapt_clean(lmesh, local_octs_coord, markers, markers_capacity);
+        modified = adapt_21balance_step(lmesh, local_octs_coord, markers, markers_capacity);
     }
-    adapt_clean(lmesh, local_octs_coord, markers);
+    adapt_clean(lmesh, local_octs_coord, markers, markers_capacity);
 
     oct_view_t new_octs = adapt_apply( local_octs_coord, markers );
 
     local_octs_coord = new_octs;
     local_octs_count = new_octs.extent(0);
+
+    std::cout << "Octs after adapt " << local_octs_count << std::endl;
+    std::cout << "---- End Adapt ----" << std::endl;
 
     this->markers.clear();
 }
