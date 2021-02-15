@@ -95,7 +95,7 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
                     if( markers.valid_at(im) )
                         target_level_n += markers.value_at(im);
                     
-                    if( target_level_n < target_level ) return false;
+                    if( target_level_n != target_level ) return false;
                 }
             }
     return true;
@@ -117,7 +117,7 @@ void adapt_clean(   const LightOctree_hashmap& lmesh,
         int marker = markers.value_at(idx);
         assert( marker==-1 || marker==1 );
         // Remove partial octants coarsening        
-        if(marker==1 /*||  ( marker==-1 && is_full_coarsening(lmesh, local_octs_coord, markers, iOct))*/)
+        if(marker==1 ||  ( marker==-1 && is_full_coarsening(lmesh, local_octs_coord, markers, iOct)))
         { 
             auto res = markers_out.insert(iOct, marker);
             assert(res.success());
