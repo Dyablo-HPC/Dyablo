@@ -76,6 +76,8 @@ public:
     {
         return getLevel(getGhostOctant(iOct));
     }
+
+    void setMarkersCapacity(uint32_t capa){}
 };
 
 } // namespace dyablo

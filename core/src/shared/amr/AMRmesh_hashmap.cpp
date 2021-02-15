@@ -5,7 +5,7 @@
 namespace dyablo{
 
 AMRmesh_hashmap::AMRmesh_hashmap( int dim, int balance_codim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max )
-        : dim(dim), periodic(periodic), markers_capacity(1024), markers(markers_capacity), level_min(level_min), level_max(level_max)
+        : dim(dim), periodic(periodic), markers(1), level_min(level_min), level_max(level_max)
 {
     assert(dim == 2 || dim == 3);
     assert(balance_codim <= dim);
@@ -41,13 +41,11 @@ void AMRmesh_hashmap::adaptGlobalRefine()
     this->local_octs_count = new_octs_count;
     this->local_octs_coord = new_octs;
 
-    this->markers.clear();
+    this->markers = markers_t(local_octs_count);
 }
 
 void AMRmesh_hashmap::setMarkersCapacity(uint32_t capa)
 {
-    markers_capacity = capa;
-    this->markers.rehash( markers_capacity );
 }
 
 void AMRmesh_hashmap::setMarker(uint32_t iOct, int marker)
@@ -106,9 +104,9 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
 /// Clean markers, remove octants that are only partially coarsened from markers list
 void adapt_clean(   const LightOctree_hashmap& lmesh, 
                     const oct_view_t& local_octs_coord, 
-                    markers_t& markers, uint32_t markers_capacity )
+                    markers_t& markers )
 {
-    markers_t markers_out(markers_capacity);
+    markers_t markers_out(lmesh.getNumOctants());
     
     Kokkos::parallel_for( "adapt::clean", markers.capacity(),
                             KOKKOS_LAMBDA(uint32_t idx)
@@ -169,12 +167,12 @@ bool need_refine_to_balance(const LightOctree_hashmap& lmesh,
 /// Iterate over all octants and modify markers when not verifying 2:1
 bool adapt_21balance_step(  const LightOctree_hashmap& lmesh, 
                             const oct_view_t& local_octs_coord, 
-                            markers_t& markers, uint32_t markers_capacity )
+                            markers_t& markers)
 {
-    markers_t markers_out(markers_capacity);
+    uint32_t nbOcts = lmesh.getNumOctants();
+    markers_t markers_out(nbOcts);
 
     int modified = 0;
-    uint32_t nbOcts = lmesh.getNumOctants();
     Kokkos::parallel_reduce( "adapt::2:1step", nbOcts,
                           KOKKOS_LAMBDA(uint32_t iOct, int& modified_local)
     {
@@ -259,7 +257,10 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
                     n_new_octants = 0;
             }
             else
+            {
+                n_new_octants = 0;
                 assert(false); // Only +1 -1 allowed in markers
+            }
         }
         
         if(final && n_new_octants>0)
@@ -321,10 +322,10 @@ void AMRmesh_hashmap::adapt(bool dummy)
     bool modified = true;
     while(modified)
     {
-        adapt_clean(lmesh, local_octs_coord, markers, markers_capacity);
-        modified = adapt_21balance_step(lmesh, local_octs_coord, markers, markers_capacity);
+        adapt_clean(lmesh, local_octs_coord, markers);
+        modified = adapt_21balance_step(lmesh, local_octs_coord, markers);
     }
-    adapt_clean(lmesh, local_octs_coord, markers, markers_capacity);
+    adapt_clean(lmesh, local_octs_coord, markers);
 
     oct_view_t new_octs = adapt_apply( local_octs_coord, markers );
 
@@ -334,7 +335,7 @@ void AMRmesh_hashmap::adapt(bool dummy)
     std::cout << "Octs after adapt " << local_octs_count << std::endl;
     std::cout << "---- End Adapt ----" << std::endl;
 
-    this->markers.clear();
+    this->markers = markers_t(local_octs_count);
 }
 
 }

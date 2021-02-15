@@ -30,7 +30,6 @@ private:
 
     uint32_t local_octs_count;
     oct_view_t local_octs_coord;
-    uint32_t markers_capacity;
     markers_t markers;    
 
     uint8_t level_min, level_max;
