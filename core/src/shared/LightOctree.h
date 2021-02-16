@@ -385,7 +385,7 @@ public:
         is_periodic[IY] = pmesh->getPeriodic(IY);
         is_periodic[IZ] = pmesh->getPeriodic(IZ);
         std::cout << "LightOctree rehash ..." << std::endl;
-        init(pmesh, oct_data, oct_map, numOctants);
+        init(pmesh, oct_data, oct_map, numOctants, min_level, max_level);
     }
     //! @copydoc LightOctree_base::getNumOctants()
     KOKKOS_INLINE_FUNCTION uint32_t getNumOctants() const
@@ -644,9 +644,9 @@ public: // init() has to be public for KOKKOS_LAMBDA
     /**
      * Fetches data from pmesh and fill hashmap
      **/
-    void init(std::shared_ptr<AMRmesh> pmesh, oct_data_t& oct_data, oct_map_t& oct_map, uint32_t numOctants)
+    static void init(std::shared_ptr<AMRmesh> pmesh, oct_data_t& oct_data, oct_map_t& oct_map, uint32_t numOctants, uint8_t min_level, uint8_t max_level)
     {   
-        const uint32_t numOctants_tot =  pmesh->getNumOctants()+pmesh->getNumGhosts();
+        const uint32_t numOctants_tot = pmesh->getNumOctants()+pmesh->getNumGhosts();
         
         // Copy mesh data from PABLO tree to LightOctree
         {   
@@ -680,8 +680,8 @@ public: // init() has to be public for KOKKOS_LAMBDA
         }
 
         // Put octants into hashmap on device
-        Kokkos::parallel_for( "LightOctree_hashmap::rehash", 
-                              numOctants_tot,
+        Kokkos::parallel_for( "LightOctree_hashmap::hash",
+                              Kokkos::RangePolicy<>(0, numOctants_tot),
                               KOKKOS_LAMBDA(uint32_t ioct_local)
         {
             pos_t c;
