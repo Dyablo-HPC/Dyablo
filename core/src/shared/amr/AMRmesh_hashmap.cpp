@@ -333,127 +333,31 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
     return local_octs_coord_out;
 }
 
-} // namespace
+using morton_t = uint64_t;
 
-void AMRmesh_hashmap::adapt(bool dummy)
+morton_t shift_level( morton_t m, uint16_t from_level, uint16_t to_level  )
 {
-    std::cout << "---- Adapt ----" << std::endl;
-    std::cout << "Rank " << this->getRank() << ": octs before adapt " << this->getNumOctants() << std::endl;
-
-    std::shared_ptr<AMRmesh_hashmap> this_sptr(this, [](AMRmesh_hashmap*){});
-    LightOctree_hashmap lmesh(this_sptr, level_min, level_max);
-
-    {
-        oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, this->getNumOctants());
-        markers_device_t markers_device(markers.capacity());
-        Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
-        Kokkos::deep_copy(markers_device, markers);
-
-        bool modified = true;
-        while(modified)
-        {
-                adapt_clean(lmesh, local_octs_coord_device, markers_device);
-                modified = adapt_21balance_step(lmesh, local_octs_coord_device, markers_device);
-        }
-        adapt_clean(lmesh, local_octs_coord_device, markers_device);
-
-        markers.clear();
-        Kokkos::deep_copy(markers, markers_device);
-    }
-
-    oct_view_t new_octs = adapt_apply( local_octs_coord, markers, dim );
-
-    local_octs_coord = new_octs;    
-
-    std::cout << "Rank " << this->getRank() << ": octs after adapt " << this->getNumOctants() << std::endl;
-    std::cout << "---- End Adapt ----" << std::endl;
-
-    this->markers = markers_t(this->getNumOctants());
-
-    uint32_t nb_octs = this->getNumOctants();
-    MPI_Allreduce( &nb_octs, &total_octs_count, 1, MPI_UINT32_T, MPI::SUM, MPI_COMM_WORLD );
+    int16_t ldiff = to_level-from_level;
+    if(ldiff > 0)
+        return m << 3*ldiff;
+    else 
+        return m >> -3*ldiff;
 }
 
-void AMRmesh_hashmap::loadBalance(uint8_t level)
-{
-    using morton_t = uint64_t;
-
-    // LoadBalance does something only during initial load-scattering
-    if(!sequential_mesh)
-    {
-        std::cout << "WARNING : load balancing does nothing after first scattering" << std::endl; 
-        return;
-    }
-    sequential_mesh = false;
-
-    std::cout << "---- LoadBalance (distribute) ----" << std::endl;
-    std::cout << "Rank " << this->getRank() << ": octs before LoadBalance " << this->getNumOctants() << std::endl;
-    std::cout << "Rank " << this->getRank() << ": ghosts before LoadBalance " << this->getNumGhosts() << std::endl;
-
-    uint32_t mpi_rank = this->getRank();
-    uint32_t mpi_size = this->getNproc();
-
-    auto shift_level = []( morton_t m, uint16_t from_level, uint16_t to_level  )
-    {
-        int16_t ldiff = to_level-from_level;
-        if(ldiff > 0)
-            return m << 3*ldiff;
-        else 
-            return m >> -3*ldiff;
-    };
-
     // Compute morton at level_max;
-    uint8_t level_max = this->level_max;
-    auto get_morton_smaller = [level_max, &shift_level](uint16_t ix, uint16_t iy, uint16_t iz, uint16_t level)
-    {
-        morton_t morton = compute_morton_key( ix,iy,iz );
-        return shift_level(morton, level, level_max);
-    };
+morton_t get_morton_smaller(uint16_t ix, uint16_t iy, uint16_t iz, uint16_t level, uint16_t level_max)
+{
+    morton_t morton = compute_morton_key( ix,iy,iz );
+    return shift_level(morton, level, level_max);
+};
 
-    // TODO : mpi comm to get intervals when not scattering
-    std::vector<uint32_t> new_intervals(mpi_size+1);
-    for(uint32_t i=0; i<=mpi_size; i++)
-    {
-        uint32_t idx = (this->total_octs_count*i)/mpi_size ;
-        new_intervals[i] = idx;
-    }
-
-    std::vector<morton_t> morton_intervals(mpi_size+1);
-    if( getRank() == 0)
-    {
-        // TODO : compute morton_intervals when not scattering (+ keeping levels together )
-        for(uint32_t i=1; i<mpi_size; i++)
-        {
-            uint32_t idx = new_intervals[i];
-            uint16_t ix = local_octs_coord(IX, idx);
-            uint16_t iy = local_octs_coord(IY, idx);
-            uint16_t iz = local_octs_coord(IZ, idx);
-            uint16_t level = local_octs_coord(LEVEL, idx);
-            morton_intervals[i] = get_morton_smaller(ix,iy,iz,level);
-        }
-        morton_intervals[0] = 0;
-        morton_intervals[mpi_size] = std::numeric_limits<morton_t>::max();
-    }
-
-    MPI_Bcast( morton_intervals.data(), mpi_size+1, MPI_UINT64_T, 0, MPI_COMM_WORLD );
-
-    std::cout << "Rank " << this->getRank() << ": iOct interval [" << new_intervals[mpi_rank] << ", " << new_intervals[mpi_rank+1] << "[" << std::endl;
-    std::cout << "Rank " << this->getRank() << ": morton interval [" << morton_intervals[mpi_rank] << ", " << morton_intervals[mpi_rank+1] << "[" << std::endl;
-
-    // TODO send/recv octs data
-    std::vector<int> sendcounts(mpi_size), displs(mpi_size);
-    for(uint32_t rank=0; rank<mpi_size; rank++)
-    {
-        sendcounts[rank] = NUM_OCTS_COORDS * (new_intervals[rank+1]-new_intervals[rank]);
-        displs[rank] = NUM_OCTS_COORDS * new_intervals[rank];
-    }
-    uint32_t recv_count = new_intervals[mpi_rank+1]-new_intervals[mpi_rank];
-
-    oct_view_t local_octs_coords_old = this->local_octs_coord;
-    this->global_id_begin = new_intervals[mpi_rank];
-    this->local_octs_coord = oct_view_t("local_octs_coords", NUM_OCTS_COORDS, recv_count);
-    MPI_Scatterv( local_octs_coords_old.data(), sendcounts.data(), displs.data(), MPI_UINT16_T,
-                  this->local_octs_coord.data(), NUM_OCTS_COORDS * recv_count, MPI_UINT16_T, 0, MPI_COMM_WORLD);
+std::set< std::pair<int, uint32_t> > discover_ghosts(
+        const std::vector<morton_t>& morton_intervals,
+        const AMRmesh_hashmap::oct_view_t& local_octs_coord,
+        uint8_t level_max, uint8_t ndim, const std::array<bool,3>& periodic)
+{
+    uint32_t mpi_rank = hydroSimu::GlobalMpiSession::getRank();
+    uint32_t mpi_size = hydroSimu::GlobalMpiSession::getNProc();
 
     auto find_rank = [mpi_size, &morton_intervals](morton_t morton)
     {
@@ -473,17 +377,18 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
     // using morton_intervals. If same-size virtual neighbor is split between multiple MPI
     // ranks, current octant must be sent to each of these MPI ranks
     std::set< std::pair<int, uint32_t> > local_octants_to_send_set;
-    for( uint32_t iOct=0; iOct<this->getNumOctants(); iOct++ )
+    uint32_t nbOct_local = local_octs_coord.extent(1);
+    for( uint32_t iOct=0; iOct < nbOct_local; iOct++ )
     {
-        uint16_t ix = local_octs_coord(IX, iOct);
-        uint16_t iy = local_octs_coord(IY, iOct);
-        uint16_t iz = local_octs_coord(IZ, iOct);
-        uint16_t level = local_octs_coord(LEVEL, iOct);
+        uint16_t ix = local_octs_coord(octs_coord_id::IX, iOct);
+        uint16_t iy = local_octs_coord(octs_coord_id::IY, iOct);
+        uint16_t iz = local_octs_coord(octs_coord_id::IZ, iOct);
+        uint16_t level = local_octs_coord(octs_coord_id::LEVEL, iOct);
         uint16_t max_i = std::pow(2, level);
 
-        assert(find_rank(get_morton_smaller(ix,iy,iz,level)) == mpi_rank);
+        assert(find_rank(get_morton_smaller(ix,iy,iz,level,level_max)) == mpi_rank);
 
-        int8_t dz_max = this->getDim() == 2? 0:1;
+        int8_t dz_max = (ndim == 2)? 0:1;
         for( int16_t dz=-dz_max; dz<=dz_max; dz++ )
         for( int16_t dy=-1; dy<=1; dy++ )
         for( int16_t dx=-1; dx<=1; dx++ )
@@ -492,7 +397,7 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
            && (periodic[IY] || ( 0<=iy+dy && iy+dy<max_i ))
            && (periodic[IZ] || ( 0<=iz+dz && iz+dz<max_i )) )
         {
-            morton_t m_neighbor = get_morton_smaller((ix+dx)%max_i,(iy+dy)%max_i,(iz+dz)%max_i,level);
+            morton_t m_neighbor = get_morton_smaller((ix+dx)%max_i,(iy+dy)%max_i,(iz+dz)%max_i,level,level_max);
             // Find the first rank where morton_intervals[rank] >= m_neighbor
             uint32_t neighbor_rank = find_rank(m_neighbor);
 
@@ -531,6 +436,133 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
             }
         }
     }
+    return local_octants_to_send_set;
+}
+
+oct_view_t exchange_ghosts_octs(AMRmesh_hashmap& mesh, const oct_view_t& local_octs_coord)
+{
+    // TODO : avoid deep_copies
+    std::shared_ptr<AMRmesh_hashmap> this_ptr(&mesh, [](AMRmesh_hashmap*){});
+    muscl_block::GhostCommunicator_kokkos comm_ghosts(this_ptr);
+
+    oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, local_octs_coord.extent(1));
+    Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
+    oct_view_device_t ghost_octs_coord_device;
+
+    comm_ghosts.exchange_ghosts(local_octs_coord_device, ghost_octs_coord_device);
+    
+    oct_view_t ghost_octs_coord("ghost_octs_coord", ghost_octs_coord_device.layout());
+    Kokkos::deep_copy(ghost_octs_coord, ghost_octs_coord_device);
+
+    return ghost_octs_coord;
+}
+
+} // namespace
+
+void AMRmesh_hashmap::adapt(bool dummy)
+{
+    std::cout << "---- Adapt ----" << std::endl;
+    std::cout << "Rank " << this->getRank() << ": octs before adapt " << this->getNumOctants() << std::endl;
+
+    assert(this->sequential_mesh); // Cannot adapt() after distribution yet
+
+    std::shared_ptr<AMRmesh_hashmap> this_sptr(this, [](AMRmesh_hashmap*){});
+    LightOctree_hashmap lmesh(this_sptr, level_min, level_max);
+
+    {
+        oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, this->getNumOctants());
+        markers_device_t markers_device(markers.capacity());
+        Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
+        Kokkos::deep_copy(markers_device, markers);
+
+        bool modified = true;
+        while(modified)
+        {
+                adapt_clean(lmesh, local_octs_coord_device, markers_device);
+                modified = adapt_21balance_step(lmesh, local_octs_coord_device, markers_device);
+        }
+        adapt_clean(lmesh, local_octs_coord_device, markers_device);
+
+        markers.clear();
+        Kokkos::deep_copy(markers, markers_device);
+    }
+
+    oct_view_t new_octs = adapt_apply( local_octs_coord, markers, dim );
+
+    local_octs_coord = new_octs;    
+
+    std::cout << "Rank " << this->getRank() << ": octs after adapt " << this->getNumOctants() << std::endl;
+    std::cout << "---- End Adapt ----" << std::endl;
+
+    this->markers = markers_t(this->getNumOctants());
+
+    uint32_t nb_octs = this->getNumOctants();
+    MPI_Allreduce( &nb_octs, &total_octs_count, 1, MPI_UINT32_T, MPI::SUM, MPI_COMM_WORLD );
+}
+
+void AMRmesh_hashmap::loadBalance(uint8_t level)
+{
+    // LoadBalance does something only during initial load-scattering
+    if(!sequential_mesh)
+    {
+        std::cout << "WARNING : load balancing does nothing after first scattering" << std::endl; 
+        return;
+    }
+    sequential_mesh = false;
+
+    std::cout << "---- LoadBalance (distribute) ----" << std::endl;
+    std::cout << "Rank " << this->getRank() << ": octs before LoadBalance " << this->getNumOctants() << std::endl;
+    std::cout << "Rank " << this->getRank() << ": ghosts before LoadBalance " << this->getNumGhosts() << std::endl;
+
+    uint32_t mpi_rank = this->getRank();
+    uint32_t mpi_size = this->getNproc();
+
+    // TODO : mpi comm to get intervals when not scattering
+    std::vector<uint32_t> new_intervals(mpi_size+1);
+    for(uint32_t i=0; i<=mpi_size; i++)
+    {
+        uint32_t idx = (this->total_octs_count*i)/mpi_size ;
+        new_intervals[i] = idx;
+    }
+
+    std::vector<morton_t> morton_intervals(mpi_size+1);
+    if( getRank() == 0)
+    {
+        // TODO : compute morton_intervals when not scattering (+ keeping levels together )
+        for(uint32_t i=1; i<mpi_size; i++)
+        {
+            uint32_t idx = new_intervals[i];
+            uint16_t ix = local_octs_coord(IX, idx);
+            uint16_t iy = local_octs_coord(IY, idx);
+            uint16_t iz = local_octs_coord(IZ, idx);
+            uint16_t level = local_octs_coord(LEVEL, idx);
+            morton_intervals[i] = get_morton_smaller(ix,iy,iz,level,level_max);
+        }
+        morton_intervals[0] = 0;
+        morton_intervals[mpi_size] = std::numeric_limits<morton_t>::max();
+    }
+
+    MPI_Bcast( morton_intervals.data(), mpi_size+1, MPI_UINT64_T, 0, MPI_COMM_WORLD );
+
+    std::cout << "Rank " << this->getRank() << ": iOct interval [" << new_intervals[mpi_rank] << ", " << new_intervals[mpi_rank+1] << "[" << std::endl;
+    std::cout << "Rank " << this->getRank() << ": morton interval [" << morton_intervals[mpi_rank] << ", " << morton_intervals[mpi_rank+1] << "[" << std::endl;
+
+    // TODO send/recv octs data
+    std::vector<int> sendcounts(mpi_size), displs(mpi_size);
+    for(uint32_t rank=0; rank<mpi_size; rank++)
+    {
+        sendcounts[rank] = NUM_OCTS_COORDS * (new_intervals[rank+1]-new_intervals[rank]);
+        displs[rank] = NUM_OCTS_COORDS * new_intervals[rank];
+    }
+    uint32_t recv_count = new_intervals[mpi_rank+1]-new_intervals[mpi_rank];
+
+    oct_view_t local_octs_coords_old = this->local_octs_coord;
+    this->global_id_begin = new_intervals[mpi_rank];
+    this->local_octs_coord = oct_view_t("local_octs_coords", NUM_OCTS_COORDS, recv_count);
+    MPI_Scatterv( local_octs_coords_old.data(), sendcounts.data(), displs.data(), MPI_UINT16_T,
+                  this->local_octs_coord.data(), NUM_OCTS_COORDS * recv_count, MPI_UINT16_T, 0, MPI_COMM_WORLD);
+
+    std::set< std::pair<int, uint32_t> > local_octants_to_send_set = discover_ghosts(morton_intervals, local_octs_coord, level_max, dim, periodic);
 
     local_octants_to_send.clear();
     for( const auto& p : local_octants_to_send_set )
@@ -538,20 +570,7 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
         local_octants_to_send[p.first].push_back(p.second);
     }
 
-    {
-        // TODO : avoid deep_copies
-        std::shared_ptr<AMRmesh_hashmap> this_ptr(this, [](AMRmesh_hashmap*){});
-        muscl_block::GhostCommunicator_kokkos comm_ghosts(this_ptr);
-
-        oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, this->getNumOctants());
-        Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
-        oct_view_device_t ghost_octs_coord_device;
-
-        comm_ghosts.exchange_ghosts(local_octs_coord_device, ghost_octs_coord_device);
-        
-        this->ghost_octs_coord = oct_view_t("ghost_octs_coord", ghost_octs_coord_device.layout());
-        Kokkos::deep_copy(ghost_octs_coord, ghost_octs_coord_device);
-    }
+    this->ghost_octs_coord = exchange_ghosts_octs( *this, local_octs_coord );
     std::cout << "Rank " << this->getRank() << ": octs after loadbalance " << this->getNumOctants() << std::endl;
     std::cout << "Rank " << this->getRank() << ": ghosts after loadbalance " << this->getNumGhosts() << std::endl;
     std::cout << "---- End LoadBalance----" << std::endl;    
