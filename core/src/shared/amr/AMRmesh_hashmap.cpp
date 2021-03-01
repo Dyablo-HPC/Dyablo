@@ -393,12 +393,21 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
     uint32_t mpi_rank = this->getRank();
     uint32_t mpi_size = this->getNproc();
 
+    auto shift_level = []( morton_t m, uint16_t from_level, uint16_t to_level  )
+    {
+        int16_t ldiff = to_level-from_level;
+        if(ldiff > 0)
+            return m << 3*ldiff;
+        else 
+            return m >> -3*ldiff;
+    };
+
     // Compute morton at level_max;
     uint8_t level_max = this->level_max;
-    auto get_morton_smaller = [level_max](uint16_t ix, uint16_t iy, uint16_t iz, uint16_t level)
+    auto get_morton_smaller = [level_max, &shift_level](uint16_t ix, uint16_t iy, uint16_t iz, uint16_t level)
     {
         morton_t morton = compute_morton_key( ix,iy,iz );
-        return morton << 3*(level_max-level);
+        return shift_level(morton, level, level_max);
     };
 
     // TODO : mpi comm to get intervals when not scattering
@@ -472,6 +481,8 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
         uint16_t level = local_octs_coord(LEVEL, iOct);
         uint16_t max_i = std::pow(2, level);
 
+        assert(find_rank(get_morton_smaller(ix,iy,iz,level)) == mpi_rank);
+
         int8_t dz_max = this->getDim() == 2? 0:1;
         for( int16_t dz=-dz_max; dz<=dz_max; dz++ )
         for( int16_t dy=-1; dy<=1; dy++ )
@@ -487,7 +498,8 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
 
             // Verify that the whole same-size virtual neighbor is owned by neighbor_rank
             // i.e : last suboctant of same-size neighbor is owned by the same MPI
-            morton_t m_next = ((m_neighbor >> 3*level)+1) << level;
+            morton_t m_next = shift_level(m_neighbor, level_max, level) + 1;
+                     m_next = shift_level(m_next, level, level_max);
             if( level<level_max && m_next > morton_intervals[neighbor_rank+1] )
             {// Neighbors are owned by only one MPI
                 if(neighbor_rank != mpi_rank)
@@ -507,9 +519,9 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
                     and ( (dy == 0) or (dy==-1 && sy==1) or (dy==1 && sy==0) )
                     and ( (dz == 0) or (dz==-1 && sz==1) or (dz==1 && sz==0) ) )
                     {
-                        morton_t m_suboctant = ( (m_neighbor >> 3*(level-1))               // morton of first suboct
-                                                + (sz << IZ) + (sy << IY) + (sx << IX) )  // suboct coordinates
-                                                << 3*(level-1);                            // at level_max
+                        morton_t m_suboctant = shift_level(m_neighbor, level_max, level+1); // Morton of first suboctant at level+1;
+                        m_suboctant += (sz << IZ) + (sy << IY) + (sx << IX);                // Add current suboctant coordinates
+                        m_suboctant = shift_level(m_suboctant, level+1, level_max);         // get morton of suboctant at level_max
 
                         uint32_t neighbor_rank = find_rank(m_suboctant);
                         if(neighbor_rank != mpi_rank)
