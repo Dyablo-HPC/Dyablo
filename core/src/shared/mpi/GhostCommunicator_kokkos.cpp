@@ -133,6 +133,7 @@ namespace{
   template<> MPI_Datatype get_MPI_Datatype<double>() {return MPI_DOUBLE;}
   //template<> MPI_Datatype get_MPI_Datatype<float>() {return MPI_FLOAT;}
   template<> MPI_Datatype get_MPI_Datatype<unsigned short>() {return MPI_UNSIGNED_SHORT;}
+  template<> MPI_Datatype get_MPI_Datatype<int>() {return MPI_INT;}
 } // namespace
 
 template< typename DataArray_t >
@@ -141,7 +142,6 @@ void GhostCommunicator_kokkos::exchange_ghosts_aux( const DataArray_t& U, DataAr
   static_assert( std::is_same<typename DataArray_t::array_layout, Kokkos::LayoutLeft>::value, 
                  "This implementation of GhostCommunicator_kokkos only supports Kokkos::LayoutLeft views" );
 
-  int mpi_rank = hydroSimu::GlobalMpiSession::getRank();
   int nb_proc = hydroSimu::GlobalMpiSession::getNProc();
   uint32_t nbGhostsSend = send_iOcts.size();
   
@@ -241,6 +241,11 @@ void GhostCommunicator_kokkos::exchange_ghosts(const DataArrayBlock& U, DataArra
 }
 
 void GhostCommunicator_kokkos::exchange_ghosts(const Kokkos::View<uint16_t**, Kokkos::LayoutLeft>& U, Kokkos::View<uint16_t**, Kokkos::LayoutLeft>& Ughost) const
+{
+  exchange_ghosts_aux(U, Ughost);
+}
+
+void GhostCommunicator_kokkos::exchange_ghosts(const Kokkos::View<int*, Kokkos::LayoutLeft>& U, Kokkos::View<int*, Kokkos::LayoutLeft>& Ughost) const
 {
   exchange_ghosts_aux(U, Ughost);
 }

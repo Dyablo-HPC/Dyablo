@@ -2,6 +2,7 @@
 
 #include "shared/LightOctree.h"
 #include "shared/morton_utils.h"
+//#include "utils/io/AMRMesh_output_vtk.h"
 
 #include "shared/mpi/GhostCommunicator.h"
 
@@ -26,6 +27,8 @@ AMRmesh_hashmap::AMRmesh_hashmap( int dim, int balance_codim, const std::array<b
 
 void AMRmesh_hashmap::adaptGlobalRefine()
 {
+    assert( this->sequential_mesh ); //No global refine after scattering
+
     uint32_t nb_subocts = std::pow(2, dim);
     uint32_t new_octs_count = this->getNumOctants()*nb_subocts;
     oct_view_t new_octs("local_octs_coord",  NUM_OCTS_COORDS, new_octs_count);
@@ -76,24 +79,63 @@ using oct_view_device_t = AMRmesh_hashmap::oct_view_device_t;
 using octs_coord_id = AMRmesh_hashmap::octs_coord_id;
 using markers_t = AMRmesh_hashmap::markers_t;
 using markers_device_t = AMRmesh_hashmap::markers_device_t;
+using OctantIndex = LightOctree_base::OctantIndex;
 
-/// Check il all siblings are marked for coarsening
+Kokkos::Array<uint16_t, 3> oct_getpos(  const oct_view_device_t& local_octs_coord, 
+                                        const oct_view_device_t& ghost_octs_coord,
+                                        const OctantIndex& iOct)
+{
+    Kokkos::Array<uint16_t, 3> pos;
+    if(iOct.isGhost)
+    {
+        pos[IX] = ghost_octs_coord(octs_coord_id::IX, iOct.iOct);
+        pos[IY] = ghost_octs_coord(octs_coord_id::IY, iOct.iOct);
+        pos[IZ] = ghost_octs_coord(octs_coord_id::IZ, iOct.iOct);
+    }
+    else
+    {
+        pos[IX] = local_octs_coord(octs_coord_id::IX, iOct.iOct);
+        pos[IY] = local_octs_coord(octs_coord_id::IY, iOct.iOct);
+        pos[IZ] = local_octs_coord(octs_coord_id::IZ, iOct.iOct);
+    }
+    return pos;
+}
+
+uint16_t oct_getlevel(  const oct_view_device_t& local_octs_coord, 
+                        const oct_view_device_t& ghost_octs_coord,
+                        const OctantIndex& iOct)
+{
+    if(iOct.isGhost)
+    {
+        return ghost_octs_coord(octs_coord_id::LEVEL, iOct.iOct);
+    }
+    else
+    {
+        return local_octs_coord(octs_coord_id::LEVEL, iOct.iOct);
+    }
+}
+
+/// Check if all siblings are marked for coarsening
+/// iOct Cannot be a ghost : we may not have all the siblings
 KOKKOS_INLINE_FUNCTION
 bool is_full_coarsening(const LightOctree_hashmap& lmesh, 
                         const oct_view_device_t& local_octs_coord, 
+                        const oct_view_device_t& ghost_octs_coord, 
                         const markers_device_t& markers,
-                        uint32_t iOct)
+                        const OctantIndex& iOct)
 {
+    assert(!iOct.isGhost); //Cannot be a ghost : we may not have all the siblings
+
+    uint32_t nbOcts = lmesh.getNumOctants();
     //Position in parent octant
-    uint16_t ix = local_octs_coord(octs_coord_id::IX, iOct);
-    uint16_t iy = local_octs_coord(octs_coord_id::IY, iOct);
-    uint16_t iz = local_octs_coord(octs_coord_id::IZ, iOct);
-    uint16_t level = local_octs_coord(octs_coord_id::LEVEL, iOct);
+    auto pos = oct_getpos(local_octs_coord, ghost_octs_coord, iOct);
+    uint16_t level = oct_getlevel(local_octs_coord, ghost_octs_coord, iOct);
+    
     uint16_t target_level = level-1;
 
-    int sx = (ix%2==0)?1:-1;
-    int sy = (iy%2==0)?1:-1;
-    int sz = (iz%2==0)?1:-1;
+    int sx = (pos[IX]%2==0)?1:-1;
+    int sy = (pos[IY]%2==0)?1:-1;
+    int sz = (pos[IZ]%2==0)?1:-1;
 
     int8_t ndim = lmesh.getNdim();
 
@@ -103,12 +145,11 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
             {
                 if( x!=0 || y!=0 || z!=0 )
                 {
-                    auto ns = lmesh.findNeighbors({iOct,false},{(int8_t)(sx*x),(int8_t)(sy*y),(int8_t)(sz*z)});
+                    auto ns = lmesh.findNeighbors(iOct,{(int8_t)(sx*x),(int8_t)(sy*y),(int8_t)(sz*z)});
                     assert(ns.size()>0);
-                    uint32_t iOct_other = ns[0].iOct;
-                    
-                    uint16_t target_level_n = local_octs_coord(octs_coord_id::LEVEL, iOct_other);
-                    uint32_t im = markers.find(iOct_other);
+                    const OctantIndex& iOct_other = ns[0];
+                    uint16_t target_level_n = oct_getlevel(local_octs_coord, ghost_octs_coord, iOct_other);;
+                    uint32_t im = markers.find(OctantIndex::OctantIndex_to_iOctLocal(iOct_other, nbOcts));
                     if( markers.valid_at(im) )
                         target_level_n += markers.value_at(im);
                     
@@ -121,22 +162,29 @@ bool is_full_coarsening(const LightOctree_hashmap& lmesh,
 /// Clean markers, remove octants that are only partially coarsened from markers list
 void adapt_clean(   const LightOctree_hashmap& lmesh, 
                     const oct_view_device_t& local_octs_coord, 
+                    const oct_view_device_t& ghost_octs_coord, 
                     markers_device_t& markers )
 {
-    markers_device_t markers_out(lmesh.getNumOctants());
+    uint32_t numOcts = local_octs_coord.extent(1);
+    uint32_t numGhosts = ghost_octs_coord.extent(1);
+    markers_device_t markers_out(numOcts+numGhosts);
     
     Kokkos::parallel_for( "adapt::clean", markers.capacity(),
                             KOKKOS_LAMBDA(uint32_t idx)
     {
         if(!markers.valid_at(idx)) return;
 
-        uint32_t iOct = markers.key_at(idx);
+        uint32_t iOct_local = markers.key_at(idx);
+        OctantIndex iOct = OctantIndex::iOctLocal_to_OctantIndex( iOct_local, numOcts)  ;
+
+        if(iOct.isGhost) return; // Don't modify ghosts
+
         int marker = markers.value_at(idx);
         assert( marker==-1 || marker==1 );
         // Remove partial octants coarsening        
-        if(marker==1 ||  ( marker==-1 && is_full_coarsening(lmesh, local_octs_coord, markers, iOct)))
+        if(marker==1 ||  ( marker==-1 && is_full_coarsening(lmesh, local_octs_coord, ghost_octs_coord, markers, iOct)))
         { 
-            auto res = markers_out.insert(iOct, marker);
+            auto res = markers_out.insert(iOct_local, marker);
             assert(res.success());
         }
     });
@@ -148,11 +196,16 @@ void adapt_clean(   const LightOctree_hashmap& lmesh,
 KOKKOS_INLINE_FUNCTION
 bool need_refine_to_balance(const LightOctree_hashmap& lmesh, 
                         const oct_view_device_t& local_octs_coord, 
+                        const oct_view_device_t& ghost_octs_coord, 
                         const markers_device_t& markers,
-                        uint32_t iOct)
+                        const OctantIndex& iOct)
 {
-    uint16_t new_level = local_octs_coord(octs_coord_id::LEVEL, iOct);
-    uint32_t idm = markers.find(iOct);
+    assert(!iOct.isGhost);
+
+    uint32_t nbOcts = lmesh.getNumOctants();
+
+    uint16_t new_level = oct_getlevel(local_octs_coord, ghost_octs_coord, iOct);
+    uint32_t idm = markers.find(OctantIndex::OctantIndex_to_iOctLocal(iOct, nbOcts));
     if( markers.valid_at(idm) )
         new_level += markers.value_at(idm);
 
@@ -164,12 +217,12 @@ bool need_refine_to_balance(const LightOctree_hashmap& lmesh,
                 if( nx!=0 || ny!=0 || nz!=0 )
                 {
                     LightOctree_base::NeighborList neighbors = 
-                        lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
+                        lmesh.findNeighbors(iOct, {nx,ny,nz});
                     for(uint32_t n=0; n<neighbors.size(); n++)
                     {
-                        uint32_t iOct_neighbor = neighbors[n].iOct;
-                        uint16_t new_level_neighbor = local_octs_coord(octs_coord_id::LEVEL, iOct_neighbor);
-                        uint32_t idmn = markers.find(iOct_neighbor);
+                        const OctantIndex& iOct_neighbor = neighbors[n];
+                        uint16_t new_level_neighbor = oct_getlevel(local_octs_coord, ghost_octs_coord, iOct_neighbor);
+                        uint32_t idmn = markers.find(OctantIndex::OctantIndex_to_iOctLocal(iOct_neighbor, nbOcts));
                         if( markers.valid_at(idmn) )
                             new_level_neighbor += markers.value_at(idmn);
 
@@ -186,6 +239,7 @@ bool need_refine_to_balance(const LightOctree_hashmap& lmesh,
 /// Iterate over all octants and modify markers when not verifying 2:1
 bool adapt_21balance_step(  const LightOctree_hashmap& lmesh, 
                             const oct_view_device_t& local_octs_coord, 
+                            const oct_view_device_t& ghost_octs_coord, 
                             markers_device_t& markers)
 {
     uint32_t nbOcts = lmesh.getNumOctants();
@@ -193,19 +247,20 @@ bool adapt_21balance_step(  const LightOctree_hashmap& lmesh,
 
     int modified = 0;
     Kokkos::parallel_reduce( "adapt::2:1step", nbOcts,
-                          KOKKOS_LAMBDA(uint32_t iOct, int& modified_local)
+                          KOKKOS_LAMBDA(uint32_t iOct_local, int& modified_local)
     {
         //Get current marker
         int marker;
         {
-            uint32_t idm = markers.find(iOct);        
+            uint32_t idm = markers.find(iOct_local);        
             if( markers.valid_at(idm) )
                 marker = markers.value_at(idm);
             else
                 marker = 0;
         }
         
-        if( need_refine_to_balance(lmesh, local_octs_coord, markers, iOct) )
+        OctantIndex iOct = OctantIndex::iOctLocal_to_OctantIndex(iOct_local, nbOcts);
+        if( need_refine_to_balance(lmesh, local_octs_coord, ghost_octs_coord, markers, iOct) )
         {
             modified_local++;
             marker++;
@@ -214,7 +269,7 @@ bool adapt_21balance_step(  const LightOctree_hashmap& lmesh,
         }
 
         if(marker != 0)
-            markers_out.insert(iOct, marker);
+            markers_out.insert(iOct_local, marker);
         
     }, Kokkos::Sum<int>(modified));
 
@@ -227,23 +282,23 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
                         const markers_t& markers, uint8_t ndim )
 {
     int n_refine = (ndim==2) ? 4 : 8;
-
+    uint32_t old_size = local_octs_coord.extent(1);
     uint32_t count_refine=0, count_coarsen=0;
     Kokkos::parallel_reduce( "adapt::count_markers+", 
                              Kokkos::RangePolicy<Kokkos::OpenMP>(0, markers.capacity()),
                              KOKKOS_LAMBDA(uint32_t im, uint32_t& count_local)
     {
-        if( markers.valid_at(im) && markers.value_at(im)==1 )
+        if( markers.valid_at(im) && markers.value_at(im)==1 && markers.key_at(im)<old_size )
             count_local++;
     }, count_refine);
     Kokkos::parallel_reduce( "adapt::count_markers-",  
                              Kokkos::RangePolicy<Kokkos::OpenMP>(0, markers.capacity()),
                              KOKKOS_LAMBDA(uint32_t im, uint32_t& count_local)
     {
-        if( markers.valid_at(im) && markers.value_at(im)==-1 )
+        if( markers.valid_at(im) && markers.value_at(im)==-1 && markers.key_at(im)<old_size )
             count_local++;
     }, count_coarsen);
-    uint32_t old_size = local_octs_coord.extent(1);
+    
 
     uint32_t new_size = (old_size - count_refine - count_coarsen) + n_refine * count_refine + count_coarsen/n_refine;
 
@@ -262,6 +317,7 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
             else
                 marker = 0;
         }
+
         //Compute number of new octants for current old octant
         uint32_t n_new_octants;
         {
@@ -328,6 +384,7 @@ oct_view_t adapt_apply( const oct_view_t& local_octs_coord,
         }
 
         iOct_new += n_new_octants;
+        assert(iOct_new <= new_size);
     });
 
     return local_octs_coord_out;
@@ -397,7 +454,7 @@ std::set< std::pair<int, uint32_t> > discover_ghosts(
            && (periodic[IY] || ( 0<=iy+dy && iy+dy<max_i ))
            && (periodic[IZ] || ( 0<=iz+dz && iz+dz<max_i )) )
         {
-            morton_t m_neighbor = get_morton_smaller((ix+dx)%max_i,(iy+dy)%max_i,(iz+dz)%max_i,level,level_max);
+            morton_t m_neighbor = get_morton_smaller((ix+dx+max_i)%max_i,(iy+dy+max_i)%max_i,(iz+dz+max_i)%max_i,level,level_max);
             // Find the first rank where morton_intervals[rank] >= m_neighbor
             uint32_t neighbor_rank = find_rank(m_neighbor);
 
@@ -457,6 +514,54 @@ oct_view_t exchange_ghosts_octs(AMRmesh_hashmap& mesh, const oct_view_t& local_o
     return ghost_octs_coord;
 }
 
+/// Modifies update distant octants markers in `markers`
+void exchange_markers(AMRmesh_hashmap& mesh, AMRmesh_hashmap::markers_device_t& markers)
+{
+    std::shared_ptr<AMRmesh_hashmap> this_ptr(&mesh, [](AMRmesh_hashmap*){});
+    muscl_block::GhostCommunicator_kokkos comm_ghosts(this_ptr);
+
+    uint32_t nbOcts = mesh.getNumOctants();
+    uint32_t nbGhosts = mesh.getNumGhosts();
+
+    Kokkos::View<int*, Kokkos::LayoutLeft> ghost_markers("ghost_markers", 0);
+    {
+        // TODO : either use local_markers to store markers all the time or avoid allocating a view of size mesh.getNumOctants() (avoid the copy)
+        AMRmesh_hashmap::markers_device_t markers_new(nbOcts+nbGhosts);
+        Kokkos::View<int*, Kokkos::LayoutLeft> local_markers("local_markers", nbOcts);
+        // Copy local markers
+        Kokkos::parallel_for( "copy markers", markers.capacity(),
+                            KOKKOS_LAMBDA(uint32_t i)
+        {
+            if( markers.valid_at(i) && markers.key_at(i) < nbOcts )
+            {
+                local_markers[markers.key_at(i)] = markers.value_at(i);
+                markers_new.insert( markers.key_at(i), markers.value_at(i) );
+            }
+        });
+        comm_ghosts.exchange_ghosts(local_markers, ghost_markers);
+
+        markers = markers_new;
+    }   
+
+    uint32_t ghosts_iOct_begin = mesh.getNumOctants();
+    Kokkos::parallel_for( "copy back markers", ghost_markers.size(),
+                          KOKKOS_LAMBDA(uint32_t i)
+    {
+        if( ghost_markers(i) !=0 )
+        {
+            uint32_t iOct = i+ghosts_iOct_begin;
+            int marker = ghost_markers(i);
+
+            uint32_t it = markers.find(iOct);
+            if( markers.valid_at(it) )
+                markers.value_at(it) = marker;
+            else
+                markers.insert(iOct, marker);
+        }
+    });
+}
+
+
 } // namespace
 
 void AMRmesh_hashmap::adapt(bool dummy)
@@ -464,24 +569,46 @@ void AMRmesh_hashmap::adapt(bool dummy)
     std::cout << "---- Adapt ----" << std::endl;
     std::cout << "Rank " << this->getRank() << ": octs before adapt " << this->getNumOctants() << std::endl;
 
-    assert(this->sequential_mesh); // Cannot adapt() after distribution yet
+    uint32_t mpi_rank = hydroSimu::GlobalMpiSession::getRank();
+    uint32_t mpi_size = hydroSimu::GlobalMpiSession::getNProc();
 
     std::shared_ptr<AMRmesh_hashmap> this_sptr(this, [](AMRmesh_hashmap*){});
     LightOctree_hashmap lmesh(this_sptr, level_min, level_max);
-
+    
     {
-        oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, this->getNumOctants());
-        markers_device_t markers_device(markers.capacity());
+        oct_view_device_t local_octs_coord_device("local_octs_coord_device", local_octs_coord.layout());
+        oct_view_device_t ghost_octs_coord_device("ghost_octs_coord_device", ghost_octs_coord.layout());
+        markers_device_t markers_device(markers.capacity()+this->getNumGhosts());
         Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
+        Kokkos::deep_copy(ghost_octs_coord_device, ghost_octs_coord);
         Kokkos::deep_copy(markers_device, markers);
 
-        bool modified = true;
-        while(modified)
+        // Iterate until all processes are 2:1 balanced with up to date ghost markers
+        bool modified_global = true;
+        while(modified_global)
         {
-                adapt_clean(lmesh, local_octs_coord_device, markers_device);
-                modified = adapt_21balance_step(lmesh, local_octs_coord_device, markers_device);
+            // Clean partially coarsened octants and update ghost markers
+            adapt_clean(lmesh, local_octs_coord_device, ghost_octs_coord_device, markers_device);
+            exchange_markers(*this, markers_device);
+
+            // Iterate until local mesh (+ 1 layer of ghosts) is 2:1 balanced
+            bool modified_local = false; // if local process had to make a modification
+            for(bool modified_iter=true; modified_iter;)
+            {
+                // increment markers in every cell (including ghosts) where 2:1 criterion is not respected
+                modified_iter = adapt_21balance_step(lmesh, local_octs_coord_device, ghost_octs_coord_device, markers_device);
+                if( modified_iter ) 
+                {
+                    adapt_clean(lmesh, local_octs_coord_device, ghost_octs_coord_device, markers_device);
+                    modified_local = true;
+                }
+            }            
+
+            // modified_global = true if at least one MPI had to make a modification since last exchange_markers()
+            MPI_Allreduce(&modified_local, &modified_global, 1, MPI_CXX_BOOL, MPI_LOR, MPI_COMM_WORLD);
         }
-        adapt_clean(lmesh, local_octs_coord_device, markers_device);
+
+        adapt_clean(lmesh, local_octs_coord_device, ghost_octs_coord_device, markers_device);
 
         markers.clear();
         Kokkos::deep_copy(markers, markers_device);
@@ -491,13 +618,68 @@ void AMRmesh_hashmap::adapt(bool dummy)
 
     local_octs_coord = new_octs;    
 
-    std::cout << "Rank " << this->getRank() << ": octs after adapt " << this->getNumOctants() << std::endl;
-    std::cout << "---- End Adapt ----" << std::endl;
 
     this->markers = markers_t(this->getNumOctants());
 
     uint32_t nb_octs = this->getNumOctants();
     MPI_Allreduce( &nb_octs, &total_octs_count, 1, MPI_UINT32_T, MPI::SUM, MPI_COMM_WORLD );
+
+    // Update ghosts metadata
+    // TODO : use markers to build new ghost list instead of complete reconstruction
+    {
+        // Compute morton intervals to discover ghosts
+        // Each process writes morton of first octant then communicate
+        std::vector<morton_t> morton_intervals(mpi_size+1);
+        if(this->sequential_mesh)
+        {
+            morton_intervals = std::vector<morton_t> (mpi_size+1, std::numeric_limits<morton_t>::max());
+            morton_intervals[0] = 0;
+        }
+        else
+        {
+            assert( getNumOctants() > 0 ); // Cannot adapt() with an empty local mesh after initial scatter
+            uint32_t idx = 0;
+            uint16_t ix = local_octs_coord(IX, idx);
+            uint16_t iy = local_octs_coord(IY, idx);
+            uint16_t iz = local_octs_coord(IZ, idx);
+            uint16_t level = local_octs_coord(LEVEL, idx);
+            morton_intervals[mpi_rank] = get_morton_smaller(ix,iy,iz,level,level_max); 
+            MPI_Allgather(MPI_IN_PLACE, 1, MPI_UINT64_T, morton_intervals.data(), 1, MPI_UINT64_T, MPI_COMM_WORLD); 
+            morton_intervals[mpi_size] = std::numeric_limits<morton_t>::max(); 
+        }
+        
+        
+        
+        // Discover ghosts
+        std::set< std::pair<int, uint32_t> > local_octants_to_send_set = discover_ghosts(morton_intervals, local_octs_coord, level_max, dim, periodic);
+        
+        local_octants_to_send.clear();
+        for( const auto& p : local_octants_to_send_set )
+        {
+            local_octants_to_send[p.first].push_back(p.second);
+        }
+
+        // Communicate ghosts
+        this->ghost_octs_coord = exchange_ghosts_octs( *this, local_octs_coord );
+    }
+
+    // Update global index begin
+    {
+        std::vector<uint32_t> sizes(mpi_size);
+        sizes[mpi_rank] = this->getNumOctants();
+        MPI_Allgather(MPI_IN_PLACE, 1, MPI_UINT32_T, sizes.data(), 1, MPI_UINT32_T, MPI_COMM_WORLD); 
+        this->global_id_begin = std::accumulate(&sizes[0], &sizes[mpi_rank], 0);
+    }
+
+    // {
+    //     static int iter;        
+    //     debug::output_vtk(std::string("after_adapt_iter")+std::to_string(iter), *this);
+    //     iter++;
+    // }
+
+    std::cout << "Rank " << this->getRank() << ": octs after adapt " << this->getNumOctants() << std::endl;
+    std::cout << "Rank " << this->getRank() << ": ghosts after adapt " << this->getNumGhosts() << std::endl;
+    std::cout << "---- End Adapt ----" << std::endl;
 }
 
 void AMRmesh_hashmap::loadBalance(uint8_t level)
@@ -571,6 +753,14 @@ void AMRmesh_hashmap::loadBalance(uint8_t level)
     }
 
     this->ghost_octs_coord = exchange_ghosts_octs( *this, local_octs_coord );
+    markers = markers_t(this->getNumOctants());
+
+    // {
+    //     static int iter;        
+    //     debug::output_vtk(std::string("after_loadbalance_iter")+std::to_string(iter), *this);
+    //     iter++;
+    // }
+
     std::cout << "Rank " << this->getRank() << ": octs after loadbalance " << this->getNumOctants() << std::endl;
     std::cout << "Rank " << this->getRank() << ": ghosts after loadbalance " << this->getNumGhosts() << std::endl;
     std::cout << "---- End LoadBalance----" << std::endl;    
