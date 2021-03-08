@@ -697,7 +697,7 @@ void AMRmesh_hashmap::adapt(bool dummy)
 
 std::map<int, std::vector<uint32_t>> AMRmesh_hashmap::loadBalance(uint8_t level)
 {
-    std::cout << "---- LoadBalance (distribute) ----" << std::endl;
+    std::cout << "---- LoadBalance ----" << std::endl;
     std::cout << "Rank " << this->getRank() << ": octs before LoadBalance " << this->getNumOctants() << std::endl;
     std::cout << "Rank " << this->getRank() << ": ghosts before LoadBalance " << this->getNumGhosts() << std::endl;
 
@@ -865,6 +865,8 @@ std::map<int, std::vector<uint32_t>> AMRmesh_hashmap::loadBalance(uint8_t level)
     std::cout << "Rank " << this->getRank() << ": octs after loadbalance " << this->getNumOctants() << std::endl;
     std::cout << "Rank " << this->getRank() << ": ghosts after loadbalance " << this->getNumGhosts() << std::endl;
     std::cout << "---- End LoadBalance----" << std::endl;
+
+    assert(this->getNumOctants() > 0); // Process cannot be empty
 
     return loadbalance_to_send;
 }

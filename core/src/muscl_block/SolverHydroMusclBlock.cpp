@@ -899,7 +899,7 @@ void SolverHydroMusclBlock::load_balance_userdata()
    * Preserve the family compact up to 4 levels over the max deep reached
    * in the octree. */
   {
-    uint8_t levels = 4;
+    uint8_t levels = 3;
 
     amr_mesh->loadBalance_userdata(levels, U);
 
