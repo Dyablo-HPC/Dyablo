@@ -276,7 +276,7 @@ template< typename DataArray_t >
 void GhostCommunicator_kokkos::exchange_ghosts_aux( const DataArray_t& U, DataArray_t& Ughost) const
 { 
 #ifdef MPI_IS_CUDA_AWARE    
-  using MPIBuffer = typename DataArray_t;
+  using MPIBuffer = DataArray_t;
 #else
   using MPIBuffer = typename DataArray_t::HostMirror;
 #endif
