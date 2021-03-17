@@ -85,11 +85,8 @@ SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
    * That's why we didn't use create_mirror_view to initialize Uhost.
    */
 
-  // minimal number of cells only used for initial memory allocation
   // afterwards memory resizing will append
-  uint64_t nbOcts = 1<<params.level_min;
-  
-  nbOcts = params.dimType == TWO_D ? nbOcts * nbOcts :  nbOcts * nbOcts * nbOcts;
+  uint64_t nbOcts = 1;
 
   /*
    * setup parameters related to block AMR
