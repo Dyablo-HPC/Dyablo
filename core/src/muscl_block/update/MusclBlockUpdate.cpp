@@ -1,13 +1,9 @@
-#include "muscl_block/update/MusclBlockUpdate.h"
+#include "MusclBlockUpdate.h"
 
 #include "muscl_block/utils_block.h"
-#include "muscl_block/CopyInnerBlockCellData.h"
-#include "muscl_block/CopyGhostBlockCellData.h"
-#include "muscl_block/ConvertToPrimitivesHydroFunctor.h"
-
 #include "utils/monitoring/Timers.h"
 
-#include "muscl_block/update/MusclBlockGodunovUpdateFunctor.h"
+#include "muscl_block/foreach_cell/AMRBlockForeachCell.h"
 
 namespace dyablo { 
 namespace muscl_block {
@@ -17,8 +13,7 @@ struct MusclBlockUpdate::Data{
   const HydroParams& params;  
   const LightOctree& lmesh;
   const id2index_t& fm;
-
-  uint32_t nbOctsPerGroup;  
+ 
   uint32_t bx, by, bz;    
   
   Timers& timers;  
@@ -29,7 +24,6 @@ MusclBlockUpdate::MusclBlockUpdate(
   const HydroParams& params, 
   const LightOctree& lmesh,
   const id2index_t& fm,
-  uint32_t nbOctsPerGroup,
   uint32_t bx, uint32_t by, uint32_t bz,
   Timers& timers )
  : pdata(new Data
@@ -37,7 +31,6 @@ MusclBlockUpdate::MusclBlockUpdate(
     params, 
     lmesh, 
     fm,
-    nbOctsPerGroup,
     bx, by, bz,
     timers})
 {}
@@ -45,9 +38,14 @@ MusclBlockUpdate::MusclBlockUpdate(
 MusclBlockUpdate::~MusclBlockUpdate()
 {}
 
-void MusclBlockUpdate::update(DataArrayBlock U, DataArrayBlock Ughost,
-                                     DataArrayBlock Uout, 
-                                     real_t dt)
+namespace{
+
+};
+
+void MusclBlockUpdate::update(
+    DataArrayBlock U_, DataArrayBlock Ughost_,
+    DataArrayBlock Uout_, 
+    real_t dt)
 {
   
   const ConfigMap& configMap = pdata->configMap;
@@ -55,88 +53,109 @@ void MusclBlockUpdate::update(DataArrayBlock U, DataArrayBlock Ughost,
   const LightOctree& lmesh = pdata->lmesh;
   const id2index_t& fm = pdata->fm;
 
-  uint32_t nbOctsPerGroup = pdata->nbOctsPerGroup;  
   uint32_t bx = pdata->bx, by = pdata->by, bz = pdata->bz;  
   Timers& timers = pdata->timers; 
 
-  uint32_t ghostWidth = 2;
+  using ForeachCell = AMRBlockForeachCell;
+  using PatchArray = typename AMRBlockForeachCell::CellArray;
+  using CellIndex = typename AMRBlockForeachCell::CellIndex;
 
-  uint32_t nbOcts = lmesh.getNumOctants();
-  uint32_t nbGroup = (nbOcts + nbOctsPerGroup - 1) / nbOctsPerGroup;
-  
-  uint32_t nbFields = U.extent(1);
-  uint32_t bx_g = bx + 2*ghostWidth;
-  uint32_t by_g = by + 2*ghostWidth;
-  uint32_t bz_g = bz + 2*ghostWidth;
-  DataArrayBlock Ugroup("Ugroup", bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
-  DataArrayBlock Qgroup("Qgroup", bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
+  ForeachCell foreach_cell({lmesh, bx, by, bz});
 
-  InterfaceFlags interface_flags(nbOctsPerGroup);
+  // Create abstract PatchArray to access global array from raw DataArrayBlock
+  PatchArray Uin =  foreach_cell.get_patch_array(U_, Ughost_, lmesh, fm);
+  PatchArray Uout = foreach_cell.get_patch_array(Uout_, fm);
 
-  for (uint32_t iGroup = 0; iGroup < nbGroup; ++iGroup) 
+  // Create abstract temporary ghosted arrays for patches 
+  PatchArray Ugroup = foreach_cell.allocate_patch_tmp("Ugroup", 2, 2, 2, fm, 5);
+  //PatchArray Qgroup = foreach_cell.allocate_patch_tmp(2,2,2,fm,5);
+  //PatchArray SlopesX = foreach_cell.allocate_patch_tmp(1,0,0,fm,5);
+  //PatchArray SlopesY = foreach_cell.allocate_patch_tmp(0,1,0,fm,5);
+  //PatchArray SlopesZ = foreach_cell.allocate_patch_tmp(0,0,1,fm,5);
+  //PatchArray Sources = foreach_cell.allocate_patch_tmp(1,1,1,fm,5);
+
+  // Iterate over patches
+  foreach_cell.foreach_patch( "MusclBlockUpdate::update",
+    KOKKOS_LAMBDA( const ForeachCell::Patch& patch )
   {
-    timers.get("block copy").start();
-
-    // Copy data from U to Ugroup
-    CopyInnerBlockCellDataFunctor::apply(configMap, params, fm,
-                                       {bx,by,bz},
-                                       ghostWidth,
-                                       nbOcts,
-                                       nbOctsPerGroup,
-                                       U, Ugroup, 
-                                       iGroup);
-    CopyGhostBlockCellDataFunctor::apply(lmesh,
-                                        configMap,
-                                        params,
-                                        fm,
-                                        {bx,by,bz},
-                                        ghostWidth,
-                                        nbOctsPerGroup,
-                                        U,
-                                        Ughost,
-                                        Ugroup, 
-                                        iGroup,
-                                        interface_flags);
-
-    timers.get("block copy").stop();
-
-    // start main computation
-    timers.get("godunov").start();
-
-    // convert conservative variable into primitives ones for the given group
-    ConvertToPrimitivesHydroFunctor::apply(configMap,
-                                         params, 
-                                         fm,
-                                         {bx,by,bz},
-                                         ghostWidth,
-                                         nbOcts,
-                                         nbOctsPerGroup,
-                                         iGroup,
-                                         Ugroup, 
-                                         Qgroup);
-
-    // perform time integration :
+    // Copy non ghosted array Uin into temporary ghosted Ugroup with two ghosts
+    patch.foreach_cell(Ugroup, [&](const CellIndex& iCell_Ugroup)
     {
-      MusclBlockGodunovUpdateFunctor::apply(lmesh,
-                                          configMap,
-                                          params,
-                                          fm,
-                                          {bx,by,bz},
-                                          ghostWidth,
-                                          nbOcts,
-                                          nbOctsPerGroup,
-                                          iGroup,
-                                          Ugroup,
-                                          U,
-                                          Ughost,
-                                          Uout,
-                                          Qgroup,
-                                          interface_flags,
-                                          dt);
-    }
+      CellIndex iCell_Uin = Uin.convert_index(iCell_Ugroup);
+      if( iCell_Uin.is_boundary() )
+      {
+        assert(false); // non-periodic not implemented yet
+      }
+      else if( iCell_Uin.level_diff() >= 0 ) 
+      {
+        // Neighbor is bigger or same size : copy the only neighbor cell
+        Ugroup.at(iCell_Ugroup, ID) = Uin.at(iCell_Uin, ID);
+        Ugroup.at(iCell_Ugroup, IP) = Uin.at(iCell_Uin, IP);
+        Ugroup.at(iCell_Ugroup, IU) = Uin.at(iCell_Uin, IU);
+        Ugroup.at(iCell_Ugroup, IV) = Uin.at(iCell_Uin, IV);
+        Ugroup.at(iCell_Ugroup, IW) = Uin.at(iCell_Uin, IW);
+      }
+      else if( iCell_Uin.level_diff() == -1 ) 
+      {
+        // Neighbor is smaller : get mean of siblings
+        int nbCells = 8;
+        Ugroup.at( iCell_Ugroup, ID ) = 0;
+        Ugroup.at( iCell_Ugroup, IP ) = 0;
+        Ugroup.at( iCell_Ugroup, IU ) = 0;
+        Ugroup.at( iCell_Ugroup, IV ) = 0;
+        Ugroup.at( iCell_Ugroup, IW ) = 0;
+        for( int8_t dk=0; dk<=1; dk++ )
+        for( int8_t dj=0; dj<=1; dj++ )
+        for( int8_t di=0; di<=1; di++ )
+        {
+            CellIndex iCell_ghost = iCell_Uin.getNeighbor_local({di,dj,dk});
+            Ugroup.at( iCell_Ugroup, ID ) += Uin.at(iCell_ghost, ID)/nbCells;
+            Ugroup.at( iCell_Ugroup, IP ) += Uin.at(iCell_ghost, IP)/nbCells;
+            Ugroup.at( iCell_Ugroup, IU ) += Uin.at(iCell_ghost, IU)/nbCells;
+            Ugroup.at( iCell_Ugroup, IV ) += Uin.at(iCell_ghost, IV)/nbCells;
+            Ugroup.at( iCell_Ugroup, IW ) += Uin.at(iCell_ghost, IW)/nbCells;
+        }
+      }
+      else assert(false); // Should not happen
+    });
 
-    timers.get("godunov").stop();
-  }
+    patch.foreach_cell(Uout, [&](const CellIndex& iCell_Uout)
+    {
+      Uout.at(iCell_Uout, ID) = Ugroup.at(iCell_Uout, ID);
+      Uout.at(iCell_Uout, IP) = Ugroup.at(iCell_Uout, IP);
+      Uout.at(iCell_Uout, IU) = Ugroup.at(iCell_Uout, IU);
+      Uout.at(iCell_Uout, IV) = Ugroup.at(iCell_Uout, IV);
+      Uout.at(iCell_Uout, IW) = Ugroup.at(iCell_Uout, IW);
+
+      using o_t = CellIndex::offset_t;
+
+      CellIndex iCell_Ugroup = Ugroup.convert_index(iCell_Uout);
+      Uout.at(iCell_Uout, ID) = Ugroup.at(iCell_Ugroup, ID) + 
+       (( Ugroup.at(iCell_Ugroup + o_t{-1,0,0}, ID) + Ugroup.at(iCell_Ugroup + o_t{1,0,0}, ID)
+        + Ugroup.at(iCell_Ugroup + o_t{0,-1,0}, ID) + Ugroup.at(iCell_Ugroup + o_t{0,1,0}, ID)
+        + Ugroup.at(iCell_Ugroup + o_t{0,0,-1}, ID) + Ugroup.at(iCell_Ugroup + o_t{0,0,1}, ID) )
+        - 6*Ugroup.at(iCell_Ugroup, ID) ) * dt;
+    });
+
+    // // Fill Qgroup
+    // patch.foreach_cell(Qgroup, [&](const CellIndex& iCell)
+    // {
+    //   convert_to_primitives(Ugroup, iCell, Qgroup);
+    // });
+
+    // // Fill SlopesXYZ + Sources
+    // patch.foreach_cell(Sources, [&](const CellIndex& iCell)
+    // {
+    //   compute_slopes( Qgroup, iCell, SlopesX, SlopesY, SlopesZ, Sources );
+    // });
+
+    // // Compute fluxes and update Uout
+    // patch.foreach_cell(Uout, [&](const CellIndex& iCell)
+    // {
+    //   compute_fluxes_and_update( Ugroup, Qgroup, SlopesX, SlopesY, SlopesZ, Sources, iCell, Uout );
+    // });
+  });
+
 }
 
 }// namespace dyablo

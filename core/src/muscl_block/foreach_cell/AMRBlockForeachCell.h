@@ -1,0 +1,174 @@
+#pragma once
+
+#include "muscl_block/foreach_cell/AMRBlockForeachCell_CellArray.h"
+
+namespace dyablo {
+namespace muscl_block {
+
+class AMRBlockForeachCell{
+public:
+  struct CData{
+    const LightOctree lmesh;
+    uint32_t bx,by,bz;
+  }; 
+  // TODO : final list of parameters instead of cdata
+  AMRBlockForeachCell(const CData& cdata);
+private:
+  // Struct constant parameters for all patches  
+  const CData cdata;
+
+public:
+
+  using CellIndex = CellArray_impl::CellIndex;
+  using CellArray = CellArray_impl::CellArray;
+
+  /**
+   * Represents a group of cells to be iterated upon
+   * This is an abstract interface for hyerarchical parallelism on cell arrays 
+   * It enables the allocation of temporary arrays to store intermediate results 
+   * for the current patch
+   **/
+  class Patch{
+  public:
+    struct PData{
+      const CData& cdata;
+      Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>::member_type member;
+    };
+
+    KOKKOS_INLINE_FUNCTION
+    Patch( const PData& pdata );
+
+    /**
+     * Apply the user-defined function f to every cell of the patch
+     * @param iter_space : the iCell parameter in f will take every valid position inside iter_space
+     * @param f : a const CellIndex& iCell -> void function 
+     *            This is usually a lambda that reads and modify CellArrays at position iCell
+     **/
+    template <typename Function>
+    KOKKOS_INLINE_FUNCTION
+    void foreach_cell(const CellArray& iter_space, Function f) const;
+  private : 
+    PData pdata;
+  };
+
+  /**
+   * Create a new Patch::CellArray from a global array
+   * The slice of U corresponding to the current patch will be exposed inside foreach_patch
+   * Only CellIndexes inside the block are allowed for Arrays created with this method : 
+   * when CellIndex is outside the block (when iter_space is ghosted, or an offset was applied), 
+   * CellArray::convert_index returns an index with status == invalid (no neighbor search is performed)
+   **/
+  CellArray get_patch_array(const DataArrayBlock& U, const id2index_t& fm);
+  /**
+   * Create a new Patch::CellArray from a global array and its ghosts
+   * The slice of U corresponding to the current patch will be exposed inside foreach_patch.
+   * For CellIndexes outside the block (when iter_space is ghosted, or an offset was applied),
+   * CellArray::convert_index may perform a neighbor search to find the corresponding ghost cell
+   * (that might be non-conforming, see CellIndex documentation)
+   **/
+  CellArray get_patch_array(const DataArrayBlock& U, const DataArrayBlock& Ughost, const LightOctree& lmesh, const id2index_t& fm);
+  /**
+   * Allocate a new temporary ghosted cell array local to each patch
+   * Only CellIndexes inside the block (+ ghosts) are allowed for Arrays created with this method : 
+   * For CellIndexes outside the block (when iter_space is has more ghosts, or an offset was applied),
+   * CellArray::convert_index returns an index with status == invalid (no neighbor search is performed) 
+   **/
+  CellArray allocate_patch_tmp(std::string name, int gx, int gy, int gz, const id2index_t& fm, int nvars);
+
+  /**
+   * Call the user-defined function f for each patch
+   * @param kernel_name name for the Kokkos kernel
+   * @param f a const Patch& patch -> void functor that is compatible with Kokkos
+   *        This is usually a KOKKOS_LAMBDA that calls patch.foreach_cells(...)
+   **/
+  template <typename Function>
+  void foreach_patch(const std::string& kernel_name, Function f) const;
+};
+
+AMRBlockForeachCell::AMRBlockForeachCell(const CData& cdata)
+  : cdata(cdata)
+{}
+
+AMRBlockForeachCell::Patch::Patch(const AMRBlockForeachCell::Patch::PData& pdata)
+  : pdata(pdata)
+{}
+
+template <typename Function>
+void AMRBlockForeachCell::foreach_patch(const std::string& kernel_name, Function f) const
+{
+  using team_policy_t = Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>;
+
+  const CData& cdata = this->cdata;
+  uint32_t nbOcts = cdata.lmesh.getNumOctants();
+
+  Kokkos::parallel_for( 
+    kernel_name, 
+    team_policy_t(nbOcts, Kokkos::AUTO()),
+    KOKKOS_LAMBDA(team_policy_t::member_type member)
+  {
+    f( Patch({cdata, member}) );
+  });
+}
+
+template <typename Function>
+KOKKOS_INLINE_FUNCTION
+void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Function f) const
+{
+  const PData& pdata = this->pdata;
+  uint32_t bx = iter_space.bx;
+  uint32_t by = iter_space.by;
+  uint32_t bz = iter_space.bz;
+  uint32_t nbCellsPerBlock = bx*by*bz;
+  uint32_t iOct = pdata.member.league_rank();
+  Kokkos::parallel_for( 
+      Kokkos::TeamVectorRange(pdata.member, nbCellsPerBlock),
+      [&](uint32_t index)
+  {
+    
+    uint32_t k = index/(bx*by);
+    uint32_t j = (index - k*bx*by)/bx;
+    uint32_t i = index - j*bx - k*bx*by;
+
+    CellIndex iCell = {iOct, i, j, k, bx, by, bz};
+    f( iCell );
+  });
+}
+
+AMRBlockForeachCell::CellArray 
+AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, const id2index_t& fm)
+{
+  uint32_t bx = cdata.bx;
+  uint32_t by = cdata.by;
+  uint32_t bz = cdata.bz;
+  assert(U.extent(0) == bx*by*bz);
+  assert(U.extent(2) == cdata.lmesh.getNumOctants());
+
+  return CellArray{U, bx, by, bz, fm};
+}
+
+AMRBlockForeachCell::CellArray 
+AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, const DataArrayBlock& Ughost,  const LightOctree& lmesh, const id2index_t& fm)
+{
+  uint32_t bx = cdata.bx;
+  uint32_t by = cdata.by;
+  uint32_t bz = cdata.bz;
+  assert(U.extent(0) == bx*by*bz);
+  assert(Ughost.extent(0) == bx*by*bz);
+  assert(U.extent(2) == cdata.lmesh.getNumOctants());
+
+  return CellArray{U, bx, by, bz, fm, Ughost, &lmesh};
+}
+
+AMRBlockForeachCell::CellArray 
+AMRBlockForeachCell::allocate_patch_tmp(std::string name, int gx, int gy, int gz, const id2index_t& fm, int nvars)
+{
+  uint32_t bx = cdata.bx+2*gx;
+  uint32_t by = cdata.by+2*gy;
+  uint32_t bz = cdata.bz+2*gz;
+  uint32_t nbOcts = cdata.lmesh.getNumOctants();
+  DataArrayBlock data(name, bx*by*bz, nvars, nbOcts);
+  return CellArray{ data, bx, by, bz, fm};
+}
+
+} // namespace muscl_block
+} // namespace dyablo

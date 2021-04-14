@@ -19,7 +19,6 @@ public:
                 const HydroParams& params, 
                 const LightOctree& lmesh,
                 const id2index_t& fm,
-                uint32_t nbOctsPerGroup,
                 uint32_t bx, uint32_t by, uint32_t bz,
                 Timers& timers );
   ~MusclBlockUpdate();

@@ -189,7 +189,6 @@ void run_test(int argc, char *argv[]) {
       params,
       lmesh, 
       fm,
-      nbOctsPerGroup,
       bx, by, bz,
       solver->timers
     );

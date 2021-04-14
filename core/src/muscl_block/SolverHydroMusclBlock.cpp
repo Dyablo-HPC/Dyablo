@@ -449,7 +449,6 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
     params,
     lmesh, 
     fieldMgr.get_id2index(),
-    nbOctsPerGroup,
     bx, by, bz,
     timers
   );
