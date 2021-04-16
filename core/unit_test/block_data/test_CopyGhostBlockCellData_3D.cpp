@@ -187,6 +187,8 @@ void run_test(int argc, char *argv[])
   amr_mesh->adapt();
   amr_mesh->updateConnectivity();
 
+  int nbOcts = amr_mesh->getNumOctants();
+  LightOctree lmesh(amr_mesh,params.level_min, params.level_max);
   uint32_t nbOctsPerGroup = 256;
   uint32_t iGroup = 0;
   // Octant that have a "same size" neighbor in all direction
@@ -202,7 +204,7 @@ void run_test(int argc, char *argv[])
   std::cout << "Apply initial condition..." << std::endl;
 
   int nbfields = params.nbfields;
-  int nbOcts = amr_mesh->getNumOctants();
+  
   uint32_t nbCellsPerOct =
       params.dimType == TWO_D ? bx * by : bx * by * bz;
 
@@ -256,43 +258,17 @@ void run_test(int argc, char *argv[])
     std::cout << "Octant location : x=" << x << " y=" << y << " z=" << z << "\n";
     auto print_neighbor_status = [&]( int x, int y, int z)
     { 
-      constexpr uint8_t iface_from_pos[3][3][3] = {
-                            {{ 1, 3, 2 },
-                             { 1, 5, 2 },
-                             { 3, 4, 4 }},
-                            {{ 5, 3, 6 },
-                             { 1, 0, 2 },
-                             { 7, 4, 8 }},
-                            {{ 5, 11, 6 },
-                             { 9, 6, 10 },
-                             { 7, 12, 8 }}};
-      constexpr uint8_t codim_from_pos[3][3][3] = {
-                            {{ 3, 2, 3 },
-                             { 2, 1, 2 },
-                             { 3, 2, 3 }},
-                            {{ 2, 1, 2 },
-                             { 1, 0, 1 },
-                             { 2, 1, 2 }},
-                            {{ 3, 2, 3 },
-                             { 2, 1, 2 },
-                             { 3, 2, 3 }}};
+      auto iOct_neighbors = lmesh.findNeighbors({iOct_global, false}, {x-1,y-1,z-1});
 
-      int iface = iface_from_pos[z][y][x]-1;
-      int codim = codim_from_pos[z][y][x];
-
-      std::vector<uint32_t> iOct_neighbors;
-      std::vector<bool> isghost_neighbors;
-      amr_mesh->findNeighbours(iOct_global, iface, codim, iOct_neighbors, isghost_neighbors);
       if (iOct_neighbors.size() == 0)
       {
         std::cout <<    "( nothing ) ";
       }
       else if(iOct_neighbors.size() == 1)
       {
-        uint32_t neigh_level = isghost_neighbors[0] ? 
-                    amr_mesh->getLevelGhost(iOct_neighbors[0]) : 
-                    amr_mesh->getLevel(iOct_neighbors[0]);
-        if ( amr_mesh->getLevel(iOct_global) > neigh_level )
+        uint32_t neigh_level = lmesh.getLevel(iOct_neighbors[0]);
+        
+        if ( lmesh.getLevel({iOct_global, false}) > neigh_level )
           std::cout << "( bigger  ) ";
         else
           std::cout << "(same size) ";
@@ -302,39 +278,13 @@ void run_test(int argc, char *argv[])
     };
     auto print_neighbor = [&]( int x, int y, int z)
     { 
-      constexpr uint8_t iface_from_pos[3][3][3] = {
-                            {{ 1, 3, 2 },
-                             { 1, 5, 2 },
-                             { 3, 4, 4 }},
-                            {{ 5, 3, 6 },
-                             { 1, 0, 2 },
-                             { 7, 4, 8 }},
-                            {{ 5, 11, 6 },
-                             { 9, 6, 10 },
-                             { 7, 12, 8 }}};
-      constexpr uint8_t codim_from_pos[3][3][3] = {
-                            {{ 3, 2, 3 },
-                             { 2, 1, 2 },
-                             { 3, 2, 3 }},
-                            {{ 2, 1, 2 },
-                             { 1, 0, 1 },
-                             { 2, 1, 2 }},
-                            {{ 3, 2, 3 },
-                             { 2, 1, 2 },
-                             { 3, 2, 3 }}};
-
-      int iface = iface_from_pos[z][y][x]-1;
-      int codim = codim_from_pos[z][y][x];
-
-      std::vector<uint32_t> iOct_neighbors;
-      std::vector<bool> isghost_neighbors;
-      amr_mesh->findNeighbours(iOct_global, iface, codim, iOct_neighbors, isghost_neighbors);
+      auto iOct_neighbors = lmesh.findNeighbors({iOct_global, false}, {x-1,y-1,z-1});
       if (iOct_neighbors.size() == 0)
       {
         std::cout <<    " (none) ";
       }
       else
-        std::cout << std::setw(8) << iOct_neighbors[0]; 
+        std::cout << std::setw(8) << iOct_neighbors[0].iOct; 
     };
     std::cout << "Octant neighbors :" << std::endl;
     
@@ -417,7 +367,6 @@ void run_test(int argc, char *argv[])
   std::cout << "Testing CopyFaceBlockCellDataFunctor....\n";
   {
     InterfaceFlags interface_flags(nbOctsPerGroup); //solver->interface_flags
-    LightOctree lmesh(amr_mesh,params.level_min, params.level_max);
     CopyGhostBlockCellDataFunctor::apply(lmesh,
                                         configMap,
                                         params, 
