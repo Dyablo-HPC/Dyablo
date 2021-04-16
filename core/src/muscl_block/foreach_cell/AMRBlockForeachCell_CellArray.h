@@ -118,6 +118,9 @@ public:
    **/
   KOKKOS_INLINE_FUNCTION
   CellIndex convert_index(const CellIndex& iCell) const;
+  
+  KOKKOS_INLINE_FUNCTION
+  std::pair<CellIndex, CellIndex::offset_t> convert_index_offset(const CellIndex& in) const;
 
   /**
    *  Get value of field for cell iCell
@@ -135,7 +138,7 @@ public:
   {
     assert( !Ughost.is_allocated() || lmesh!=nullptr ); // If Ughost is set lmesh should be too
 
-    return Ughost.is_allocated();
+    return lmesh != nullptr;
   }
 };
 
