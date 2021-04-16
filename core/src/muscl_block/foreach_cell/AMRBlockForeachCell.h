@@ -44,6 +44,8 @@ public:
     KOKKOS_INLINE_FUNCTION
     pos_t getCellSize( const CellIndex& iCell ) const;
     
+    KOKKOS_INLINE_FUNCTION
+    pos_t getCellCenter( const CellIndex& iCell ) const;
 
     /**
      * Apply the user-defined function f to every cell of the patch
@@ -114,6 +116,22 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const
     oct_size * cdata.dy_scale,
     oct_size * cdata.dz_scale
   };
+}
+
+KOKKOS_INLINE_FUNCTION
+AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( const CellIndex& iCell ) const
+{
+  const CData& cdata = this->pdata.cdata;
+  assert(iCell.iOct < cdata.lmesh.getNumOctants());
+  LightOctree::pos_t oct_center = cdata.lmesh.getCenter({iCell.iOct, false});
+  pos_t cell_size = this->getCellSize(iCell);
+
+  pos_t res{
+    oct_center[IX] + ( (int32_t)(iCell.i) - (int32_t)(iCell.bx)/2 ) * cell_size[IX] + 0.5*cell_size[IX],
+    oct_center[IY] + ( (int32_t)(iCell.j) - (int32_t)(iCell.by)/2 ) * cell_size[IY] + 0.5*cell_size[IY],
+    oct_center[IZ] + ( (int32_t)(iCell.k) - (int32_t)(iCell.bz)/2 ) * cell_size[IZ] + 0.5*cell_size[IZ]
+  };
+  return res;
 }
 
 template <typename Function>
