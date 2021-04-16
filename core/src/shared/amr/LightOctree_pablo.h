@@ -49,9 +49,9 @@ public:
     LightOctree_pablo( AMRmesh_pablo& pmesh_, uint8_t level_min, uint8_t level_max )
     : pmesh(&pmesh_), ndim(pmesh->getDim())
     {
-        is_periodic[IX] = pmesh->getPeriodic(IX);
-        is_periodic[IY] = pmesh->getPeriodic(IY);
-        is_periodic[IZ] = pmesh->getPeriodic(IZ);
+        is_periodic[IX] = pmesh->getPeriodic(IX*2);
+        is_periodic[IY] = pmesh->getPeriodic(IY*2);
+        is_periodic[IZ] = pmesh->getPeriodic(IZ*2);
     }
     //! @copydoc LightOctree_base::getNumOctants()
     uint32_t getNumOctants() const
