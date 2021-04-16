@@ -80,7 +80,7 @@ struct CellIndex
    * NOTE : If block size is pair and > 2*offset, smaller siblings are guaranteed to be in the same block
    **/
   KOKKOS_INLINE_FUNCTION
-  CellIndex getNeighbor_ghost( const offset_t& offset, const CellArray& array );
+  CellIndex getNeighbor_ghost( const offset_t& offset, const CellArray& array ) const;
 
   /**
    * Compute neighbor index inside local block
@@ -88,7 +88,7 @@ struct CellIndex
    * is result is_valid(), then it is also is_local()
    **/
   KOKKOS_INLINE_FUNCTION
-  CellIndex getNeighbor_local( const offset_t& offset );
+  CellIndex getNeighbor_local( const offset_t& offset ) const;
 
   KOKKOS_INLINE_FUNCTION
   CellIndex operator+( const offset_t& offset )
@@ -201,7 +201,7 @@ real_t& CellArray::at(const CellIndex& iCell_, VarIndex field) const
 }
 
 
-CellIndex CellIndex::getNeighbor_local( const offset_t& offset )
+CellIndex CellIndex::getNeighbor_local( const offset_t& offset ) const
 {
   assert(is_valid());
 
@@ -219,7 +219,7 @@ CellIndex CellIndex::getNeighbor_local( const offset_t& offset )
     return res;
 }
 
-CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray& array )
+CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray& array ) const
 {
   assert(this->is_valid());
   assert(this->bx == array.bx );
@@ -284,20 +284,29 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
 
       // Compute suboctant where target cell is located in larger neighbor
       LightOctree::pos_t current_center = lmesh.getCenter({iOct, false});
-      LightOctree::pos_t neighbor_center = lmesh.getCenter(oct_neighbors[0]);
-      int suboctant_offset_x = current_center[IX] > neighbor_center[IX];
-      int suboctant_offset_y = current_center[IY] > neighbor_center[IY];
-      int suboctant_offset_z = current_center[IZ] > neighbor_center[IZ];
+      real_t current_size = lmesh.getSize({iOct, false});
+
+      int current_logical_x = std::floor( current_center[IX]/current_size );
+      int current_logical_y = std::floor( current_center[IY]/current_size );
+      int current_logical_z = std::floor( current_center[IZ]/current_size );
+
+      int suboctant_offset_x = (current_logical_x + oct_offset[IX])%2;
+      int suboctant_offset_y = (current_logical_y + oct_offset[IY])%2;
+      int suboctant_offset_z = (current_logical_z + oct_offset[IZ])%2;
+
       // Offset to select suboctant and /2 for position in larger octant 
       uint32_t i_larger = (i_same+suboctant_offset_x*bx)/2;
-      uint32_t j_larger = (j_same+suboctant_offset_y*bz)/2;
-      uint32_t k_larger = (k_same+suboctant_offset_z*by)/2;
-      return CellIndex{
+      uint32_t j_larger = (j_same+suboctant_offset_y*by)/2;
+      uint32_t k_larger = (k_same+suboctant_offset_z*bz)/2;
+
+      CellIndex res{
         get_iOct(oct_neighbors[0]), 
         i_larger, j_larger, k_larger,
         bx, by, bz,
         CellIndex::BIGGER
-      };     
+      }; 
+
+      return res;    
     }
     else if(level_diff == -1)
     { // Neighbor is smaller
