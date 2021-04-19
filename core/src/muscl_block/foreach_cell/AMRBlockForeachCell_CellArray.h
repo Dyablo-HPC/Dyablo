@@ -104,8 +104,10 @@ public:
   View_t U;    
   uint32_t bx,by,bz;
   id2index_t fm;
+  bool has_ghosts = false;
   View_t Ughost;
-  const LightOctree* lmesh = nullptr;
+  LightOctree lmesh;
+  
 
   /**
    * Convert cell index used for another array into an 
@@ -136,9 +138,9 @@ public:
   KOKKOS_INLINE_FUNCTION
   bool has_neighborhood() const
   {
-    assert( !Ughost.is_allocated() || lmesh!=nullptr ); // If Ughost is set lmesh should be too
+    assert( !Ughost.is_allocated() || this->has_ghosts ); // If Ughost is set lmesh should be too
 
-    return lmesh != nullptr;
+    return this->has_ghosts;
   }
 };
 
@@ -228,7 +230,7 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
   assert(this->is_local());
   assert(array.has_neighborhood());
 
-  const LightOctree& lmesh = *(array.lmesh);
+  const LightOctree& lmesh = array.lmesh;
 
   int32_t i = this->i + offset[IX];
   int32_t j = this->j + offset[IY];

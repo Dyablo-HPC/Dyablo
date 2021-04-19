@@ -2,6 +2,9 @@
 
 #include "muscl_block/foreach_cell/AMRBlockForeachCell_CellArray.h"
 
+#define PATCH_LAMBDA [&]
+#define CELL_LAMBDA KOKKOS_LAMBDA
+
 namespace dyablo {
 namespace muscl_block {
 
@@ -32,7 +35,7 @@ public:
   class Patch{
   public:
     struct PData{
-      const CData& cdata;
+      const CData cdata;
       //Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>::member_type member;
     };
 
@@ -54,7 +57,6 @@ public:
      *            This is usually a lambda that reads and modify CellArrays at position iCell
      **/
     template <typename Function>
-    KOKKOS_INLINE_FUNCTION
     void foreach_cell(const CellArray& iter_space, Function f) const;
   private : 
     PData pdata;
@@ -91,7 +93,7 @@ public:
    *        This is usually a KOKKOS_LAMBDA that calls patch.foreach_cells(...)
    **/
   template <typename Function>
-  void foreach_patch(const std::string& kernel_name, Function f) const;
+  void foreach_patch(const std::string& kernel_name, const Function& f) const;
 };
 
 inline
@@ -108,8 +110,9 @@ KOKKOS_INLINE_FUNCTION
 AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const CellIndex& iCell ) const
 {
   const CData& cdata = this->pdata.cdata;
-  assert(iCell.iOct < cdata.lmesh.getNumOctants());
-  real_t oct_size = cdata.lmesh.getSize({iCell.iOct, false});
+  const LightOctree& lmesh = cdata.lmesh;
+  assert(iCell.iOct < lmesh.getNumOctants());
+  real_t oct_size = lmesh.getSize({iCell.iOct, false});
 
   return pos_t{
     oct_size * cdata.dx_scale,
@@ -121,9 +124,9 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const
 KOKKOS_INLINE_FUNCTION
 AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( const CellIndex& iCell ) const
 {
-  const CData& cdata = this->pdata.cdata;
-  assert(iCell.iOct < cdata.lmesh.getNumOctants());
-  LightOctree::pos_t oct_center = cdata.lmesh.getCenter({iCell.iOct, false});
+  const LightOctree& lmesh = this->pdata.cdata.lmesh;
+  assert(iCell.iOct < lmesh.getNumOctants());
+  LightOctree::pos_t oct_center = lmesh.getCenter({iCell.iOct, false});
   pos_t cell_size = this->getCellSize(iCell);
 
   pos_t res{
@@ -135,7 +138,7 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( con
 }
 
 template <typename Function>
-void AMRBlockForeachCell::foreach_patch(const std::string& kernel_name, Function f) const
+void AMRBlockForeachCell::foreach_patch(const std::string& kernel_name, const Function& f) const
 {
   const CData& cdata = this->cdata;
 
@@ -143,19 +146,12 @@ void AMRBlockForeachCell::foreach_patch(const std::string& kernel_name, Function
 }
 
 template <typename Function>
-KOKKOS_INLINE_FUNCTION
-void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Function f) const
-{
-  const PData& pdata = this->pdata;
-  uint32_t bx = iter_space.bx;
-  uint32_t by = iter_space.by;
-  uint32_t bz = iter_space.bz;
-  uint32_t nbCellsPerBlock = bx*by*bz;
-  
-  uint32_t nbOcts = pdata.cdata.lmesh.getNumOctants();
-  Kokkos::parallel_for( "AMRBlockForeachCell::Patch::foreach_cell",
-      nbOcts*nbCellsPerBlock,
-      KOKKOS_LAMBDA(uint32_t index)
+struct foreach_cell_functor{
+  uint32_t nbCellsPerBlock, bx, by, bz;
+  Function f;
+
+  KOKKOS_INLINE_FUNCTION
+  void operator()(uint32_t index) const
   {
     uint32_t iOct = index/nbCellsPerBlock;
     index = index%nbCellsPerBlock;
@@ -164,9 +160,24 @@ void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Funct
     uint32_t j = (index - k*bx*by)/bx;
     uint32_t i = index - j*bx - k*bx*by;
 
-    CellIndex iCell = {iOct, i, j, k, bx, by, bz};
+    AMRBlockForeachCell::CellIndex iCell = {iOct, i, j, k, bx, by, bz};
     f( iCell );
-  });
+  }
+};
+
+template <typename Function>
+void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Function f) const
+{
+  const LightOctree& lmesh = this->pdata.cdata.lmesh;
+  uint32_t bx = iter_space.bx;
+  uint32_t by = iter_space.by;
+  uint32_t bz = iter_space.bz;
+  uint32_t nbCellsPerBlock = bx*by*bz;
+  
+  uint32_t nbOcts = lmesh.getNumOctants();
+  Kokkos::parallel_for( "AMRBlockForeachCell::Patch::foreach_cell",
+      Kokkos::RangePolicy<>(0,nbOcts*nbCellsPerBlock), 
+      foreach_cell_functor<Function>{nbCellsPerBlock, bx, by, bz, f});
 
   //_pdata.member.team_barrier();
 }
@@ -175,6 +186,7 @@ inline
 AMRBlockForeachCell::CellArray 
 AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, uint32_t gx, uint32_t gy, uint32_t gz, const id2index_t& fm)
 {
+  const CData& cdata = this->cdata;
   uint32_t bx = cdata.bx+2*gx;
   uint32_t by = cdata.by+2*gx;
   uint32_t bz = cdata.bz+2*gx;
@@ -188,6 +200,7 @@ inline
 AMRBlockForeachCell::CellArray 
 AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, const DataArrayBlock& Ughost,  const LightOctree& lmesh, const id2index_t& fm)
 {
+  const CData& cdata = this->cdata;
   uint32_t bx = cdata.bx;
   uint32_t by = cdata.by;
   uint32_t bz = cdata.bz;
@@ -195,19 +208,20 @@ AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, const DataArrayBlo
   assert(Ughost.extent(0) == bx*by*bz || Ughost.extent(2) == 0 );
   assert(U.extent(2) == cdata.lmesh.getNumOctants());
 
-  return CellArray{U, bx, by, bz, fm, Ughost, &lmesh};
+  return CellArray{U, bx, by, bz, fm, true, Ughost, lmesh};
 }
 
 inline
 AMRBlockForeachCell::CellArray 
 AMRBlockForeachCell::allocate_patch_tmp(std::string name, int gx, int gy, int gz, const id2index_t& fm, int nvars)
 {
+  const CData& cdata = this->cdata;
   uint32_t bx = cdata.bx+2*gx;
   uint32_t by = cdata.by+2*gy;
   uint32_t bz = cdata.bz+2*gz;
   uint32_t nbOcts = cdata.lmesh.getNumOctants();
   DataArrayBlock data(name, bx*by*bz, nvars, nbOcts);
-  return CellArray{ data, bx, by, bz, fm};
+  return CellArray{ data, bx, by, bz, fm };
 }
 
 } // namespace muscl_block

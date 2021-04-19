@@ -61,6 +61,7 @@ namespace dyablo {
 namespace muscl_block {
 namespace{
 
+KOKKOS_INLINE_FUNCTION
 void compute_primitives(const HydroParams& params, const PatchArray& Ugroup, const CellIndex& iCell_Ugroup, const PatchArray& Qgroup)
 {
   HydroState3d uLoc = getHydroState( Ugroup, iCell_Ugroup );
@@ -148,6 +149,7 @@ HydroState3d compute_source(  const HydroState3d& q,
   return source;
 }
 
+KOKKOS_INLINE_FUNCTION
 void compute_slopes( const PatchArray& Qgroup, const CellIndex& iCell_Sources, int slope_type, real_t gamma, real_t dx, real_t dy, real_t dz, real_t dt,
                      const PatchArray& Sources, const PatchArray& SlopesX, const PatchArray& SlopesY, const PatchArray& SlopesZ)
 {
@@ -333,12 +335,12 @@ void MusclBlockUpdate::update(
 
   // Iterate over patches
   foreach_cell.foreach_patch( "MusclBlockUpdate::update",
-    KOKKOS_LAMBDA( const ForeachCell::Patch& patch )
+    PATCH_LAMBDA( const ForeachCell::Patch& patch )
   {
     // Copy non ghosted array Uin into temporary ghosted Ugroup with two ghosts
-    patch.foreach_cell(Ugroup, [&](const CellIndex& iCell_Ugroup)
+    patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
     {
-      copyGhostBlockCellData(
+        copyGhostBlockCellData(
         Uin, iCell_Ugroup, 
         patch, 
         xmin, ymin, zmin, 
@@ -347,12 +349,12 @@ void MusclBlockUpdate::update(
         Ugroup);
     });
 
-    patch.foreach_cell(Ugroup, [&](const CellIndex& iCell_Ugroup)
+    patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
     { 
       compute_primitives(params, Ugroup, iCell_Ugroup, Qgroup);
     });
 
-    patch.foreach_cell(Sources, [&](const CellIndex& iCell_Sources)
+    patch.foreach_cell(Sources, CELL_LAMBDA(const CellIndex& iCell_Sources)
     { 
       auto size = patch.getCellSize(iCell_Sources);
       compute_slopes(
@@ -361,7 +363,7 @@ void MusclBlockUpdate::update(
       );
     });
     
-    patch.foreach_cell( Uout, [&](const CellIndex& iCell_Uout)
+    patch.foreach_cell( Uout, CELL_LAMBDA(const CellIndex& iCell_Uout)
     {
       auto size = patch.getCellSize(iCell_Uout);
       HydroState3d u0 = getHydroState( Uin, iCell_Uout );
