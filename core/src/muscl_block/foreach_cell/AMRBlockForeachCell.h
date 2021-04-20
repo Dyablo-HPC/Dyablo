@@ -113,8 +113,7 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const
 {
   const CData& cdata = this->pdata.cdata;
   const LightOctree& lmesh = cdata.lmesh;
-  assert(iCell.iOct < lmesh.getNumOctants());
-  real_t oct_size = lmesh.getSize({iCell.iOct, false});
+  real_t oct_size = lmesh.getSize(iCell.iOct);
 
   return pos_t{
     oct_size * cdata.dx_scale,
@@ -127,8 +126,7 @@ KOKKOS_INLINE_FUNCTION
 AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( const CellIndex& iCell ) const
 {
   const LightOctree& lmesh = this->pdata.cdata.lmesh;
-  assert(iCell.iOct < lmesh.getNumOctants());
-  LightOctree::pos_t oct_center = lmesh.getCenter({iCell.iOct, false});
+  LightOctree::pos_t oct_center = lmesh.getCenter(iCell.iOct);
   pos_t cell_size = this->getCellSize(iCell);
 
   pos_t res{
@@ -171,7 +169,7 @@ struct foreach_cell_functor{
     uint32_t j = (index - k*bx*by)/bx;
     uint32_t i = index - j*bx - k*bx*by;
 
-    AMRBlockForeachCell::CellIndex iCell = {iOct, i, j, k, bx, by, bz};
+    AMRBlockForeachCell::CellIndex iCell = {{iOct,false}, i, j, k, bx, by, bz};
     f( iCell );
   }
 };

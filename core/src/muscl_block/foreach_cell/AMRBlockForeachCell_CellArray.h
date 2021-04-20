@@ -7,14 +7,14 @@ namespace dyablo {
 namespace muscl_block {
 namespace CellArray_impl{
 
-#define CELLINDEX_INVALID CellIndex{0,0,0,0,0,0,0,CellIndex::INVALID}
-#define CELLINDEX_BOUNDARY CellIndex{0,0,0,0,0,0,0,CellIndex::BOUNDARY}
+#define CELLINDEX_INVALID CellIndex{{0,true},0,0,0,0,0,0,CellIndex::INVALID}
+#define CELLINDEX_BOUNDARY CellIndex{{0,true},0,0,0,0,0,0,CellIndex::BOUNDARY}
 
 class CellArray;
 
 struct CellIndex
 {
-  uint32_t iOct;
+  LightOctree::OctantIndex iOct;
   uint32_t i,j,k;
   uint32_t bx,by,bz;
   enum Status {
@@ -156,7 +156,7 @@ CellIndex CellArray::convert_index(const CellIndex& in) const
   int32_t j = in.j + gy;
   int32_t k = in.k + gz;
 
-  if( i<0 || (uint32_t)i>=bx || j<0 || (uint32_t)j>=by || k<0 || (uint32_t)k>=bz )
+  if( i<0 || i>=(int32_t)bx || j<0 || j>=(int32_t)by || k<0 || k>=(int32_t)bz )
   { // Index is outside of block
     if( this->has_neighborhood() )
     { // Neighbor search can be performed : find neighbor
@@ -185,12 +185,11 @@ CellIndex CellArray::convert_index(const CellIndex& in) const
   }
   else
   { // Index is inside block
-    uint32_t iOct = in.iOct;//%U.extent(2);
     // non-local cells keep their non-local status, but not their level difference
     CellIndex::Status cell_status =  in.is_local()?
                                        CellIndex::LOCAL_TO_BLOCK
                                      : CellIndex::SAME_SIZE;
-    return CellIndex{iOct, (uint32_t)i, (uint32_t)j, (uint32_t)k, bx, by, bz, cell_status};
+    return CellIndex{in.iOct, (uint32_t)i, (uint32_t)j, (uint32_t)k, bx, by, bz, cell_status};
   }
 }
 
@@ -199,7 +198,15 @@ real_t& CellArray::at(const CellIndex& iCell_, VarIndex field) const
   CellIndex iCell = this->convert_index(iCell_);
 
   uint32_t i = iCell.i + iCell.j*iCell.bx + iCell.k*iCell.bx*iCell.by;
-  return U(i, fm[field], iCell.iOct%U.extent(2));
+  if( iCell.iOct.isGhost )
+  {
+    assert( Ughost.is_allocated() );
+    return Ughost(i, fm[field], iCell.iOct.iOct);
+  }
+  else
+  {
+    return U(i, fm[field], iCell.iOct.iOct%U.extent(2));
+  }
 }
 
 
@@ -250,22 +257,17 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
   }
   else
   { // Neighbor cell is outside local octant : need to find cell in neighbor octant
-    if( lmesh.isBoundary( {this->iOct, false}, oct_offset ) )
+    const LightOctree::OctantIndex& iOct = this->iOct; 
+    assert(!iOct.isGhost);
+    if( lmesh.isBoundary( iOct, oct_offset ) )
     {
       return CELLINDEX_BOUNDARY;
     }
     
-    LightOctree::NeighborList oct_neighbors = lmesh.findNeighbors({this->iOct, false}, oct_offset);
+    LightOctree::NeighborList oct_neighbors = lmesh.findNeighbors(iOct, oct_offset);
     assert( oct_neighbors.size() != 0 ); 
 
-    auto get_iOct = []( const LightOctree::OctantIndex& iOct )
-    {
-      // TODO : implement when multiple MPIs
-      assert( !iOct.isGhost ); // Not implemented yet
-      return iOct.iOct;
-    };
-
-    int level_diff = lmesh.getLevel({iOct, false}) - lmesh.getLevel(oct_neighbors[0]);
+    int level_diff = lmesh.getLevel(iOct) - lmesh.getLevel(oct_neighbors[0]);
     
     // Compute position of cell in neighbor when neighbor is same size;
     uint32_t i_same = i - oct_offset[IX] * bx;
@@ -278,7 +280,7 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
       assert(j_same<by);
       assert(k_same<bz);
       return CellIndex{
-        get_iOct(oct_neighbors[0]),
+        oct_neighbors[0],
         i_same, j_same, k_same,
         bx, by, bz,
         CellIndex::SAME_SIZE
@@ -288,8 +290,8 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
     { // Neighbor is larger  
 
       // Compute suboctant where target cell is located in larger neighbor
-      LightOctree::pos_t current_center = lmesh.getCenter({iOct, false});
-      real_t current_size = lmesh.getSize({iOct, false});
+      LightOctree::pos_t current_center = lmesh.getCenter(iOct);
+      real_t current_size = lmesh.getSize(iOct);
 
       int current_logical_x = std::floor( current_center[IX]/current_size );
       int current_logical_y = std::floor( current_center[IY]/current_size );
@@ -311,8 +313,9 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
       assert(i_larger<bx);
       assert(j_larger<by);
       assert(k_larger<bz);
+
       CellIndex res{
-        get_iOct(oct_neighbors[0]), 
+        oct_neighbors[0], 
         i_larger, j_larger, k_larger,
         bx, by, bz,
         CellIndex::BIGGER
@@ -324,8 +327,8 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
     { // Neighbor is smaller
       // We Assume block size is pair : all smaller neighbors cells are located in the same octant
       assert( bx%2 == 0 && by%2 == 0 && ( bz==1 || bz%2 == 0 )  );
-      LightOctree::pos_t current_center = lmesh.getCenter({iOct, false});
-      real_t current_oct_size = lmesh.getSize({iOct, false});
+      LightOctree::pos_t current_center = lmesh.getCenter(iOct);
+      real_t current_oct_size = lmesh.getSize(iOct);
       LightOctree::pos_t center_parent_neighbor {
         current_center[IX] + current_oct_size*oct_offset[IX],
         current_center[IY] + current_oct_size*oct_offset[IY],
@@ -363,7 +366,7 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
       assert((uint32_t)k_smaller_origin < bz );
 
       return CellIndex{
-        get_iOct(oct_neighbors[suboctant]), 
+        oct_neighbors[suboctant], 
         (uint32_t)i_smaller_origin, (uint32_t)j_smaller_origin, (uint32_t)k_smaller_origin,
         bx, by, bz,
         CellIndex::SMALLER
