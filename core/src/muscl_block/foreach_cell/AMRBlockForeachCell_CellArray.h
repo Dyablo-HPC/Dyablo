@@ -274,6 +274,9 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
     
     if( level_diff == 0 )
     { // Neighbor is same size
+      assert(i_same<bx);
+      assert(j_same<by);
+      assert(k_same<bz);
       return CellIndex{
         get_iOct(oct_neighbors[0]),
         i_same, j_same, k_same,
@@ -292,15 +295,22 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
       int current_logical_y = std::floor( current_center[IY]/current_size );
       int current_logical_z = std::floor( current_center[IZ]/current_size );
 
-      int suboctant_offset_x = (current_logical_x + oct_offset[IX])%2;
-      int suboctant_offset_y = (current_logical_y + oct_offset[IY])%2;
-      int suboctant_offset_z = (current_logical_z + oct_offset[IZ])%2;
+      auto is_odd = [](int x) {
+        return (int)(x%2 != 0);
+      };
+
+      int suboctant_offset_x = is_odd( current_logical_x + oct_offset[IX] );
+      int suboctant_offset_y = is_odd( current_logical_y + oct_offset[IY] );
+      int suboctant_offset_z = is_odd( current_logical_z + oct_offset[IZ] );
 
       // Offset to select suboctant and /2 for position in larger octant 
       uint32_t i_larger = (i_same+suboctant_offset_x*bx)/2;
       uint32_t j_larger = (j_same+suboctant_offset_y*by)/2;
       uint32_t k_larger = (k_same+suboctant_offset_z*bz)/2;
 
+      assert(i_larger<bx);
+      assert(j_larger<by);
+      assert(k_larger<bz);
       CellIndex res{
         get_iOct(oct_neighbors[0]), 
         i_larger, j_larger, k_larger,
@@ -348,6 +358,9 @@ CellIndex CellIndex::getNeighbor_ghost( const offset_t& offset, const CellArray&
         }
       }
       assert(suboctant != -1);
+      assert((uint32_t)i_smaller_origin < bx );
+      assert((uint32_t)j_smaller_origin < by );
+      assert((uint32_t)k_smaller_origin < bz );
 
       return CellIndex{
         get_iOct(oct_neighbors[suboctant]), 
