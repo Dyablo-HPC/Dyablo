@@ -22,6 +22,8 @@ struct MusclBlockUpdate::Data{
   real_t xmax, ymax, zmax;  
   
   Timers& timers;  
+
+  uint32_t nbOctsPerGroup;
 };
 
 MusclBlockUpdate::MusclBlockUpdate(
@@ -39,8 +41,15 @@ MusclBlockUpdate::MusclBlockUpdate(
     bx, by, bz,
     params.xmin, params.ymin, params.zmin,
     params.xmax, params.ymax, params.zmax,
-    timers})
-{}
+    timers,
+    lmesh.getNumOctants()
+    })
+{
+  pdata->nbOctsPerGroup = std::min( 
+      lmesh.getNumOctants(), 
+      (uint32_t)configMap.getInteger("amr","nbOctsPerGroup",lmesh.getNumOctants()));
+
+}
 
 MusclBlockUpdate::~MusclBlockUpdate()
 {}
@@ -303,6 +312,7 @@ void MusclBlockUpdate::update(
   const double smallr = params.settings.smallr;
   const LightOctree& lmesh = pdata->lmesh;
   const id2index_t& fm = pdata->fm;
+  const uint32_t nbOctsPerGroup = pdata->nbOctsPerGroup;
 
   uint32_t bx = pdata->bx, by = pdata->by, bz = pdata->bz;
   real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
@@ -316,7 +326,8 @@ void MusclBlockUpdate::update(
   ForeachCell foreach_cell({
     lmesh, 
     bx, by, bz, 
-    (xmax - xmin)/bx, (ymax - ymin)/by, (zmax - zmin)/bz
+    (xmax - xmin)/bx, (ymax - ymin)/by, (zmax - zmin)/bz,
+    nbOctsPerGroup
   });
 
   // Create abstract PatchArray to access global array from raw DataArrayBlock

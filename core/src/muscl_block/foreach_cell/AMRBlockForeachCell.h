@@ -14,6 +14,7 @@ public:
     const LightOctree lmesh;
     uint32_t bx,by,bz;
     real_t dx_scale, dy_scale, dz_scale;
+    uint32_t nbOctsPerGroup;
   }; 
   // TODO : final list of parameters instead of cdata
   AMRBlockForeachCell(const CData& cdata);
@@ -36,6 +37,7 @@ public:
   public:
     struct PData{
       const CData cdata;
+      uint32_t group_begin, nbOctsInGroup;
       //Kokkos::TeamPolicy<Kokkos::IndexType<uint32_t>>::member_type member;
     };
 
@@ -142,18 +144,27 @@ void AMRBlockForeachCell::foreach_patch(const std::string& kernel_name, const Fu
 {
   const CData& cdata = this->cdata;
 
-  f( Patch({cdata}) );
+  uint32_t nbOcts = cdata.lmesh.getNumOctants();
+  uint32_t nbOctsPerGroup = cdata.nbOctsPerGroup;
+  for(uint32_t iGroup = 0; iGroup <= nbOcts/nbOctsPerGroup; iGroup++ )
+  {
+    uint32_t group_begin = nbOctsPerGroup*iGroup;
+    uint32_t nbOctsInGroup = std::min( nbOctsPerGroup, nbOcts-group_begin );
+
+    f( Patch({cdata, group_begin, nbOctsInGroup}) );
+  }
 }
 
 template <typename Function>
 struct foreach_cell_functor{
   uint32_t nbCellsPerBlock, bx, by, bz;
+  uint32_t group_begin;
   Function f;
 
   KOKKOS_INLINE_FUNCTION
   void operator()(uint32_t index) const
   {
-    uint32_t iOct = index/nbCellsPerBlock;
+    uint32_t iOct = group_begin + index/nbCellsPerBlock;
     index = index%nbCellsPerBlock;
 
     uint32_t k = index/(bx*by);
@@ -168,16 +179,17 @@ struct foreach_cell_functor{
 template <typename Function>
 void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Function f) const
 {
-  const LightOctree& lmesh = this->pdata.cdata.lmesh;
   uint32_t bx = iter_space.bx;
   uint32_t by = iter_space.by;
   uint32_t bz = iter_space.bz;
   uint32_t nbCellsPerBlock = bx*by*bz;
-  
-  uint32_t nbOcts = lmesh.getNumOctants();
+
+  uint32_t nbOctsInGroup = this->pdata.nbOctsInGroup;
+  uint32_t group_begin = this->pdata.group_begin;
+
   Kokkos::parallel_for( "AMRBlockForeachCell::Patch::foreach_cell",
-      Kokkos::RangePolicy<>(0,nbOcts*nbCellsPerBlock), 
-      foreach_cell_functor<Function>{nbCellsPerBlock, bx, by, bz, f});
+      Kokkos::RangePolicy<>(0,nbOctsInGroup*nbCellsPerBlock), 
+      foreach_cell_functor<Function>{nbCellsPerBlock, bx, by, bz, group_begin, f});
 
   //_pdata.member.team_barrier();
 }
@@ -219,8 +231,9 @@ AMRBlockForeachCell::allocate_patch_tmp(std::string name, int gx, int gy, int gz
   uint32_t bx = cdata.bx+2*gx;
   uint32_t by = cdata.by+2*gy;
   uint32_t bz = cdata.bz+2*gz;
-  uint32_t nbOcts = cdata.lmesh.getNumOctants();
-  DataArrayBlock data(name, bx*by*bz, nvars, nbOcts);
+  uint32_t nbOctsPerGroup = cdata.nbOctsPerGroup;
+
+  DataArrayBlock data(name, bx*by*bz, nvars, nbOctsPerGroup);
   return CellArray{ data, bx, by, bz, fm };
 }
 

@@ -199,7 +199,7 @@ real_t& CellArray::at(const CellIndex& iCell_, VarIndex field) const
   CellIndex iCell = this->convert_index(iCell_);
 
   uint32_t i = iCell.i + iCell.j*iCell.bx + iCell.k*iCell.bx*iCell.by;
-  return U(i, fm[field], iCell.iOct);
+  return U(i, fm[field], iCell.iOct%U.extent(2));
 }
 
 
