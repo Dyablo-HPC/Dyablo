@@ -116,13 +116,17 @@ public:
    * block depending on how the array was created (see get_patch_array and allocate_patch_tmp)
    * If a neighbor search is performed the created index has the non-local status (is_local()==false)
    * Converted indexes keep their non-local status after conversion, but not their level difference.
-   * Neighbor search is never performed on non-local indexes.
+   * Neighbor search is never performed on non-local indexes, is_valid()==false when resulting index is outside of block.
    **/
   KOKKOS_INLINE_FUNCTION
   CellIndex convert_index(const CellIndex& iCell) const;
-  
+
+  /**
+   * Like convert_index, but assuming that the resulting index is valid and in the same block.
+   * Neighbor search is never performed, and a resulting index outside of block results in undefined behavior
+   **/
   KOKKOS_INLINE_FUNCTION
-  std::pair<CellIndex, CellIndex::offset_t> convert_index_offset(const CellIndex& in) const;
+  CellIndex convert_index_nocheck(const CellIndex& iCell) const;
 
   /**
    *  Get value of field for cell iCell
@@ -143,6 +147,29 @@ public:
     return this->has_ghosts;
   }
 };
+
+CellIndex CellArray::convert_index_nocheck(const CellIndex& in) const
+{
+  assert( in.is_valid() ); // Index needs to be valid for conversion
+  assert( in.is_local() || this->has_neighborhood() ); // Non-local index can't be used when has_neighborhood() == false
+
+  int32_t gx = ((int32_t)bx-(int32_t)in.bx)/2;
+  int32_t gy = ((int32_t)by-(int32_t)in.by)/2;
+  int32_t gz = ((int32_t)bz-(int32_t)in.bz)/2;
+  int32_t i = in.i + gx;
+  int32_t j = in.j + gy;
+  int32_t k = in.k + gz;
+
+  assert(i>=0); assert(i<bx);
+  assert(j>=0); assert(j<by);
+  assert(k>=0); assert(k<bz);
+
+  // non-local cells keep their non-local status, but not their level difference
+  CellIndex::Status cell_status =  in.is_local()?
+                                      CellIndex::LOCAL_TO_BLOCK
+                                    : CellIndex::SAME_SIZE;
+  return CellIndex{in.iOct, (uint32_t)i, (uint32_t)j, (uint32_t)k, bx, by, bz, cell_status};
+}
 
 CellIndex CellArray::convert_index(const CellIndex& in) const
 {
@@ -195,7 +222,7 @@ CellIndex CellArray::convert_index(const CellIndex& in) const
 
 real_t& CellArray::at(const CellIndex& iCell_, VarIndex field) const
 {
-  CellIndex iCell = this->convert_index(iCell_);
+  CellIndex iCell = this->convert_index_nocheck(iCell_);
 
   uint32_t i = iCell.i + iCell.j*iCell.bx + iCell.k*iCell.bx*iCell.by;
   if( iCell.iOct.isGhost )
@@ -208,7 +235,6 @@ real_t& CellArray::at(const CellIndex& iCell_, VarIndex field) const
     return U(i, fm[field], iCell.iOct.iOct%U.extent(2));
   }
 }
-
 
 CellIndex CellIndex::getNeighbor_local( const offset_t& offset ) const
 {
