@@ -160,9 +160,9 @@ CellIndex CellArray::convert_index_nocheck(const CellIndex& in) const
   int32_t j = in.j + gy;
   int32_t k = in.k + gz;
 
-  assert(i>=0); assert(i<bx);
-  assert(j>=0); assert(j<by);
-  assert(k>=0); assert(k<bz);
+  assert(i>=0); assert(i<(int32_t)bx);
+  assert(j>=0); assert(j<(int32_t)by);
+  assert(k>=0); assert(k<(int32_t)bz);
 
   // non-local cells keep their non-local status, but not their level difference
   CellIndex::Status cell_status =  in.is_local()?

@@ -129,7 +129,7 @@ void run(std::string input_filename)
     //amr_mesh->writeTest("PABLO_test0_iter"+to_string(static_cast<unsigned long long>(iter)), oct_data);
 
     printf("local  num octants : %u\n",amr_mesh->getNumOctants());
-    printf("global num octants : %ld\n",amr_mesh->getGlobalNumOctants());
+    printf("global num octants : %ul\n",amr_mesh->getGlobalNumOctants());
 
     // create some fake data - 2 scalar value but only one initialized
     // the idea for this test is allocated at least 2 variables

@@ -95,8 +95,8 @@ void run(std::string input_filename)
     amr_mesh->updateConnectivity();
     //amr_mesh->writeTest("PABLO_test0_iter"+to_string(static_cast<unsigned long long>(iter)), oct_data);
 
-    printf("local  num octants : %ld\n",amr_mesh->getNumOctants());
-    printf("global num octants : %ld\n",amr_mesh->getGlobalNumOctants());
+    printf("local  num octants : %u\n",amr_mesh->getNumOctants());
+    printf("global num octants : %lu\n",amr_mesh->getGlobalNumOctants());
 
     // create some fake data - 2 scalar value but only one initialized
     DataArray userdata = DataArray("fake_data",amr_mesh->getNumOctants(),2);

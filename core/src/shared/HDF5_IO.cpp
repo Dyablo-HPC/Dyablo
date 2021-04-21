@@ -414,6 +414,8 @@ HDF5_Writer::write_quadrant_mach_number(DataArrayHost datah,
   {
     
     uint32_t nbOcts = datah.extent(0);
+    // specific heat ratio
+    real_t gamma0 = m_params.settings.gamma0;
 
     using DataArrayScalar = Kokkos::View<real_t*, Kokkos::HostSpace>;
     
@@ -431,9 +433,6 @@ HDF5_Writer::write_quadrant_mach_number(DataArrayHost datah,
 
         // internal energy
         real_t eint = datah(iOct,fm[IE])-eken;
-
-        // specific heat ratio
-        real_t gamma0 = m_params.settings.gamma0;
 
         // pressure
         real_t p = (gamma0-1)*eint;
@@ -518,6 +517,8 @@ HDF5_Writer::write_quadrant_mach_number(DataArrayBlockHost datah,
 
     uint32_t nbCellsPerOct = datah.extent(0);
     uint32_t nbOcts = datah.extent(2);
+    // specific heat ratio
+    real_t gamma0 = m_params.settings.gamma0;
 
     DataArrayScalar mach_number = DataArrayScalar("mach_number", nbCellsPerOct*nbOcts);
 
@@ -536,9 +537,6 @@ HDF5_Writer::write_quadrant_mach_number(DataArrayBlockHost datah,
           
           // internal energy
           real_t eint = datah(iCell, fm[IE], iOct) - eken;
-          
-          // specific heat ratio
-          real_t gamma0 = m_params.settings.gamma0;
           
           // pressure
           real_t p = (gamma0 - 1) * eint;
@@ -581,6 +579,9 @@ HDF5_Writer::write_quadrant_pressure(DataArrayBlockHost datah,
 
     DataArrayScalar pressure = DataArrayScalar("P", nbCellsPerOct*nbOcts);
 
+    // specific heat ratio
+    real_t gamma0 = m_params.settings.gamma0;
+
     Kokkos::parallel_for( Kokkos::RangePolicy<Kokkos::OpenMP>(0, nbOcts), 
       KOKKOS_LAMBDA(uint32_t iOct) {
         for (uint32_t iCell = 0; iCell < nbCellsPerOct; ++iCell) {
@@ -596,10 +597,7 @@ HDF5_Writer::write_quadrant_pressure(DataArrayBlockHost datah,
           
           // internal energy
           real_t eint = datah(iCell, fm[IE], iOct) - eken;
-          
-          // specific heat ratio
-          real_t gamma0 = m_params.settings.gamma0;
-          
+
           // pressure
           pressure(iCell + nbCellsPerOct*iOct) = (gamma0 - 1) * eint;
 	  
@@ -667,8 +665,6 @@ HDF5_Writer::io_hdf5_writev(hid_t fd,
                             hsize_t count[],
                             hsize_t start[])
 {
-  int                 status;
-  UNUSED(status);
   hsize_t             size = 1;
   hid_t               filespace = 0;
   hid_t               memspace = 0;
@@ -700,7 +696,7 @@ HDF5_Writer::io_hdf5_writev(hid_t fd,
   H5Sselect_hyperslab(filespace, H5S_SELECT_SET, start, nullptr, count, nullptr);
 
   if (dtype_id != wtype_id) {
-    status = H5Tconvert(dtype_id, wtype_id, size, data, nullptr, H5P_DEFAULT);
+    int status = H5Tconvert(dtype_id, wtype_id, size, data, nullptr, H5P_DEFAULT);
     //SC_CHECK_ABORT(status >= 0, "H5Tconvert failed!");
   }
   H5Dwrite(dataset, wtype_id, memspace, filespace, write_properties, data);

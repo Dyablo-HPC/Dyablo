@@ -110,8 +110,8 @@ void run(std::string input_filename)
     amr_mesh->updateConnectivity();
     //amr_mesh->writeTest("PABLO_test0_iter"+to_string(static_cast<unsigned long long>(iter)), oct_data);
 
-    printf("local  num octants : %ld\n",amr_mesh->getNumOctants());
-    printf("global num octants : %ld\n",amr_mesh->getGlobalNumOctants());
+    printf("local  num octants : %u\n",amr_mesh->getNumOctants());
+    printf("global num octants : %ul\n",amr_mesh->getGlobalNumOctants());
 
     // create some fake data - 2 scalar value but only one initialized
     // the idea for this test is allocated at least 2 variables
@@ -138,7 +138,7 @@ void run(std::string input_filename)
 
     // save hdf5 data
     {
-      hid_t output_type = H5T_NATIVE_DOUBLE;
+      //hid_t output_type = H5T_NATIVE_DOUBLE;
 
       writer.update_mesh_info();
 

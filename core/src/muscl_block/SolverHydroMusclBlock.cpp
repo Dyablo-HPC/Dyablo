@@ -66,7 +66,6 @@ SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
   // m_nCells = nbOcts; // TODO
   m_nDofsPerCell = 1;
 
-  int nbvar = params.nbvar;
   int nbfields = params.nbfields;
 
   // Initial number of octants
@@ -479,12 +478,12 @@ void SolverHydroMusclBlock::print_monitoring_info()
 {
 
   int myRank = 0;
-  int nProcs = 1;
-  UNUSED(nProcs);
+  //int nProcs = 1;
+  //UNUSED(nProcs);
 
 #ifdef DYABLO_USE_MPI
   myRank = params.myRank;
-  nProcs = params.nProcs;
+  //nProcs = params.nProcs;
 #endif // DYABLO_USE_MPI
   
   // only print on master
@@ -602,12 +601,6 @@ void SolverHydroMusclBlock::synchronize_ghost_data(UserDataCommType t)
   timers.get("AMR: MPI ghosts").start();
 
 #if BITPIT_ENABLE_MPI==1
-
-  // retrieve available / allowed names: fieldManager, and field map (fm)
-  auto fm = fieldMgr.get_id2index();
-
-  // retrieve current number of ghost cells
-  uint32_t nghosts = amr_mesh->getNumGhosts();
 
   // select which data to exchange
 

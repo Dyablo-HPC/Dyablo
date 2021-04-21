@@ -73,7 +73,7 @@ public:
 
       Kokkos::parallel_for(
           Kokkos::TeamVectorRange(member, bSize),
-          KOKKOS_LAMBDA(const int32_t index) {
+          [&](const int32_t index) {
             // copy q state in q global
             data(index + iBlock * bSize) += 12;
           }); // end TeamVectorRange
@@ -150,7 +150,7 @@ public:
 
       Kokkos::parallel_reduce(
           Kokkos::TeamVectorRange(member, bSize),
-          KOKKOS_LAMBDA(const int32_t index, int& local_sum) {
+          [&](const int32_t index, int& local_sum) {
             // copy q state in q global
             local_sum += data(index + iBlock * bSize);
           },

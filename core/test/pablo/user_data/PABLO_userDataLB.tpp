@@ -74,6 +74,7 @@ inline void UserDataLB<D>::assign(uint32_t stride, uint32_t length) {
   /*   last = dataCopy.end(); */
 
   Data dataCopy("dataLBcopy");
+  const Data& data = this->data;
   Kokkos::resize(dataCopy,length);
 
   Kokkos::parallel_for(length, KOKKOS_LAMBDA(size_t &i) {

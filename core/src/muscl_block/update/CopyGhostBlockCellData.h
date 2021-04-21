@@ -53,7 +53,7 @@ void copyGhostBlockCellData(const PatchArray& Uin, const CellIndex& iCell_Ugroup
     else if( cell_center[IZ] > zmax )
         boundary_offset[IZ] = std::ceil((cell_center[IZ]-zmax)/cell_size[IZ]);
 
-    CellIndex iCell_Ugroup_inside = iCell_Ugroup.getNeighbor_local({ -boundary_offset[IX], -boundary_offset[IY], -boundary_offset[IZ] });
+    CellIndex iCell_Ugroup_inside = iCell_Ugroup.getNeighbor_local({ (int8_t)(-boundary_offset[IX]), (int8_t)(-boundary_offset[IY]), (int8_t)(-boundary_offset[IZ]) });
 
     CellIndex::offset_t offset_bc{};
     if( xbound == BC_PERIODIC   ) offset_bc[IX] = boundary_offset[IX];
