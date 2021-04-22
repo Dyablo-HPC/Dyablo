@@ -11,6 +11,7 @@ namespace muscl_block {
 class AMRBlockForeachCell{
 public:
   struct CData{
+    uint32_t ndim;
     const LightOctree lmesh;
     uint32_t bx,by,bz;
     real_t dx_scale, dy_scale, dz_scale;
@@ -125,6 +126,7 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const
 KOKKOS_INLINE_FUNCTION
 AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( const CellIndex& iCell ) const
 {
+  int ndim = this->pdata.cdata.ndim;
   const LightOctree& lmesh = this->pdata.cdata.lmesh;
   LightOctree::pos_t oct_center = lmesh.getCenter(iCell.iOct);
   pos_t cell_size = this->getCellSize(iCell);
@@ -134,6 +136,9 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( con
     oct_center[IY] + ( (int32_t)(iCell.j) - (int32_t)(iCell.by)/2 ) * cell_size[IY] + 0.5*cell_size[IY],
     oct_center[IZ] + ( (int32_t)(iCell.k) - (int32_t)(iCell.bz)/2 ) * cell_size[IZ] + 0.5*cell_size[IZ]
   };
+
+  if(ndim == 2) res[IZ] = 0;
+
   return res;
 }
 
@@ -202,6 +207,7 @@ AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, uint32_t gx, uint3
   uint32_t bz = cdata.bz+2*gx;
   assert(U.extent(0) == bx*by*bz);
   assert(U.extent(2) >= cdata.lmesh.getNumOctants());
+  assert( cdata.ndim != 2 || bz==1 );
 
   return CellArray{U, bx, by, bz, fm};
 }
@@ -217,6 +223,7 @@ AMRBlockForeachCell::get_patch_array(const DataArrayBlock& U, const DataArrayBlo
   assert(U.extent(0) == bx*by*bz);
   assert(Ughost.extent(0) == bx*by*bz || Ughost.extent(2) == 0 );
   assert(U.extent(2) == cdata.lmesh.getNumOctants());
+  assert( cdata.ndim != 2 || bz==1 );
 
   return CellArray{U, bx, by, bz, fm, true, Ughost, lmesh};
 }
@@ -230,6 +237,7 @@ AMRBlockForeachCell::allocate_patch_tmp(std::string name, int gx, int gy, int gz
   uint32_t by = cdata.by+2*gy;
   uint32_t bz = cdata.bz+2*gz;
   uint32_t nbOctsPerGroup = cdata.nbOctsPerGroup;
+  assert( cdata.ndim != 2 || bz==1 );
 
   DataArrayBlock data(name, bx*by*bz, nvars, nbOctsPerGroup);
   return CellArray{ data, bx, by, bz, fm };

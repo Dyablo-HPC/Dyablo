@@ -26,8 +26,8 @@ public:
                 DataArrayBlock Uout, 
                 real_t dt);
 
+   struct Data;
 private:
-  struct Data;
   std::unique_ptr<Data> pdata;
 };
 
