@@ -15,7 +15,7 @@ struct MusclBlockUpdate::Data{
   const ConfigMap& configMap;
   const HydroParams& params;  
   const LightOctree& lmesh;
-  const id2index_t& fm;
+  const id2index_t fm;
  
   uint32_t bx, by, bz; 
   real_t xmin, ymin, zmin;
