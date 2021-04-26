@@ -1,4 +1,4 @@
-#include "muscl_block/update/MusclBlockUpdate.h"
+#include "muscl_block/update/MusclBlockUpdate_legacy.h"
 
 #include "muscl_block/utils_block.h"
 #include "muscl_block/CopyInnerBlockCellData.h"
@@ -12,7 +12,7 @@
 namespace dyablo { 
 namespace muscl_block {
 
-struct MusclBlockUpdate::Data{
+struct MusclBlockUpdate_legacy::Data{
   const ConfigMap& configMap;
   const HydroParams& params;  
   const LightOctree& lmesh;
@@ -24,7 +24,7 @@ struct MusclBlockUpdate::Data{
   Timers& timers;  
 };
 
-MusclBlockUpdate::MusclBlockUpdate(
+MusclBlockUpdate_legacy::MusclBlockUpdate_legacy(
   const ConfigMap& configMap,
   const HydroParams& params, 
   const LightOctree& lmesh,
@@ -46,10 +46,10 @@ MusclBlockUpdate::MusclBlockUpdate(
 
 }
 
-MusclBlockUpdate::~MusclBlockUpdate()
+MusclBlockUpdate_legacy::~MusclBlockUpdate_legacy()
 {}
 
-void MusclBlockUpdate::update(DataArrayBlock U, DataArrayBlock Ughost,
+void MusclBlockUpdate_legacy::update(DataArrayBlock U, DataArrayBlock Ughost,
                                      DataArrayBlock Uout, 
                                      real_t dt)
 {
@@ -143,5 +143,8 @@ void MusclBlockUpdate::update(DataArrayBlock U, DataArrayBlock Ughost,
   }
 }
 
+FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_legacy, "MusclBlockUpdate_legacy" );
+
 }// namespace dyablo
 }// namespace muscl_block
+

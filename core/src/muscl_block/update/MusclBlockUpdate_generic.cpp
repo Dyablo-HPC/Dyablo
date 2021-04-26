@@ -1,4 +1,4 @@
-#include "MusclBlockUpdate.h"
+#include "MusclBlockUpdate_generic.h"
 
 #include "muscl_block/utils_block.h"
 #include "utils/monitoring/Timers.h"
@@ -11,7 +11,7 @@
 namespace dyablo { 
 namespace muscl_block {
 
-struct MusclBlockUpdate::Data{
+struct MusclBlockUpdate_generic::Data{
   const ConfigMap& configMap;
   const HydroParams& params;  
   const LightOctree& lmesh;
@@ -26,7 +26,7 @@ struct MusclBlockUpdate::Data{
   uint32_t nbOctsPerGroup;
 };
 
-MusclBlockUpdate::MusclBlockUpdate(
+MusclBlockUpdate_generic::MusclBlockUpdate_generic(
   const ConfigMap& configMap,
   const HydroParams& params, 
   const LightOctree& lmesh,
@@ -51,7 +51,7 @@ MusclBlockUpdate::MusclBlockUpdate(
 
 }
 
-MusclBlockUpdate::~MusclBlockUpdate()
+MusclBlockUpdate_generic::~MusclBlockUpdate_generic()
 {}
 
 namespace{
@@ -356,7 +356,7 @@ void compute_fluxes(ComponentIndex3D dir,
 
 template< int ndim >
 void update_aux(
-    const MusclBlockUpdate::Data* pdata,
+    const MusclBlockUpdate_generic::Data* pdata,
     const DataArrayBlock& U_, const DataArrayBlock& Ughost_,
     const DataArrayBlock& Uout_, 
     real_t dt)
@@ -451,7 +451,7 @@ void update_aux(
 
 } // namespace
 
-void MusclBlockUpdate::update(
+void MusclBlockUpdate_generic::update(
     DataArrayBlock U_, DataArrayBlock Ughost_,
     DataArrayBlock Uout_, 
     real_t dt)
@@ -462,6 +462,8 @@ void MusclBlockUpdate::update(
   else
     update_aux<3>( this->pdata.get(), U_, Ughost_, Uout_, dt );
 }
+
+FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_generic, "MusclBlockUpdate_generic" );
 
 }// namespace dyablo
 }// namespace muscl_block
