@@ -84,16 +84,15 @@ private:
     static std::map< std::string, std::unique_ptr<construct_base> > res;
     return res;
   }
+};
 
-public:
-  template< typename Impl_t >
-  struct Registered{
-    /**
-     * Dummy boolean unique to the registered type for current factory
-     * to trigger dynamic initialization for registering
-     **/
-    static bool registered;
-  };
+template< typename Factory_t, typename Impl_t >
+struct Factory_Registered{
+  /**
+   * Dummy boolean unique to the registered type for current factory
+   * to trigger dynamic initialization for registering
+   **/
+  static const bool registered;
 };
 
 /**
@@ -112,8 +111,8 @@ public:
  * 
  * TL;DR : When calling make_instance(), either DECLARE_REGISTERED or FACTORY_REGISTER must appear in the compilation unit to make sure the type is registered
  **/
-#define FACTORY_REGISTER( FACTORY_TYPE, IMPL_TYPE, name ) template<>template<>\
-bool FACTORY_TYPE::Registered<IMPL_TYPE>::registered \
+#define FACTORY_REGISTER( FACTORY_TYPE, IMPL_TYPE, name ) template<>\
+const bool Factory_Registered<FACTORY_TYPE, IMPL_TYPE>::registered \
             = FACTORY_TYPE::register_class<IMPL_TYPE>( name );
 
 namespace{
@@ -132,4 +131,4 @@ class Registered_in_compile_unit{
  **/
 #define DECLARE_REGISTERED( FACTORY_TYPE, IMPL_TYPE ) template<> \
 bool Registered_in_compile_unit<FACTORY_TYPE, IMPL_TYPE>::registered \
-                      = FACTORY_TYPE::Registered<IMPL_TYPE>::registered;
+                      = Factory_Registered<FACTORY_TYPE,IMPL_TYPE>::registered;

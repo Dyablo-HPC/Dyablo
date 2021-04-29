@@ -463,7 +463,7 @@ void MusclBlockUpdate_generic::update(
     update_aux<3>( this->pdata.get(), U_, Ughost_, Uout_, dt );
 }
 
-FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_generic, "MusclBlockUpdate_generic" );
-
 }// namespace dyablo
 }// namespace muscl_block
+
+FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_generic, "MusclBlockUpdate_generic" );

@@ -143,8 +143,8 @@ void MusclBlockUpdate_legacy::update(DataArrayBlock U, DataArrayBlock Ughost,
   }
 }
 
-FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_legacy, "MusclBlockUpdate_legacy" );
-
 }// namespace dyablo
 }// namespace muscl_block
+
+FACTORY_REGISTER( dyablo::muscl_block::MusclBlockUpdateFactory, dyablo::muscl_block::MusclBlockUpdate_legacy, "MusclBlockUpdate_legacy" );
 

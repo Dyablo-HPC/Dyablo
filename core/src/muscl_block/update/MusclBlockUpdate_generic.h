@@ -5,7 +5,7 @@
 #include "shared/kokkos_shared.h"
 #include "shared/FieldManager.h"
 #include "shared/amr/LightOctree.h"
-#include "muscl_block/update/MusclBlockUpdate.h"
+#include "muscl_block/update/MusclBlockUpdate_base.h"
 
 class Timers;
 class ConfigMap;
