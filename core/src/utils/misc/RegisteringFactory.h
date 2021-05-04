@@ -20,6 +20,11 @@ template< typename BaseType, typename... Args>
 class RegisteringFactory{
 public:
   /**
+   * Must be implemented and contains the list of registered class
+   **/
+  static void init();
+
+  /**
    * Construct an instance of BaseType with the actual dynamic type corresponding to the id registered with FACTORY_REGISTER
    * 
    * If FACTORY_REGISTER is declared in a different compilation unit, DECLARE_REGISTERED has to be called before make_instance.
@@ -116,13 +121,6 @@ struct Factory_Registered{
 const bool Factory_Registered<FACTORY_TYPE, IMPL_TYPE>::registered \
             = FACTORY_TYPE::register_class<IMPL_TYPE>( name );
 
-namespace{
-template<typename Base, typename T>
-class Registered_in_compile_unit{
-  static bool registered;
-};
-}
-
 /**
  * Reference an already registered type in the factory
  * 
@@ -130,6 +128,4 @@ class Registered_in_compile_unit{
  * Only a forward-declaration of the type is necessary. This is useful to avoid 
  * importing the whole header of a registered template class.
  **/
-#define DECLARE_REGISTERED( FACTORY_TYPE, IMPL_TYPE ) template<> \
-bool Registered_in_compile_unit<FACTORY_TYPE, IMPL_TYPE>::registered \
-                      = Factory_Registered<FACTORY_TYPE,IMPL_TYPE>::registered;
+#define DECLARE_REGISTERED( IMPL_TYPE ) if( !Factory_Registered<RegisteringFactory, IMPL_TYPE>::registered ) {throw std::runtime_error("Class not registered");}
