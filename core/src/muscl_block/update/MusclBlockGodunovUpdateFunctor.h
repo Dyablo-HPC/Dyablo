@@ -1955,11 +1955,6 @@ public:
       assert("non conservative not implemented in 3D");
       //compute_fluxes_and_update_3d_non_conservative(member);
     }
-
-    if (has_gravity) {
-      assert("Gravity not implemented in 3D");
-      //apply_gravity_correction_2d(member);
-    }
   } // compute_fluxes_and_update_3d
 
   // ====================================================================
