@@ -12,7 +12,7 @@ class MusclBlockUpdate_generic;
 } //namespace muscl_block
 
 template<>
-void dyablo::muscl_block::MusclBlockUpdateFactory::init()
+inline void dyablo::muscl_block::MusclBlockUpdateFactory::init()
 {
   DECLARE_REGISTERED(dyablo::muscl_block::MusclBlockUpdate_legacy);
   DECLARE_REGISTERED(dyablo::muscl_block::MusclBlockUpdate_generic);
