@@ -156,6 +156,9 @@ SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
     std::cout << "##########################" << "\n";
   }
 
+  GravitySolverFactory::init();
+  MusclBlockUpdateFactory::init();
+
 } // SolverHydroMusclBlock::SolverHydroMusclBlock
 
 // =======================================================
