@@ -91,7 +91,7 @@ struct CellIndex
   CellIndex getNeighbor_local( const offset_t& offset ) const;
 
   KOKKOS_INLINE_FUNCTION
-  CellIndex operator+( const offset_t& offset )
+  CellIndex operator+( const offset_t& offset ) const 
   {
     return getNeighbor_local(offset);
   }
@@ -151,7 +151,7 @@ public:
 CellIndex CellArray::convert_index_nocheck(const CellIndex& in) const
 {
   assert( in.is_valid() ); // Index needs to be valid for conversion
-  assert( in.is_local() || this->has_neighborhood() ); // Non-local index can't be used when has_neighborhood() == false
+  //assert( in.is_local() || this->has_neighborhood() ); // Non-local index can't be used when has_neighborhood() == false
 
   int32_t gx = ((int32_t)bx-(int32_t)in.bx)/2;
   int32_t gy = ((int32_t)by-(int32_t)in.by)/2;
