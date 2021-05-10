@@ -65,77 +65,55 @@ constexpr VarIndex CG_IP = (VarIndex)0;
 constexpr VarIndex CG_IR = (VarIndex)1;
 constexpr VarIndex CG_PHI = (VarIndex)2;
 
-KOKKOS_INLINE_FUNCTION
-real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex& iCell_CGdata, VarIndex var)
+real_t get_value(const PatchArray& U, const CellIndex& iCell_U, VarIndex var)
 {
   constexpr int ndim = 3;
-  CellIndex iCell_Uin = Uin.convert_index(iCell_CGdata);
-
-  if( iCell_Uin.is_local() )
-  {
-    real_t res = -6 * GCdata.at( iCell_CGdata, var );
-    res += GCdata.at( iCell_CGdata+CellIndex::offset_t{+1,0,0}, var ) + GCdata.at( iCell_CGdata+CellIndex::offset_t{-1,0,0}, var );
-    res += GCdata.at( iCell_CGdata+CellIndex::offset_t{0,+1,0}, var ) + GCdata.at( iCell_CGdata+CellIndex::offset_t{0,-1,0}, var );
-    if(ndim==3) res += GCdata.at( iCell_CGdata+CellIndex::offset_t{0,0,+1}, var ) + GCdata.at( iCell_CGdata+CellIndex::offset_t{0,0,-1}, var );
-    return res ;
-  }
-  else 
-  {
-    return GCdata.at( iCell_CGdata, var );
-
-    if( iCell_Uin.is_boundary() )
-    {
-      return GCdata.at( iCell_CGdata, var );
-    }
-    else if( iCell_Uin.level_diff() >= 0 )
-    {
-      return GCdata.at( iCell_Uin, var );
-    }
-    else
-    {
-      real_t res = 0;
-      int dk_count = (ndim==3)?2:1;
-      for( int8_t dk=0; dk<dk_count; dk++ )
-      for( int8_t dj=0; dj<=1; dj++ )
-      for( int8_t di=0; di<=1; di++ )
-      {
-          CellIndex iCell_ghost = iCell_Uin.getNeighbor_local({di,dj,dk});
-          res += GCdata.at(iCell_ghost, ID);
-      }
-      int nbCells = 2*2*(dk_count);
-      return res/nbCells;
-    }
-    
-  }
-}
-
-/// Right-hand term for linear solver : 4 Pi G rho
-KOKKOS_INLINE_FUNCTION
-real_t b(const PatchArray& Uin, const CellIndex& iCell_CGdata, real_t gravity_constant)
-{
-  constexpr int ndim = 3;
-
-  CellIndex iCell_Uin = Uin.convert_index(iCell_CGdata);
-
-  if(iCell_Uin.is_boundary())
+  if( iCell_U.is_boundary() )
     return 0;
-
-  if( iCell_Uin.level_diff() >= 0 )
-    return gravity_constant*Uin.at(iCell_Uin, ID);
+  else if( iCell_U.level_diff() >= 0 )
+  {
+    return U.at(iCell_U, var);
+  }
   else
   {
-    real_t rho_sum = 0;
+    real_t sum = 0;
     int dk_count = (ndim==3)?2:1;
     for( int8_t dk=0; dk<dk_count; dk++ )
     for( int8_t dj=0; dj<=1; dj++ )
     for( int8_t di=0; di<=1; di++ )
     {
-        CellIndex iCell_ghost = iCell_Uin.getNeighbor_local({di,dj,dk});
-        rho_sum += Uin.at(iCell_ghost, ID);
+        CellIndex iCell_ghost = iCell_U.getNeighbor_local({di,dj,dk});
+        sum += U.at(iCell_ghost, ID);
     }
     int nbCells = 2*2*(dk_count);
-    return gravity_constant*rho_sum/nbCells;
+    return sum/nbCells;
   } 
+}
+
+KOKKOS_INLINE_FUNCTION
+real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex& iCell_CGdata, VarIndex var, real_t dx, real_t dy, real_t dz)
+{
+  constexpr int ndim = 3;
+
+  Kokkos::Array<real_t, 3> ddir2 { dx*dx, dy*dy, dz*dz };
+
+  real_t res = 0;
+  for( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    CellIndex::offset_t off_L{}; off_L[dir] = -1;
+    CellIndex::offset_t off_R{}; off_L[dir] = +1;
+    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
+    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
+    res += ( -get_value( GCdata, iCell_L, var ) + 2* GCdata.at(iCell_CGdata, var) + -get_value( GCdata, iCell_R, var ) ) / ddir2[dir];
+  }
+  return res;
+}
+
+/// Right-hand term for linear solver : 4 Pi G rho
+KOKKOS_INLINE_FUNCTION
+real_t b(const PatchArray& Uin, const CellIndex& iCell_Uin, real_t gravity_constant)
+{
+  return gravity_constant*Uin.at(iCell_Uin, ID);
 }
 
 } // namespace
@@ -153,8 +131,8 @@ void GravitySolver_cg::update_gravity_field(
   real_t xmax = params.xmax, ymax = params.ymax, zmax = params.zmax;
   const uint32_t nbOctsPerGroup = lmesh.getNumOctants();
 
-  real_t gravity_constant = 0.1;// 4 pi G
-  real_t eps = 1;
+  real_t gravity_constant = 0.001;// 4 pi G
+  real_t eps = 0.001;
 
   ForeachCell foreach_cell({
     ndim,
@@ -172,9 +150,9 @@ void GravitySolver_cg::update_gravity_field(
   int fm_gc_count = 3;
   id2index_t fm_cg; fm_cg[CG_IP] = 0; fm_cg[CG_IR] = 1; fm_cg[CG_PHI] = 2;
   // Allocate global array
-  DataArrayBlock CGdata_("CGdata", (bx+2)*(by+2)*(bz+2), fm_gc_count, lmesh.getNumOctants() );
+  DataArrayBlock CGdata_("CGdata", bx*by*bz, fm_gc_count, lmesh.getNumOctants() );
   // Link global Array to PatchArray
-  PatchArray CGdata = foreach_cell.get_patch_array(CGdata_, 1, 1, (ndim == 3)?1:0, fm_cg);
+  PatchArray CGdata = foreach_cell.get_patch_array(CGdata_, 0, 0, 0, fm_cg);
 
   pdata->timers.get("GravitySolver_cg").start();
 
@@ -185,8 +163,8 @@ void GravitySolver_cg::update_gravity_field(
   {
     patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
-      CGdata.at(iCell_CGdata, CG_PHI) = 0; // x0 = 0
-      real_t r = b(Uin, iCell_CGdata, gravity_constant);
+      CGdata.at(iCell_CGdata, CG_PHI) = 1; // x0 = 0
+      real_t r = -b(Uin, iCell_CGdata, gravity_constant);
       CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
       CGdata.at(iCell_CGdata, CG_IP) = r; // p = r
       Kokkos::atomic_add( &R(), r*r );
@@ -204,7 +182,9 @@ void GravitySolver_cg::update_gravity_field(
     {
       patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
       {
-        real_t piApi = CGdata.at(iCell_CGdata, CG_IP) * matprod(CGdata, Uin, iCell_CGdata, CG_IP);
+        auto cell_size = patch.getCellSize(iCell_CGdata);
+
+        real_t piApi = CGdata.at(iCell_CGdata, CG_IP) * matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
         Kokkos::atomic_add( &pAp(), piApi );
       });
     });
@@ -215,9 +195,10 @@ void GravitySolver_cg::update_gravity_field(
     {
       patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
       {
+        auto cell_size = patch.getCellSize(iCell_CGdata);
         real_t alpha = R()/pAp();
         CGdata.at(iCell_CGdata, CG_PHI) += alpha*CGdata.at(iCell_CGdata, CG_IP);
-        real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, Uin, iCell_CGdata, CG_IP);
+        real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
         CGdata.at(iCell_CGdata, CG_IR) = r;
         Kokkos::atomic_add( &Rnext(), r*r );
       });
@@ -251,10 +232,12 @@ void GravitySolver_cg::update_gravity_field(
       auto gradient = [&](ComponentIndex3D dir)
       {
         real_t h = size[dir];
-        CellIndex::offset_t offset_L = {}; offset_L[dir] = -1;
-        CellIndex::offset_t offset_R = {}; offset_R[dir] = +1;
-        real_t phy_R = CGdata.at( iCell_CGdata+offset_R, CG_PHI );
-        real_t phy_L = CGdata.at( iCell_CGdata+offset_L, CG_PHI );
+        CellIndex::offset_t off_L = {}; off_L[dir] = -1;
+        CellIndex::offset_t off_R = {}; off_R[dir] = +1;
+        CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
+        CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
+        real_t phy_L = get_value( CGdata, iCell_L, CG_PHI );
+        real_t phy_R = get_value( CGdata, iCell_R, CG_PHI );
         Uout.at(iCell_Uout, (VarIndex)(IGX+dir)) = ( phy_R - phy_L ) / (2*h);
       };
 
