@@ -28,10 +28,11 @@ enum VarIndex {
   IGX=8,  /*!< X gravitational field index */
   IGY=9,  /*!< Y gravitational field index */
   IGZ=10, /*!< Z gravitational field index */
+  IGPHI=11,
   IBFX = 0,
   IBFY = 1,
   IBFZ = 2,
-  COMPONENT_SIZE=11 /*!< invalid index, just counting number of fields */
+  COMPONENT_SIZE=12 /*!< invalid index, just counting number of fields */
 };
 
 // //! enum class to enumerate field location in a velocity/temperature gradient array in 2d at solution points

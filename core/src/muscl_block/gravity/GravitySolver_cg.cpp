@@ -83,7 +83,7 @@ real_t get_value(const PatchArray& U, const CellIndex& iCell_U, VarIndex var)
     for( int8_t di=0; di<=1; di++ )
     {
         CellIndex iCell_ghost = iCell_U.getNeighbor_local({di,dj,dk});
-        sum += U.at(iCell_ghost, ID);
+        sum += U.at(iCell_ghost, var);
     }
     int nbCells = 2*2*(dk_count);
     return sum/nbCells;
@@ -101,19 +101,19 @@ real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex&
   for( ComponentIndex3D dir : {IX,IY,IZ} )
   {
     CellIndex::offset_t off_L{}; off_L[dir] = -1;
-    CellIndex::offset_t off_R{}; off_L[dir] = +1;
+    CellIndex::offset_t off_R{}; off_R[dir] = +1;
     CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
     CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
-    res += ( -get_value( GCdata, iCell_L, var ) + 2* GCdata.at(iCell_CGdata, var) + -get_value( GCdata, iCell_R, var ) ) / ddir2[dir];
+    res += ( get_value( GCdata, iCell_L, var ) - 2* GCdata.at(iCell_CGdata, var) + get_value( GCdata, iCell_R, var ) ) / ddir2[dir];
   }
-  return res;
+  return -res;
 }
 
 /// Right-hand term for linear solver : 4 Pi G rho
 KOKKOS_INLINE_FUNCTION
 real_t b(const PatchArray& Uin, const CellIndex& iCell_Uin, real_t gravity_constant)
 {
-  return gravity_constant*Uin.at(iCell_Uin, ID);
+  return -gravity_constant*Uin.at(iCell_Uin, ID);
 }
 
 } // namespace
@@ -131,8 +131,8 @@ void GravitySolver_cg::update_gravity_field(
   real_t xmax = params.xmax, ymax = params.ymax, zmax = params.zmax;
   const uint32_t nbOctsPerGroup = lmesh.getNumOctants();
 
-  real_t gravity_constant = 0.001;// 4 pi G
-  real_t eps = 0.001;
+  real_t gravity_constant = 0.1;// 4 pi G
+  real_t eps = 10;
 
   ForeachCell foreach_cell({
     ndim,
@@ -163,8 +163,16 @@ void GravitySolver_cg::update_gravity_field(
   {
     patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
-      CGdata.at(iCell_CGdata, CG_PHI) = 1; // x0 = 0
-      real_t r = -b(Uin, iCell_CGdata, gravity_constant);
+      CGdata.at(iCell_CGdata, CG_PHI) = Uout.at(iCell_CGdata, IGPHI);
+    });
+  });
+  foreach_cell.foreach_patch( "Gravity_cg::init_gc",
+    PATCH_LAMBDA( const ForeachCell::Patch& patch )
+  {
+    patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
+    {
+      auto cell_size = patch.getCellSize(iCell_CGdata);
+      real_t r = b(Uin, iCell_CGdata, gravity_constant)-matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
       CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
       CGdata.at(iCell_CGdata, CG_IP) = r; // p = r
       Kokkos::atomic_add( &R(), r*r );
@@ -184,7 +192,9 @@ void GravitySolver_cg::update_gravity_field(
       {
         auto cell_size = patch.getCellSize(iCell_CGdata);
 
-        real_t piApi = CGdata.at(iCell_CGdata, CG_IP) * matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
+        real_t pi = CGdata.at(iCell_CGdata, CG_IP) ;
+        real_t Api = matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]) ;
+        real_t piApi = pi*Api;
         Kokkos::atomic_add( &pAp(), piApi );
       });
     });
@@ -220,6 +230,22 @@ void GravitySolver_cg::update_gravity_field(
     std::cout << "GC iter   " << R_host() << std::endl;
   }
 
+  Kokkos::View<real_t> Rres("Rres");
+  foreach_cell.foreach_patch( "Gravity_cg::beta",
+    PATCH_LAMBDA( const ForeachCell::Patch& patch )
+    {
+      patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
+      {
+        auto cell_size = patch.getCellSize(iCell_CGdata);
+        real_t r = matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]) - b(Uin, iCell_CGdata, gravity_constant);
+        Kokkos::atomic_add( &Rres(), r*r );
+        
+      });
+    });
+    
+  std::cout << "Rres : " << Rres() << std::endl;
+  assert( Rres() < eps*eps );
+
   // Update force field in U from potential
   foreach_cell.foreach_patch( "Gravity_cg::construct_force_field",
     PATCH_LAMBDA( const ForeachCell::Patch& patch )
@@ -231,6 +257,7 @@ void GravitySolver_cg::update_gravity_field(
 
       auto gradient = [&](ComponentIndex3D dir)
       {
+        Uout.at(iCell_Uout, IGPHI) = CGdata.at(iCell_CGdata, CG_PHI);
         real_t h = size[dir];
         CellIndex::offset_t off_L = {}; off_L[dir] = -1;
         CellIndex::offset_t off_R = {}; off_R[dir] = +1;

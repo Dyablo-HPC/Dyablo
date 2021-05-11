@@ -94,6 +94,7 @@ public:
       var_enabled[IGX] = 1;
       var_enabled[IGY] = 1;
       var_enabled[IGZ] = three_d;
+      var_enabled[IGPHI] = 1;
     }
     // if (params.mhd_enabled) {
     //   var_enabled[IA] = 1;
@@ -178,9 +179,10 @@ public:
     map[IA]   = "bx";
     map[IB]   = "by";
     map[IC]   = "bz";
-    map[IGX]  = "igx";
-    map[IGY]  = "igy";
-    map[IGZ]  = "igz";
+    map[IGX]  = "gx";
+    map[IGY]  = "gy";
+    map[IGZ]  = "gz";
+    map[IGPHI]  = "gphi";
     
     return map;
     
@@ -206,9 +208,10 @@ public:
     map["bx"]       = IA;
     map["by"]       = IB;
     map["bz"]       = IC;
-    map["igx"]      = IGX;
-    map["igy"]      = IGY;
-    map["igz"]      = IGZ;
+    map["gx"]      = IGX;
+    map["gy"]      = IGY;
+    map["gz"]      = IGZ;
+    map["gphi"]      = IGPHI;
     
     return map;
     
