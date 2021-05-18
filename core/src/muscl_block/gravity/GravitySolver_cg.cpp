@@ -65,6 +65,7 @@ constexpr VarIndex CG_IP = (VarIndex)0;
 constexpr VarIndex CG_IR = (VarIndex)1;
 constexpr VarIndex CG_PHI = (VarIndex)2;
 
+KOKKOS_INLINE_FUNCTION
 real_t get_value(const PatchArray& U, const CellIndex& iCell_U, VarIndex var)
 {
   constexpr int ndim = 3;
@@ -239,21 +240,23 @@ void GravitySolver_cg::update_gravity_field(
     std::cout << "GC iter   " << R_host() << std::endl;
   }
 
-  Kokkos::View<real_t> Rres("Rres");
-  foreach_cell.foreach_patch( "Gravity_cg::beta",
-    PATCH_LAMBDA( const ForeachCell::Patch& patch )
-    {
-      patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
-      {
-        auto cell_size = patch.getCellSize(iCell_CGdata);
-        real_t r = matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]) - b(Uin, iCell_CGdata, gravity_constant);
-        Kokkos::atomic_add( &Rres(), r*r );
+  // {
+  //   Kokkos::View<real_t> Rres("Rres");
+  //   foreach_cell.foreach_patch( "Gravity_cg::verify_res",
+  //     PATCH_LAMBDA( const ForeachCell::Patch& patch )
+  //   {
+  //     patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
+  //     {
+  //       auto cell_size = patch.getCellSize(iCell_CGdata);
+  //       real_t r = matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]) - b(Uin, iCell_CGdata, gravity_constant);
+  //       Kokkos::atomic_add( &Rres(), r*r );
         
-      });
-    });
-    
-  std::cout << "Rres : " << Rres() << std::endl;
-  assert( Rres() < eps*eps );
+  //     });
+  //   });
+      
+  //   std::cout << "Rres : " << Rres() << std::endl;
+  //   assert( Rres() < eps*eps );
+  // }
 
   // Update force field in U from potential
   foreach_cell.foreach_patch( "Gravity_cg::construct_force_field",
