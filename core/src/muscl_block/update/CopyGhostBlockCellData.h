@@ -30,7 +30,7 @@ void setHydroState( const PatchArray& U, const CellIndex& iCell, const HydroStat
 template< int ndim >
 KOKKOS_INLINE_FUNCTION
 void copyGhostBlockCellData(const PatchArray& Uin, const CellIndex& iCell_Ugroup,
-                            const ForeachCell::Patch& patch, 
+                            const ForeachCell::CellMetaData& cells, 
                             real_t xmin, real_t ymin, real_t zmin, 
                             real_t xmax, real_t ymax, real_t zmax, 
                             BoundaryConditionType xbound, BoundaryConditionType ybound, BoundaryConditionType zbound, 
@@ -40,8 +40,8 @@ void copyGhostBlockCellData(const PatchArray& Uin, const CellIndex& iCell_Ugroup
   int revert_x = 1, revert_y = 1, revert_z = 1;
   if( iCell_Uin.is_boundary() )
   {
-    auto cell_center = patch.getCellCenter(iCell_Ugroup);
-    auto cell_size = patch.getCellSize(iCell_Ugroup);
+    auto cell_center = cells.getCellCenter(iCell_Ugroup);
+    auto cell_size = cells.getCellSize(iCell_Ugroup);
     CellIndex::offset_t boundary_offset{};
     if( cell_center[IX] < xmin )
         boundary_offset[IX] = std::floor((cell_center[IX]-xmin)/cell_size[IX]);

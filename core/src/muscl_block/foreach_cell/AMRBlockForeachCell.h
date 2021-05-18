@@ -8,6 +8,12 @@
 namespace dyablo {
 namespace muscl_block {
 
+/**
+ * Provides helpers for iteration on cells
+ * 
+ * Note : this should not be captured by KOKKOS_LAMBDAS as future implementations 
+ * may not be copiable to device. 
+ **/
 class AMRBlockForeachCell{
 public:
   struct CData{
@@ -19,6 +25,7 @@ public:
   }; 
   // TODO : final list of parameters instead of cdata
   AMRBlockForeachCell(const CData& cdata);
+
 private:
   // Struct constant parameters for all patches  
   const CData cdata;
@@ -45,14 +52,6 @@ public:
     KOKKOS_INLINE_FUNCTION
     Patch( const PData& pdata );
 
-    using pos_t = Kokkos::Array<real_t, 3>;
-
-    KOKKOS_INLINE_FUNCTION
-    pos_t getCellSize( const CellIndex& iCell ) const;
-    
-    KOKKOS_INLINE_FUNCTION
-    pos_t getCellCenter( const CellIndex& iCell ) const;
-
     /**
      * Apply the user-defined function f to every cell of the patch
      * @param iter_space : the iCell parameter in f will take every valid position inside iter_space
@@ -64,6 +63,38 @@ public:
   private : 
     PData pdata;
   };
+
+  /**
+   * Information related to the position and size of cells
+   * This can be captured by KOKKOS_LAMBDAS ( unlike AMRBlockForeachCell )
+   **/
+  class CellMetaData
+  {
+  public:
+    using pos_t = Kokkos::Array<real_t, 3>;
+
+    CellMetaData(const AMRBlockForeachCell& foreach_cell);
+
+    KOKKOS_INLINE_FUNCTION
+    pos_t getCellSize( const CellIndex& iCell ) const;
+    
+    KOKKOS_INLINE_FUNCTION
+    pos_t getCellCenter( const CellIndex& iCell ) const;
+
+  private:
+    const CData cdata;
+  };
+
+  /**
+   * Get CellMetaData related to current mesh
+   * 
+   * NOTE : This method should not be called on device (inside foreach_patch/cell)
+   * Get a copy of the metadata before the loop and capture it with lambda. 
+   **/
+  CellMetaData getCellMetaData()
+  {
+    return CellMetaData({this->cdata});
+  }
 
   /**
    * Create a new Patch::CellArray from a global array with ghost zone
@@ -97,6 +128,18 @@ public:
    **/
   template <typename Function>
   void foreach_patch(const std::string& kernel_name, const Function& f) const;
+
+  /**
+   * Same as a single foreach_cell inside foreach_patch
+   **/
+  template <typename Function>
+  void foreach_cell(const std::string& kernel_name, const CellArray& iter_space, Function f) const
+  {
+    this->foreach_patch(kernel_name, PATCH_LAMBDA(const Patch& patch)
+    {
+      patch.foreach_cell(iter_space, f);
+    });
+  }
 };
 
 inline
@@ -109,10 +152,15 @@ AMRBlockForeachCell::Patch::Patch(const AMRBlockForeachCell::Patch::PData& pdata
   : pdata(pdata)
 {}
 
+inline
+AMRBlockForeachCell::CellMetaData::CellMetaData(const AMRBlockForeachCell& foreach_cell)
+  : cdata( foreach_cell.cdata )
+{}
+
 KOKKOS_INLINE_FUNCTION
-AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const CellIndex& iCell ) const
+AMRBlockForeachCell::CellMetaData::pos_t AMRBlockForeachCell::CellMetaData::getCellSize( const CellIndex& iCell ) const
 {
-  const CData& cdata = this->pdata.cdata;
+  const CData& cdata = this->cdata;
   const LightOctree& lmesh = cdata.lmesh;
   real_t oct_size = lmesh.getSize(iCell.iOct);
 
@@ -124,10 +172,11 @@ AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellSize( const
 }
 
 KOKKOS_INLINE_FUNCTION
-AMRBlockForeachCell::Patch::pos_t AMRBlockForeachCell::Patch::getCellCenter( const CellIndex& iCell ) const
+AMRBlockForeachCell::CellMetaData::pos_t AMRBlockForeachCell::CellMetaData::getCellCenter( const CellIndex& iCell ) const
 {
-  int ndim = this->pdata.cdata.ndim;
-  const LightOctree& lmesh = this->pdata.cdata.lmesh;
+  const CData& cdata = this->cdata;
+  int ndim = cdata.ndim;  
+  const LightOctree& lmesh = cdata.lmesh;
   LightOctree::pos_t oct_center = lmesh.getCenter(iCell.iOct);
   pos_t cell_size = this->getCellSize(iCell);
 

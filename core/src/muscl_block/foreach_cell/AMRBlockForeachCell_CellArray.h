@@ -28,6 +28,7 @@ struct CellIndex
 
   /**
    * Difference of level between current cell and original cell used in convert_index()
+   * 1 is bigger, -1 is smaller
    * note : is 0 for indexes that are local to the block
    **/
   KOKKOS_INLINE_FUNCTION
