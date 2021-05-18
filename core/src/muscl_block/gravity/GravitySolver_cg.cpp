@@ -95,7 +95,7 @@ real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex&
 {
   constexpr int ndim = 3;
 
-  Kokkos::Array<real_t, 3> ddir2 { dx*dx, dy*dy, dz*dz };
+  Kokkos::Array<real_t, 3> ddir { dx, dy, dz };
 
   real_t res = 0;
   for( ComponentIndex3D dir : {IX,IY,IZ} )
@@ -104,7 +104,16 @@ real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex&
     CellIndex::offset_t off_R{}; off_R[dir] = +1;
     CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
     CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
-    res += ( get_value( GCdata, iCell_L, var ) - 2* GCdata.at(iCell_CGdata, var) + get_value( GCdata, iCell_R, var ) ) / ddir2[dir];
+    real_t hl = ddir[dir];
+    real_t hr = ddir[dir];
+    // If neighbor is bigger h (which was dx_small) becomes ( dx_small/2 + dx_big/2 = 3/2*dx_small )
+    if( iCell_L.level_diff()==1 ) hl *= 1.5; 
+    if( iCell_R.level_diff()==1 ) hr *= 1.5; 
+
+    real_t dvar_L = (GCdata.at(iCell_CGdata, var) - get_value( GCdata, iCell_L, var ) )/hl;
+    real_t dvar_R = (get_value( GCdata, iCell_R, var ) - GCdata.at(iCell_CGdata, var) )/hr;   
+
+    res += (dvar_R - dvar_L)/( (hl+hr)/2 );
   }
   return -res;
 }
@@ -131,8 +140,8 @@ void GravitySolver_cg::update_gravity_field(
   real_t xmax = params.xmax, ymax = params.ymax, zmax = params.zmax;
   const uint32_t nbOctsPerGroup = lmesh.getNumOctants();
 
-  real_t gravity_constant = 0.1;// 4 pi G
-  real_t eps = 10;
+  real_t gravity_constant = 10;// 4 pi G
+  real_t eps = 100;
 
   ForeachCell foreach_cell({
     ndim,
@@ -257,17 +266,26 @@ void GravitySolver_cg::update_gravity_field(
 
       auto gradient = [&](ComponentIndex3D dir)
       {
-        Uout.at(iCell_Uout, IGPHI) = CGdata.at(iCell_CGdata, CG_PHI);
-        real_t h = size[dir];
+        real_t phy_C = CGdata.at(iCell_CGdata, CG_PHI);
+        Uout.at(iCell_Uout, IGPHI) = phy_C;
         CellIndex::offset_t off_L = {}; off_L[dir] = -1;
         CellIndex::offset_t off_R = {}; off_R[dir] = +1;
         CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
         CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
         real_t phy_L = get_value( CGdata, iCell_L, CG_PHI );
         real_t phy_R = get_value( CGdata, iCell_R, CG_PHI );
-        Uout.at(iCell_Uout, (VarIndex)(IGX+dir)) = ( phy_R - phy_L ) / (2*h);
-      };
 
+        // If neighbor is bigger h (which was dx_small) becomes ( dx_small/2 + dx_big/2 = 3/2*dx_small )
+        real_t hl = size[dir];
+        if( iCell_L.level_diff()==1 ) hl *= 1.5;
+        real_t hr = size[dir];
+        if( iCell_R.level_diff()==1 ) hr *= 1.5;
+        
+        real_t dphy_L = (phy_L - phy_C)/hl;
+        real_t dphy_R = (phy_C - phy_R)/hr;
+
+        Uout.at(iCell_Uout, (VarIndex)(IGX+dir)) = (dphy_L + dphy_R)/2; 
+      };
       gradient(IX);
       gradient(IY);
       if(ndim==3) gradient(IZ);
