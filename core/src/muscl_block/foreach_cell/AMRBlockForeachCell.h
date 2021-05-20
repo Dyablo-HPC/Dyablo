@@ -42,6 +42,7 @@ public:
    * for the current patch
    **/
   class Patch{
+    friend class AMRBlockForeachCell;
   public:
     struct PData{
       const CData cdata;
@@ -140,6 +141,18 @@ public:
       patch.foreach_cell(iter_space, f);
     });
   }
+
+  /**
+   * Call the user-defined function f for each cell and perform a reduction with the provided reducer
+   * @param kernel_name name for the Kokkos kernel
+   * @param iter_space the iCell parameter in f will take every valid position inside iter_space
+   * @param f a const CellIndex& patch, Update_t::value_type& update -> void functor that is compatible with Kokkos
+   *        This is usually a CELL_LAMBDA that performs and operation on a cell
+   * @param reducer is a Kokkos reducer (eg: Kokkos::Sum<double>) this is the last parameter used in Kokkos::parallel_reduce
+   *                (it cannot be just a scalar to perform the default sum operation)
+   **/
+  template <typename Function, typename Reducer_t>
+  void reduce_cell(const std::string& kernel_name, const CellArray& iter_space, Function f, const Reducer_t& reducer) const;
 };
 
 inline
@@ -239,11 +252,58 @@ void AMRBlockForeachCell::Patch::foreach_cell(const CellArray& iter_space, Funct
   uint32_t nbOctsInGroup = this->pdata.nbOctsInGroup;
   uint32_t group_begin = this->pdata.group_begin;
 
-  Kokkos::parallel_for( "AMRBlockForeachCell::Patch::foreach_cell",
+  Kokkos::parallel_for( "Patch::foreach_cell",
       Kokkos::RangePolicy<>(0,nbOctsInGroup*nbCellsPerBlock), 
       foreach_cell_functor<Function>{nbCellsPerBlock, bx, by, bz, group_begin, f});
 
   //_pdata.member.team_barrier();
+}
+
+template <typename Function>
+struct reduce_cell_functor{
+  uint32_t nbCellsPerBlock, bx, by, bz;
+  uint32_t group_begin;
+  Function f;
+
+  template < typename Reducer_value_type >
+  KOKKOS_INLINE_FUNCTION  
+  void operator()(uint32_t index, Reducer_value_type& update) const
+  {
+    uint32_t iOct = group_begin + index/nbCellsPerBlock;
+    index = index%nbCellsPerBlock;
+
+    uint32_t k = index/(bx*by);
+    uint32_t j = (index - k*bx*by)/bx;
+    uint32_t i = index - j*bx - k*bx*by;
+
+    AMRBlockForeachCell::CellIndex iCell = {{iOct,false}, i, j, k, bx, by, bz};
+    f( iCell, update );
+  }
+};
+
+template <typename Function, typename Reducer_t>
+void AMRBlockForeachCell::reduce_cell(const std::string& kernel_name, const CellArray& iter_space, Function f, const Reducer_t& reducer) const
+{
+  this->foreach_patch(kernel_name, [&](const AMRBlockForeachCell::Patch& patch)
+  {
+    uint32_t bx = iter_space.bx;
+    uint32_t by = iter_space.by;
+    uint32_t bz = iter_space.bz;
+    uint32_t nbCellsPerBlock = bx*by*bz;
+
+    uint32_t nbOctsInGroup = patch.pdata.nbOctsInGroup;
+    uint32_t group_begin = patch.pdata.group_begin;
+
+    typename Reducer_t::value_type val;
+    Reducer_t reducer_local(val);
+
+    Kokkos::parallel_reduce( kernel_name,
+        Kokkos::RangePolicy<>(0,nbOctsInGroup*nbCellsPerBlock), 
+        reduce_cell_functor<Function>{nbCellsPerBlock, bx, by, bz, group_begin, f},
+        reducer_local
+    );
+    reducer.join( reducer.reference(), val);
+  });
 }
 
 inline

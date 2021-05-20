@@ -142,7 +142,7 @@ void GravitySolver_cg::update_gravity_field(
   const uint32_t nbOctsPerGroup = lmesh.getNumOctants();
 
   real_t gravity_constant = 10;// 4 pi G
-  real_t eps = 100;
+  real_t eps = 1000;
 
   ForeachCell foreach_cell({
     ndim,
@@ -167,83 +167,71 @@ void GravitySolver_cg::update_gravity_field(
 
   pdata->timers.get("GravitySolver_cg").start();
 
-  Kokkos::View<real_t> R("R");
-  auto R_host = Kokkos::create_mirror_view( R );
+  // Get gravity potential from last iteration as approximate solution
   foreach_cell.foreach_cell( "Gravity_cg::init_gc", CGdata, 
     CELL_LAMBDA(const CellIndex& iCell_CGdata)
   {
       CGdata.at(iCell_CGdata, CG_PHI) = Uout.at(iCell_CGdata, IGPHI);
   });
 
-  foreach_cell.foreach_cell( "Gravity_cg::init_gc", CGdata, 
-    CELL_LAMBDA(const CellIndex& iCell_CGdata)
+  // Compute initial residual
+  real_t R = 0;
+  foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
+    CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r)
   {
     auto cell_size = cells.getCellSize(iCell_CGdata);
     real_t r = b(Uin, iCell_CGdata, gravity_constant)-matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
     CGdata.at(iCell_CGdata, CG_IP) = r; // p = r
-    Kokkos::atomic_add( &R(), r*r );
-  });
-  Kokkos::deep_copy( R_host, R );
-  std::cout << "GC iter 0 " << R_host() << std::endl;
+    update_r += r*r ;
+  }, Kokkos::Sum<real_t>(R) );
+    
+  std::cout << "GC iter 0 " << R << std::endl;
   // Conjugate gradient iteration
-  while( R_host() > eps*eps )
+  while( R > eps*eps )
   {
-    // Compute pAp for alpha
-    Kokkos::View<real_t> pAp("pAp");
-    foreach_cell.foreach_cell( "Gravity_cg::pAp", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+    // Compute p'Ap for alpha
+    real_t pAp = 0;
+    foreach_cell.reduce_cell( "Gravity_cg::pAp", CGdata, 
+      CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& pAp)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);
 
       real_t pi = CGdata.at(iCell_CGdata, CG_IP) ;
       real_t Api = matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]) ;
       real_t piApi = pi*Api;
-      Kokkos::atomic_add( &pAp(), piApi );
-    });
+      pAp += piApi;
+    }, Kokkos::Sum<real_t>(pAp));
 
-    Kokkos::View<real_t> Rnext("Rnext");
-    foreach_cell.foreach_cell( "Gravity_cg::alpha", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+    // Update 
+    // alpha <- R/p'Ap
+    // phi   <- phi + alpha * p
+    // r     <- r   - alpha * Ap
+    // Rnext <- ||r||
+    real_t Rnext = 0;
+    foreach_cell.reduce_cell( "Gravity_cg::alpha", CGdata, 
+      CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& Rnext)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);
-      real_t alpha = R()/pAp();
+      real_t alpha = R/pAp;
       CGdata.at(iCell_CGdata, CG_PHI) += alpha*CGdata.at(iCell_CGdata, CG_IP);
       real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
       CGdata.at(iCell_CGdata, CG_IR) = r;
-      Kokkos::atomic_add( &Rnext(), r*r );
-    });
+      Rnext += r*r;
+    }, Kokkos::Sum<real_t>(Rnext));
 
+    // Update p <- r + Rnext/R * p
     foreach_cell.foreach_cell( "Gravity_cg::beta", CGdata, 
       CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
-      real_t beta = Rnext()/R();
+      real_t beta = Rnext/R;
       CGdata.at(iCell_CGdata, CG_IP) = CGdata.at(iCell_CGdata, CG_IR) + beta * CGdata.at(iCell_CGdata, CG_IP);
     });
 
-    Kokkos::deep_copy( R_host, Rnext );
-    Kokkos::deep_copy( R, Rnext );
+    R = Rnext;
 
-    std::cout << "GC iter   " << R_host() << std::endl;
+    std::cout << "GC iter   " << R << std::endl;
   }
-
-  // {
-  //   Kokkos::View<real_t> Rres("Rres");
-  //   foreach_cell.foreach_patch( "Gravity_cg::verify_res",
-  //     PATCH_LAMBDA( const ForeachCell::Patch& patch )
-  //   {
-  //     patch.foreach_cell(CGdata, CELL_LAMBDA(const CellIndex& iCell_CGdata)
-  //     {
-  //       auto cell_size = cells.getCellSize(iCell_CGdata);
-  //       real_t r = matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]) - b(Uin, iCell_CGdata, gravity_constant);
-  //       Kokkos::atomic_add( &Rres(), r*r );
-        
-  //     });
-  //   });
-      
-  //   std::cout << "Rres : " << Rres() << std::endl;
-  //   assert( Rres() < eps*eps );
-  // }
 
   // Update force field in U from potential
   foreach_cell.foreach_cell( "Gravity_cg::construct_force_field", Uout, 
