@@ -139,10 +139,12 @@ void GravitySolver_cg::update_gravity_field(
   uint32_t bx = pdata->bx, by = pdata->by, bz = pdata->bz;
   real_t xmin = params.xmin, ymin = params.ymin, zmin = params.zmin;
   real_t xmax = params.xmax, ymax = params.ymax, zmax = params.zmax;
-  const uint32_t nbOctsPerGroup = lmesh.getNumOctants();
+  const uint32_t nbOcts = lmesh.getNumOctants();
+  const uint32_t nbOctsPerGroup = nbOcts;
 
-  real_t gravity_constant = 10;// 4 pi G
-  real_t eps = 1000;
+  real_t gravity_constant = 1;// 4 pi G
+  real_t eps = 1E-5; // sqrt( mean square diff )
+  real_t Rmax = nbOcts*bx*by*bz * eps * eps;
 
   ForeachCell foreach_cell({
     ndim,
@@ -161,7 +163,7 @@ void GravitySolver_cg::update_gravity_field(
   int fm_gc_count = 3;
   id2index_t fm_cg; fm_cg[CG_IP] = 0; fm_cg[CG_IR] = 1; fm_cg[CG_PHI] = 2;
   // Allocate global array
-  DataArrayBlock CGdata_("CGdata", bx*by*bz, fm_gc_count, lmesh.getNumOctants() );
+  DataArrayBlock CGdata_("CGdata", bx*by*bz, fm_gc_count, nbOcts );
   // Link global Array to PatchArray
   PatchArray CGdata = foreach_cell.get_patch_array(CGdata_, 0, 0, 0, fm_cg);
 
@@ -188,7 +190,7 @@ void GravitySolver_cg::update_gravity_field(
     
   std::cout << "GC iter 0 " << R << std::endl;
   // Conjugate gradient iteration
-  while( R > eps*eps )
+  while( R > Rmax )
   {
     // Compute p'Ap for alpha
     real_t pAp = 0;
