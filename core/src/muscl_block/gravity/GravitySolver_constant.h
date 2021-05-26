@@ -18,6 +18,7 @@ public:
   GravitySolver_constant(
                 const ConfigMap& configMap,
                 const HydroParams& params, 
+                const std::shared_ptr<AMRmesh>& pmesh,
                 const LightOctree& lmesh,
                 const id2index_t& fm,
                 uint32_t bx, uint32_t by, uint32_t bz,

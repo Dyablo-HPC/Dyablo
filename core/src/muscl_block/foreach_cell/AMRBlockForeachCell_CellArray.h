@@ -2,6 +2,7 @@
 
 #include "shared/kokkos_shared.h"
 #include "shared/amr/LightOctree.h"
+#include "shared/mpi/GhostCommunicator.h"
 
 namespace dyablo {
 namespace muscl_block {
@@ -146,6 +147,13 @@ public:
     assert( !Ughost.is_allocated() || this->has_ghosts ); // If Ughost is set lmesh should be too
 
     return this->has_ghosts;
+  }
+
+  void exchange_ghosts(const GhostCommunicator& ghost_comm)
+  {
+    assert(has_neighborhood());
+
+    ghost_comm.exchange_ghosts(U, Ughost);
   }
 };
 

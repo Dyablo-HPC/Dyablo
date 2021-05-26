@@ -20,7 +20,7 @@ public:
     LightOctree_hashmap( std::shared_ptr<AMRmesh_t> pmesh, uint8_t level_min, uint8_t level_max )
     : oct_map(pmesh->getNumOctants()+pmesh->getNumGhosts()),
       oct_data("LightOctree::oct_data", pmesh->getNumOctants()+pmesh->getNumGhosts(), OCT_DATA_COUNT),
-      numOctants(pmesh->getNumOctants()) , min_level(level_min), max_level(level_max), ndim(pmesh->getDim())
+      numOctants(pmesh->getNumOctants()), numGhosts(pmesh->getNumGhosts()) , min_level(level_min), max_level(level_max), ndim(pmesh->getDim())
     {
         is_periodic[IX] = pmesh->getPeriodic(IX*2);
         is_periodic[IY] = pmesh->getPeriodic(IY*2);
@@ -32,6 +32,11 @@ public:
     KOKKOS_INLINE_FUNCTION uint32_t getNumOctants() const
     {
         return numOctants;
+    }
+    //! @copydoc LightOctree_base::getNumGhosts()
+    KOKKOS_INLINE_FUNCTION uint32_t getNumGhosts() const
+    {
+        return numGhosts;
     }
     //! @copydoc LightOctree_base::getNdim()
     KOKKOS_INLINE_FUNCTION uint8_t getNdim() const
@@ -271,6 +276,7 @@ private:
     }
 
     uint32_t numOctants; //! Number of local octants (no ghosts)
+    uint32_t numGhosts; //! Number of local octants (no ghosts)
     level_t min_level; //! Coarser level of the octree
     level_t max_level; //! Finer level of the octree
     Kokkos::Array<bool,3> is_periodic;   

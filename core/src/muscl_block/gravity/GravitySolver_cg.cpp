@@ -5,7 +5,8 @@
 
 #include "muscl_block/foreach_cell/AMRBlockForeachCell.h"
 #include "shared/utils_hydro.h"
-
+#include "shared/mpi/GhostCommunicator.h"
+#include <mpi.h>
 
 namespace dyablo { 
 namespace muscl_block {
@@ -14,6 +15,7 @@ struct GravitySolver_cg::Data{
   const ConfigMap& configMap;
   const HydroParams& params;  
   const LightOctree& lmesh;
+  const GhostCommunicator ghost_comm;
   const id2index_t fm;
  
   uint32_t bx, by, bz; 
@@ -26,6 +28,7 @@ struct GravitySolver_cg::Data{
 GravitySolver_cg::GravitySolver_cg(
   const ConfigMap& configMap,
   const HydroParams& params, 
+  const std::shared_ptr<AMRmesh>& pmesh,
   const LightOctree& lmesh,
   const id2index_t& fm,
   uint32_t bx, uint32_t by, uint32_t bz,
@@ -34,6 +37,7 @@ GravitySolver_cg::GravitySolver_cg(
     {configMap, 
     params, 
     lmesh, 
+    GhostCommunicator(pmesh),
     fm,
     bx, by, bz,
     timers
@@ -92,7 +96,7 @@ real_t get_value(const PatchArray& U, const CellIndex& iCell_U, VarIndex var)
 }
 
 KOKKOS_INLINE_FUNCTION
-real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex& iCell_CGdata, VarIndex var, real_t dx, real_t dy, real_t dz)
+real_t matprod(const PatchArray& GCdata, const CellIndex& iCell_CGdata, VarIndex var, real_t dx, real_t dy, real_t dz)
 {
   constexpr int ndim = 3;
 
@@ -103,8 +107,8 @@ real_t matprod(const PatchArray& GCdata, const PatchArray& Uin, const CellIndex&
   {
     CellIndex::offset_t off_L{}; off_L[dir] = -1;
     CellIndex::offset_t off_R{}; off_R[dir] = +1;
-    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
-    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
+    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, GCdata);
+    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, GCdata);
     real_t hl = ddir[dir];
     real_t hr = ddir[dir];
     // If neighbor is bigger h (which was dx_small) becomes ( dx_small/2 + dx_big/2 = 3/2*dx_small )
@@ -126,6 +130,13 @@ real_t b(const PatchArray& Uin, const CellIndex& iCell_Uin, real_t gravity_const
   return -gravity_constant*Uin.at(iCell_Uin, ID);
 }
 
+real_t MPI_Allreduce_scalar( real_t local_v )
+{
+  real_t res;
+  MPI_Allreduce( &local_v, &res, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
+  return res;
+}
+
 } // namespace
 
 void GravitySolver_cg::update_gravity_field(
@@ -140,10 +151,12 @@ void GravitySolver_cg::update_gravity_field(
   real_t xmin = params.xmin, ymin = params.ymin, zmin = params.zmin;
   real_t xmax = params.xmax, ymax = params.ymax, zmax = params.zmax;
   const uint32_t nbOcts = lmesh.getNumOctants();
+  const uint32_t nbGhosts = lmesh.getNumGhosts();
   const uint32_t nbOctsPerGroup = nbOcts;
+  const GhostCommunicator& ghost_comm = pdata->ghost_comm;
 
   real_t gravity_constant = 1;// 4 pi G
-  real_t eps = 1E-5; // sqrt( mean square diff )
+  real_t eps = 1E-3; // sqrt( mean square diff )
   real_t Rmax = nbOcts*bx*by*bz * eps * eps;
 
   ForeachCell foreach_cell({
@@ -164,34 +177,35 @@ void GravitySolver_cg::update_gravity_field(
   id2index_t fm_cg; fm_cg[CG_IP] = 0; fm_cg[CG_IR] = 1; fm_cg[CG_PHI] = 2;
   // Allocate global array
   DataArrayBlock CGdata_("CGdata", bx*by*bz, fm_gc_count, nbOcts );
+  DataArrayBlock CGdata_ghosts("CGdata", bx*by*bz, fm_gc_count, nbGhosts);
   // Link global Array to PatchArray
-  PatchArray CGdata = foreach_cell.get_patch_array(CGdata_, 0, 0, 0, fm_cg);
+  PatchArray CGdata = foreach_cell.get_patch_array(CGdata_, CGdata_ghosts, lmesh, fm_cg);
 
   pdata->timers.get("GravitySolver_cg").start();
-
-  // Get gravity potential from last iteration as approximate solution
-  foreach_cell.foreach_cell( "Gravity_cg::init_gc", CGdata, 
-    CELL_LAMBDA(const CellIndex& iCell_CGdata)
-  {
-      CGdata.at(iCell_CGdata, CG_PHI) = Uout.at(iCell_CGdata, IGPHI);
-  });
 
   // Compute initial residual
   real_t R = 0;
   foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
     CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r)
   {
+    // Get gravity potential from last iteration as approximate solution
+    CGdata.at(iCell_CGdata, CG_PHI) = Uin.at(iCell_CGdata, IGPHI);
     auto cell_size = cells.getCellSize(iCell_CGdata);
-    real_t r = b(Uin, iCell_CGdata, gravity_constant)-matprod(CGdata, Uin, iCell_CGdata, CG_PHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
+    real_t r = b(Uin, iCell_CGdata, gravity_constant)-matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
     CGdata.at(iCell_CGdata, CG_IP) = r; // p = r
     update_r += r*r ;
-  }, Kokkos::Sum<real_t>(R) );
+  }, Kokkos::Sum<real_t>(R) );  
+  R = MPI_Allreduce_scalar(R);
     
   std::cout << "GC iter 0 " << R << std::endl;
   // Conjugate gradient iteration
   while( R > Rmax )
   {
+    // Communicate ghosts for CG_IP
+    // TODO : exchange only CG_IP
+    CGdata.exchange_ghosts(ghost_comm);
+
     // Compute p'Ap for alpha
     real_t pAp = 0;
     foreach_cell.reduce_cell( "Gravity_cg::pAp", CGdata, 
@@ -200,10 +214,11 @@ void GravitySolver_cg::update_gravity_field(
       auto cell_size = cells.getCellSize(iCell_CGdata);
 
       real_t pi = CGdata.at(iCell_CGdata, CG_IP) ;
-      real_t Api = matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]) ;
+      real_t Api = matprod(CGdata, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]) ;
       real_t piApi = pi*Api;
       pAp += piApi;
     }, Kokkos::Sum<real_t>(pAp));
+    pAp = MPI_Allreduce_scalar(pAp);
 
     // Update 
     // alpha <- R/p'Ap
@@ -217,10 +232,11 @@ void GravitySolver_cg::update_gravity_field(
       auto cell_size = cells.getCellSize(iCell_CGdata);
       real_t alpha = R/pAp;
       CGdata.at(iCell_CGdata, CG_PHI) += alpha*CGdata.at(iCell_CGdata, CG_IP);
-      real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, Uin, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
+      real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ]);
       CGdata.at(iCell_CGdata, CG_IR) = r;
       Rnext += r*r;
     }, Kokkos::Sum<real_t>(Rnext));
+    Rnext = MPI_Allreduce_scalar(Rnext);
 
     // Update p <- r + Rnext/R * p
     foreach_cell.foreach_cell( "Gravity_cg::beta", CGdata, 
@@ -235,6 +251,10 @@ void GravitySolver_cg::update_gravity_field(
     std::cout << "GC iter   " << R << std::endl;
   }
 
+  // Communicate ghosts for CG_PHI
+  // TODO : exchange only CG_PHI 
+  CGdata.exchange_ghosts(ghost_comm);
+
   // Update force field in U from potential
   foreach_cell.foreach_cell( "Gravity_cg::construct_force_field", Uout, 
     CELL_LAMBDA(const CellIndex& iCell_Uout)
@@ -248,8 +268,8 @@ void GravitySolver_cg::update_gravity_field(
       Uout.at(iCell_Uout, IGPHI) = phy_C;
       CellIndex::offset_t off_L = {}; off_L[dir] = -1;
       CellIndex::offset_t off_R = {}; off_R[dir] = +1;
-      CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, Uin);
-      CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, Uin);
+      CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, CGdata);
+      CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, CGdata);
       real_t phy_L = get_value( CGdata, iCell_L, CG_PHI );
       real_t phy_R = get_value( CGdata, iCell_R, CG_PHI );
 

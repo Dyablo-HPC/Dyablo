@@ -3,6 +3,7 @@
 #include "shared/kokkos_shared.h"
 #include "shared/FieldManager.h"
 #include "shared/amr/LightOctree.h"
+#include "shared/amr/AMRmesh.h"
 #include "utils/misc/RegisteringFactory.h"
 #include "utils/monitoring/Timers.h"
 
@@ -14,6 +15,7 @@ public:
   // GravitySolver(
   //               const ConfigMap& configMap,
   //               const HydroParams& params, 
+  //               const std::shared_ptr<AMRmesh>& pmesh,
   //               const LightOctree& lmesh,
   //               const id2index_t& fm,
   //               uint32_t bx, uint32_t by, uint32_t bz,
@@ -26,6 +28,7 @@ public:
 using GravitySolverFactory = RegisteringFactory< GravitySolver, 
   const ConfigMap& /*configMap*/,
   const HydroParams& /*params*/, 
+  const std::shared_ptr<AMRmesh>& /*pmesh*/,
   const LightOctree& /*lmesh*/,
   const id2index_t& /*fm*/,
   uint32_t /*bx*/, uint32_t /*by*/, uint32_t /*bz*/,

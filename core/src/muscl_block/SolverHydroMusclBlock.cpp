@@ -327,6 +327,8 @@ void SolverHydroMusclBlock::next_iteration_impl()
   compute_dt();
   timers.get("dt").stop();
 
+  // we need conservative variables in ghost cell to be up to date
+  synchronize_ghost_data(UserDataCommType::UDATA);
 
   if( params.gravity_type & GRAVITY_FIELD )
   {
@@ -334,6 +336,7 @@ void SolverHydroMusclBlock::next_iteration_impl()
     std::unique_ptr<GravitySolver> gravity_solver = GravitySolverFactory::make_instance( impl_id,
       configMap,
       params,
+      amr_mesh,
       lmesh, 
       fieldMgr.get_id2index(),
       bx, by, bz,
@@ -403,8 +406,6 @@ void SolverHydroMusclBlock::godunov_unsplit_impl(DataArrayBlock data_in,
                                                  real_t dt)
 {
 
-  // we need conservative variables in ghost cell to be up to date
-  synchronize_ghost_data(UserDataCommType::UDATA);
 
   //std::string impl_id = "MusclBlockUpdate_legacy";
   //std::string impl_id = "MusclBlockUpdate_generic";
