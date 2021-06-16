@@ -15,6 +15,8 @@ set (muscl_block_SRCS
   ${CMAKE_CURRENT_SOURCE_DIR}/init/InitRayleighTaylor.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/update/MusclBlockUpdate_legacy.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/update/MusclBlockUpdate_generic.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/update/MusclBlockUpdate_raw_legacy.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/update/MusclBlockUpdate_raw_tmppredstate.cpp
   )
   # add MPI user data communication interface
   if (DYABLO_USE_MPI)
