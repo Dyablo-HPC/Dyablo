@@ -71,8 +71,8 @@ void MusclBlockUpdate_legacy::update(DataArrayBlock U, DataArrayBlock Ughost,
   uint32_t bx_g = bx + 2*ghostWidth;
   uint32_t by_g = by + 2*ghostWidth;
   uint32_t bz_g = bz + 2*ghostWidth;
-  DataArrayBlock Ugroup("Ugroup", bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
-  DataArrayBlock Qgroup("Qgroup", bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
+  DataArrayBlock Ugroup(Kokkos::ViewAllocateWithoutInitializing("Ugroup"), bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
+  DataArrayBlock Qgroup(Kokkos::ViewAllocateWithoutInitializing("Qgroup"), bx_g*by_g*bz_g, nbFields, nbOctsPerGroup);
 
   InterfaceFlags interface_flags(nbOctsPerGroup);
 

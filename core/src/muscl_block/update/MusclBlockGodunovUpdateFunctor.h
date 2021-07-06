@@ -142,16 +142,16 @@ public:
     nbCellsPerBlock = params.dimType == TWO_D ? bx * by : bx * by * bz;
 
     // memory allocation for slopes arrays
-    SlopesX = DataArrayBlock("SlopesX",
+    SlopesX = DataArrayBlock(Kokkos::ViewAllocateWithoutInitializing("SlopesX"),
                              Qgroup.extent(0),
                              Qgroup.extent(1),
                              Qgroup.extent(2));
-    SlopesY = DataArrayBlock("SlopesY",
+    SlopesY = DataArrayBlock(Kokkos::ViewAllocateWithoutInitializing("SlopesY"),
                              Qgroup.extent(0),
                              Qgroup.extent(1),
                              Qgroup.extent(2));
     if (params.dimType == THREE_D)
-      SlopesZ = DataArrayBlock("SlopesZ",
+      SlopesZ = DataArrayBlock(Kokkos::ViewAllocateWithoutInitializing("SlopesZ"),
                                Qgroup.extent(0),
                                Qgroup.extent(1),
                                Qgroup.extent(2));
