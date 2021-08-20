@@ -273,6 +273,8 @@ void GravitySolver_cg::update_gravity_field(
   // TODO : exchange only CG_PHI 
   CGdata.exchange_ghosts(ghost_comm);
 
+  constexpr BoundaryConditionType boundarycondition[3] = {BC_ABSORBING,BC_ABSORBING,BC_ABSORBING};
+
   // Update force field in U from potential
   foreach_cell.foreach_cell( "Gravity_cg::construct_force_field", Uout, 
     CELL_LAMBDA(const CellIndex& iCell_Uout)
@@ -301,6 +303,9 @@ void GravitySolver_cg::update_gravity_field(
       
       real_t dphy_L = (phy_L - phy_C)/hl;
       real_t dphy_R = (phy_C - phy_R)/hr;
+
+      if( boundarycondition[dir] == BC_ABSORBING && iCell_L.is_boundary() ) dphy_L = 0;
+      if( boundarycondition[dir] == BC_ABSORBING && iCell_R.is_boundary() ) dphy_R = 0;
 
       Uout.at(iCell_Uout, (VarIndex)(IGX+dir)) = (dphy_L + dphy_R)/2; 
     };
