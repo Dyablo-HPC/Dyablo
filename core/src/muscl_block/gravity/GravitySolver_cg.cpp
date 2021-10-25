@@ -60,7 +60,7 @@ constexpr VarIndex CG_IR = (VarIndex)1;
 constexpr VarIndex CG_PHI = (VarIndex)2;
 
 KOKKOS_INLINE_FUNCTION
-real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var)
+real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, const CellIndex::offset_t& offset)
 {
   constexpr int ndim = 3;
   if( iCell_U.is_boundary() )
@@ -72,15 +72,21 @@ real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var)
   else
   {
     real_t sum = 0;
-    int dk_count = (ndim==3)?2:1;
+    // Accumulate values from neighbors of initial cell
+    int di_count = (offset[IX]==0)?2:1;
+    int dj_count = (offset[IY]==0)?2:1;
+    int dk_count = (ndim==3 && offset[IZ]==0)?2:1;
+    int di_start = (offset[IX]==-1)?1:0;
+    int dj_start = (offset[IY]==-1)?1:0;
+    int dk_start = (offset[IZ]==-1 && ndim==3)?1:0;
     for( int8_t dk=0; dk<dk_count; dk++ )
-    for( int8_t dj=0; dj<=1; dj++ )
-    for( int8_t di=0; di<=1; di++ )
+    for( int8_t dj=0; dj<dj_count; dj++ )
+    for( int8_t di=0; di<di_count; di++ )
     {
-        CellIndex iCell_ghost = iCell_U.getNeighbor({di,dj,dk});
+        CellIndex iCell_ghost = iCell_U.getNeighbor({(int8_t)(di_start+di),(int8_t)(dj_start+dj),(int8_t)(dk_start+dk)});
         sum += U.at(iCell_ghost, var);
     }
-    int nbCells = 2*2*(dk_count);
+    int nbCells = di_count*dj_count*dk_count;
     return sum/nbCells;
   } 
 }
@@ -99,25 +105,27 @@ real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarInd
     CellIndex::offset_t off_R{}; off_R[dir] = +1;
     CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, GCdata);
     CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, GCdata);
+    real_t S = (dx*dy*dz)/ddir[dir];
+
     real_t hl = ddir[dir];
-    real_t hr = ddir[dir];
-    // If neighbor is bigger h (which was dx_small) becomes ( dx_small/2 + dx_big/2 = 3/2*dx_small )
+    real_t hr = ddir[dir];  
+    if( iCell_L.level_diff()==-1 ) hl *= 0.75; 
+    if( iCell_R.level_diff()==-1 ) hr *= 0.75;
     if( iCell_L.level_diff()==1 ) hl *= 1.5; 
-    if( iCell_R.level_diff()==1 ) hr *= 1.5; 
+    if( iCell_R.level_diff()==1 ) hr *= 1.5;
 
-    real_t dvar_L = (GCdata.at(iCell_CGdata, var) - get_value( GCdata, iCell_L, var ) )/hl;
-    real_t dvar_R = (get_value( GCdata, iCell_R, var ) - GCdata.at(iCell_CGdata, var) )/hr;   
-
-    res += (dvar_R - dvar_L)/( (hl+hr)/2 );
+    real_t dvar_L = S*( GCdata.at(iCell_CGdata, var) - get_value( GCdata, iCell_L, var, off_L ) )/hl;
+    real_t dvar_R = S*( get_value( GCdata, iCell_R, var, off_R ) - GCdata.at(iCell_CGdata, var) )/hr; 
+    res += (dvar_R - dvar_L);
   }
   return -res;
 }
 
 /// Right-hand term for linear solver : 4 Pi G rho
 KOKKOS_INLINE_FUNCTION
-real_t b(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t gravity_constant)
+real_t b(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
 {
-  return -gravity_constant*Uin.at(iCell_Uin, ID);
+  return -gravity_constant*Uin.at(iCell_Uin, ID)*size[IX]*size[IY]*size[IZ];
 }
 
 real_t MPI_Allreduce_scalar( real_t local_v )
@@ -147,7 +155,6 @@ void GravitySolver_cg::update_gravity_field(
 
   real_t gravity_constant = 1;// 4 pi G
   real_t eps = 1E-3; // sqrt( mean square diff )
-  real_t Rmax = nbOcts*bx*by*bz * eps * eps;
 
   ForeachCell foreach_cell(
     ndim,
@@ -174,6 +181,16 @@ void GravitySolver_cg::update_gravity_field(
 
   pdata->timers.get("GravitySolver_cg").start();
 
+  real_t B = 0;
+  foreach_cell.reduce_cell( "Gravity_cg::B", CGdata, 
+    CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_b)
+  {
+    ForeachCell::CellMetaData::pos_t size = cells.getCellSize(iCell_CGdata);
+    real_t bi = b(Uin, iCell_CGdata, gravity_constant, size);
+    update_b += bi*bi ;
+  }, Kokkos::Sum<real_t>(B) );  
+  B = MPI_Allreduce_scalar(B);
+
   // Compute initial residual
   real_t R = 0;
   foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
@@ -182,7 +199,7 @@ void GravitySolver_cg::update_gravity_field(
     // Get gravity potential from last iteration as approximate solution
     CGdata.at(iCell_CGdata, CG_PHI) = Uin.at(iCell_CGdata, IGPHI);
     auto cell_size = cells.getCellSize(iCell_CGdata);
-    real_t r = b(Uin, iCell_CGdata, gravity_constant)-matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
+    real_t r = b(Uin, iCell_CGdata, gravity_constant, cell_size)-matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ]);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
     CGdata.at(iCell_CGdata, CG_IP) = r; // p = r
     update_r += r*r ;
@@ -191,7 +208,7 @@ void GravitySolver_cg::update_gravity_field(
     
   std::cout << "GC iter 0 " << R << std::endl;
   // Conjugate gradient iteration
-  while( R > Rmax )
+  while( R/B > eps*eps )
   {
     // Communicate ghosts for CG_IP
     // TODO : exchange only CG_IP
@@ -261,14 +278,16 @@ void GravitySolver_cg::update_gravity_field(
       CellIndex::offset_t off_R = {}; off_R[dir] = +1;
       CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, CGdata);
       CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, CGdata);
-      real_t phy_L = get_value( CGdata, iCell_L, CG_PHI );
-      real_t phy_R = get_value( CGdata, iCell_R, CG_PHI );
+      real_t phy_L = get_value( CGdata, iCell_L, CG_PHI, off_L );
+      real_t phy_R = get_value( CGdata, iCell_R, CG_PHI, off_R );
 
       // If neighbor is bigger h (which was dx_small) becomes ( dx_small/2 + dx_big/2 = 3/2*dx_small )
       real_t hl = size[dir];
       if( iCell_L.level_diff()==1 ) hl *= 1.5;
+      if( iCell_L.level_diff()==-1 ) hl *= 0.75;
       real_t hr = size[dir];
       if( iCell_R.level_diff()==1 ) hr *= 1.5;
+      if( iCell_R.level_diff()==-1 ) hr *= 0.75;
       
       real_t dphy_L = (phy_L - phy_C)/hl;
       real_t dphy_R = (phy_C - phy_R)/hr;
