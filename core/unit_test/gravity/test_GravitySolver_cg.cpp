@@ -1,6 +1,23 @@
 /**
  * \author A. Durocher
  * Tests Conjuguate Gradient gravity solver
+ * 
+ * This file tests the self-gravity solver.
+ * An AMR mesh is created and filled with a Herquist density profile 
+ * The self-gravity solver is called to compute the gravity potential associated
+ * to the density profile. Then the resulting gravity potential is compared* to 
+ * the analytical Hernquist gravity potential. 
+ * 
+ * This test generates paraview output files. 
+ * In test_GravitySolver_iter0000001.xmf
+ *  - iphy : the computed gravity potential
+ *  - igx : numerical gravity potential shifted to fit* the analytical potential
+ *  - igy : the analytical Hernquist gravity potential ("periodic" with 2 repetitions)
+ *  - igz : |igx-igy|/|igy| ()
+ * 
+ * Note : numerical values are only compared to analytical values at the center 
+ * of the domain. This is because the analytical solution is not accurate on 
+ * borders because of boundary conditions. 
  */
 
 //https://github.com/boostorg/test/issues/220
@@ -11,6 +28,7 @@
 
 #include "muscl_block/utils_block.h"
 #include "shared/amr/AMRmesh.h"
+#include "shared/mpi/GhostCommunicator.h"
 #include "muscl_block/gravity/GravitySolver_cg.h"
 #include "muscl_block/io/IOManager_hdf5.h"
 
@@ -41,29 +59,48 @@ struct Hernquist{
     return -G*M / (r+r0);
   }
 
+  static real_t phi_periodic( real_t x, real_t y, real_t z )
+  {
+    constexpr int dmax = 2;
+    real_t res = 0;
+    for( int ix = -dmax; ix <= +dmax; ix++ )
+    for( int iy = -dmax; iy <= +dmax; iy++ )
+    for( int iz = -dmax; iz <= +dmax; iz++ )
+    {
+      real_t r2 = (x+ix)*(x+ix) + (y+iy)*(y+iy) + (z+iz)*(z+iz);
+      res += phi( r2 );
+    }
+    return res;    
+  }
+
   // density trigger for refinement
   static real_t rhomax(int level)
   {
     int GAMER_level = level+2-6; // for 4³ blocks - level_min = 6
-    return 1E-2 * std::pow( 4, GAMER_level );
+    return 1E-3 * std::pow( 4, GAMER_level );
   }
 };
 
-std::shared_ptr<AMRmesh> mesh_uniformgrid_noperiodic_sphere()
+
+std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
 {
+  int level_min = 4;
+  int level_max = level_min+6;
+  uint32_t bx=4, by=4, bz=4;
+
+
   std::cout << "// =========================================\n";
   std::cout << "// Testing GravitySolver_gc...\n";
-  std::cout << "// Grid : uniform \n";
-  std::cout << "// Boundary conditions : absorbing \n";
+  std::cout << "// Grid : amr - blocks " << bx << " -  levels " << level_min << " -> " << level_max << " \n";
+  std::cout << "// Boundary conditions : (absorbing, absorbing, periodic) \n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
   std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
   {
-    int ndim = 3;
-    int level_min = 4;
-    int level_max = level_min+3;
-    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{false,false,false}, level_min, level_max);
+    int ndim = 3;   
+
+    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{false,false,true}, level_min, level_max);
 
     //Make uniform grid at level min
     for(int i=0; i<level_min; i++)
@@ -71,69 +108,7 @@ std::shared_ptr<AMRmesh> mesh_uniformgrid_noperiodic_sphere()
       amr_mesh->adaptGlobalRefine();
     }
 
-    uint8_t levels = 4;
-    amr_mesh->loadBalance(levels);
-
-    amr_mesh->adapt();
-  }
-
-  return amr_mesh;
-}
-
-std::shared_ptr<AMRmesh> mesh_uniformgrid_periodic_sphere()
-{
-  std::cout << "// =========================================\n";
-  std::cout << "// Testing GravitySolver_gc...\n";
-  std::cout << "// Grid : uniform \n";
-  std::cout << "// Boundary conditions : periodic \n";
-  std::cout << "// =========================================\n";
-
-  std::cout << "Create mesh..." << std::endl;
-  std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
-  {
-    int ndim = 3;
-    int level_min = 3;
-    int level_max = level_min+3;
-    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{true,true,true}, level_min, level_max);
-
-    //Make uniform grid at level min
-    for(int i=0; i<level_min; i++)
-    {
-      amr_mesh->adaptGlobalRefine();
-    }
-
-    uint8_t levels = 4;
-    amr_mesh->loadBalance(levels);
-
-    amr_mesh->adapt();
-  }
-
-  return amr_mesh;
-}
-
-std::shared_ptr<AMRmesh> mesh_amrgrid_noperiodic_sphere()
-{
-  std::cout << "// =========================================\n";
-  std::cout << "// Testing GravitySolver_gc...\n";
-  std::cout << "// Grid : amr \n";
-  std::cout << "// Boundary conditions : absorbing \n";
-  std::cout << "// =========================================\n";
-
-  std::cout << "Create mesh..." << std::endl;
-  std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
-  {
-    int ndim = 3;
-    int level_min = 4;
-    int level_max = level_min+6;
-    uint32_t bx=4, by=4, bz=4;
-
-    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{false,false,false}, level_min, level_max);
-
-    //Make uniform grid at level min
-    for(int i=0; i<level_min; i++)
-    {
-      amr_mesh->adaptGlobalRefine();
-    }
+    amr_mesh->loadBalance(1);
 
     for(int level=level_min+1; level<level_max; level++)
     {
@@ -156,8 +131,6 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_noperiodic_sphere()
 
           if( Hernquist::rho(r2) > Hernquist::rhomax(level) )
           {
-            std::cout << Hernquist::rho(r2) << " : " << Hernquist::rhomax(level) << std::endl;
-
             amr_mesh->setMarker(iOct, 1);
             break;
           }
@@ -166,11 +139,11 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_noperiodic_sphere()
       amr_mesh->adapt();
     }
 
-    uint8_t levels = 4;
+    uint8_t levels = 6;
     amr_mesh->loadBalance(levels);
-
-    amr_mesh->adapt();
   }
+
+  std::cout << "End Mesh creation." << std::endl;
 
   return amr_mesh;
 }
@@ -188,13 +161,20 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "[run]\n"
     "solver_name=Hydro_Muscl_Block_3D \n"
     "[output]\n"
-    "outputPrefix=sphere_uniformgrid_noperiodic\n"
+    "outputPrefix=test_GravitySolver\n"
     "write_variables=rho,igphi,igx,igy,igz\n"
     "[amr]\n"
     "use_block_data=yes\n"
     "bx=4\n"
     "by=4\n"
     "bz=4\n"
+    "[mesh]\n"
+    "boundary_type_xmin=2\n"
+    "boundary_type_xmax=2\n"
+    "boundary_type_ymin=2\n"
+    "boundary_type_ymax=2\n"
+    "boundary_type_zmin=3\n"
+    "boundary_type_zmax=3\n"
     "[gravity]\n"
     "gravity_type=3\n"
     "G=1\n"
@@ -242,6 +222,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
       }
     }
     Kokkos::deep_copy( U, U_host );
+    GhostCommunicator(amr_mesh).exchange_ghosts(U, Ughost);
   }
 
   Timers timers;
@@ -272,16 +253,18 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
   iomanager.save_snapshot(Uout, Ughost, iter++, time++);
 
   
-
+  real_t rcore = 2*Hernquist::r0;
   {
     DataArrayBlock::HostMirror U_host = Kokkos::create_mirror_view(Uout);
     Kokkos::deep_copy(U_host, Uout);
-    real_t Phi_ana_max = -100000;
-    real_t Phi_num_max = -100000;
+    real_t Phi_ana_mean = 0;
+    real_t Phi_num_mean = 0;
+    real_t Vcore = 0;
     for( uint32_t iOct=0; iOct<nbOcts; iOct++ )
     {
       bitpit::darray3 oct_pos = amr_mesh->getCoordinates(iOct);
       real_t oct_size = amr_mesh->getSize(iOct);
+      real_t Vcell = (oct_size/bx)*(oct_size/by)*(oct_size/bz);
       
       for( uint32_t c=0; c<nbCellsPerOct; c++ )
       {
@@ -294,12 +277,18 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
         real_t z = oct_pos[IZ] + (cz+0.5)*oct_size/bz - 0.5;
 
         real_t r2 = x*x + y*y + z*z;
-
-        Phi_ana_max = max( Phi_ana_max, Hernquist::phi(r2));
-        Phi_num_max = max( Phi_num_max, U_host(c, fm[IGPHI], iOct));
+        if( r2 < rcore*rcore )
+        {
+          Phi_ana_mean += Hernquist::phi_periodic(x,y,z)*Vcell;
+          Phi_num_mean += U_host(c, fm[IGPHI], iOct)*Vcell;
+          Vcore += Vcell;
+        }        
       }
     }
 
+    Phi_ana_mean /= Vcore;
+    Phi_num_mean /= Vcore;
+
     for( uint32_t iOct=0; iOct<nbOcts; iOct++ )
     {
       bitpit::darray3 oct_pos = amr_mesh->getCoordinates(iOct);
@@ -317,13 +306,18 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
 
         real_t r2 = x*x + y*y + z*z;
 
-        real_t Phi_ana = Hernquist::phi(r2)-Phi_ana_max;
-        real_t Phi_num = U_host(c, fm[IGPHI], iOct)-Phi_num_max;
+        real_t Phi_ana = Hernquist::phi_periodic(x,y,z);
+        real_t Phi_num = U_host(c, fm[IGPHI], iOct)+(Phi_ana_mean-Phi_num_mean);
+        real_t Phi_err = std::abs(Phi_ana-Phi_num)/std::abs(Phi_ana);
 
+        if( r2 < rcore*rcore )
+          BOOST_TEST( Phi_ana == Phi_num, boost::test_tools::tolerance(1E-2) );
         U_host(c, fm[IGPHI], iOct) = U_host(c, fm[IGPHI], iOct);
         U_host(c, fm[IGX], iOct) = Phi_ana;
         U_host(c, fm[IGY], iOct) = Phi_num;
-        U_host(c, fm[IGZ], iOct) = std::abs(Phi_ana-Phi_num)/std::abs(Phi_ana);
+        U_host(c, fm[IGZ], iOct) = Phi_err;
+
+
       }
     }
     Kokkos::deep_copy( Uout, U_host );
@@ -340,19 +334,9 @@ BOOST_AUTO_TEST_SUITE(dyablo)
 BOOST_AUTO_TEST_SUITE(muscl_block)
 BOOST_AUTO_TEST_SUITE(test_GravitySolver_cg)
 
-BOOST_AUTO_TEST_CASE(test_sphere_uniformgrid_noperiodic)
+BOOST_AUTO_TEST_CASE(Hernquist, * boost::unit_test::timeout(120))
 {
-  dyablo::muscl_block::test_GravitySolver(dyablo::muscl_block::mesh_uniformgrid_noperiodic_sphere());
-}
-
-BOOST_AUTO_TEST_CASE(test_sphere_uniformgrid_periodic, * boost::unit_test::timeout(5))
-{
-  dyablo::muscl_block::test_GravitySolver(dyablo::muscl_block::mesh_uniformgrid_periodic_sphere());
-}
-
-BOOST_AUTO_TEST_CASE(test_sphere_amrgrid_noperiodic)
-{
-  dyablo::muscl_block::test_GravitySolver(dyablo::muscl_block::mesh_amrgrid_noperiodic_sphere());
+  dyablo::muscl_block::test_GravitySolver(dyablo::muscl_block::mesh_amrgrid_semiperiodic_sphere());
 }
 
 BOOST_AUTO_TEST_SUITE_END() /* test_GravitySolver_cg */
