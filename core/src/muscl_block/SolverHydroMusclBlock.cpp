@@ -356,6 +356,14 @@ void SolverHydroMusclBlock::next_iteration_impl()
   // perform one step integration
   godunov_unsplit(m_dt);
 
+  {
+    auto fm = fieldMgr.get_id2index();
+    auto U_phi = Kokkos::subview(U, Kokkos::ALL(), std::make_pair(fm[IGPHI],fm[IGX]+1), Kokkos::ALL());
+    auto U2_phi = Kokkos::subview(U2, Kokkos::ALL(), std::make_pair(fm[IGPHI],fm[IGX]+1), Kokkos::ALL());
+    Kokkos::deep_copy(U2_phi, U_phi);
+  }
+
+
   // mesh adaptation (perform refine / coarsen)
   // at the end: most current data will be stored in U
   // amr cycle is automatically disabled when level_min == level_max
