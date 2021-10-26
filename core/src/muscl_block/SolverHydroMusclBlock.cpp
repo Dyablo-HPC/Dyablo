@@ -312,6 +312,8 @@ double SolverHydroMusclBlock::compute_dt_local()
 // =======================================================
 void SolverHydroMusclBlock::next_iteration_impl()
 {
+  auto fm = fieldMgr.get_id2index();
+
   int myRank=params.myRank;
   if (m_iteration % m_nlog == 0) {
     if (myRank==0) {
@@ -346,7 +348,7 @@ void SolverHydroMusclBlock::next_iteration_impl()
       configMap,
       params,
       amr_mesh, 
-      fieldMgr.get_id2index(),
+      fm,
       bx, by, bz,
       timers
     );
@@ -356,11 +358,21 @@ void SolverHydroMusclBlock::next_iteration_impl()
   // perform one step integration
   godunov_unsplit(m_dt);
 
+  if( params.gravity_type & GRAVITY_FIELD )
   {
-    auto fm = fieldMgr.get_id2index();
-    auto U_phi = Kokkos::subview(U, Kokkos::ALL(), std::make_pair(fm[IGPHI],fm[IGX]+1), Kokkos::ALL());
-    auto U2_phi = Kokkos::subview(U2, Kokkos::ALL(), std::make_pair(fm[IGPHI],fm[IGX]+1), Kokkos::ALL());
-    Kokkos::deep_copy(U2_phi, U_phi);
+    auto copy_field = [&](const VarIndex& var)
+    {
+      auto U_phi = Kokkos::subview(U, Kokkos::ALL(), fm[var], Kokkos::ALL());
+      auto U2_phi = Kokkos::subview(U2, Kokkos::ALL(), fm[var], Kokkos::ALL());
+      Kokkos::deep_copy(U2_phi, U_phi);
+    };
+
+    // Copy gravity potential to U2 to use it for next step
+    copy_field(IGPHI);
+    // Copy gravity force field for visualization
+    copy_field(IGX);
+    copy_field(IGY);
+    if(params.dimType == THREE_D) copy_field(IGZ);
   }
 
 
