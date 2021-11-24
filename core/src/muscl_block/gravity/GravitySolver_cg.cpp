@@ -164,7 +164,18 @@ real_t Aii(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, real_t dx,
   return -res;
 }
 
-
+KOKKOS_INLINE_FUNCTION
+void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3])
+{
+  foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
+      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+    {
+      auto cell_size = cells.getCellSize(iCell_CGdata);
+      real_t r = CGdata.at(iCell_CGdata, CG_IR);
+      real_t z = r/Aii(CGdata, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
+      CGdata.at(iCell_CGdata, CG_IZ) = z;
+    } ); 
+}
 
 /// Right-hand term for linear solver : 4 Pi G rho
 KOKKOS_INLINE_FUNCTION
@@ -249,8 +260,10 @@ void GravitySolver_cg::update_gravity_field(
   B = MPI_Allreduce_scalar(B);
 
   // Compute initial residual
+  // x <- last phi
+  // r <- b - Ax
   real_t R = 0;
-  foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
+  foreach_cell.reduce_cell( "Gravity_cg::init_r", CGdata, 
     CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r)
   {
     // Get gravity potential from last iteration as approximate solution
@@ -258,18 +271,20 @@ void GravitySolver_cg::update_gravity_field(
     auto cell_size = cells.getCellSize(iCell_CGdata);
     real_t r = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size)-matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
-    real_t z = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
-    CGdata.at(iCell_CGdata, CG_IZ) = z;
-    CGdata.at(iCell_CGdata, CG_IP) = z; // p <- r
     update_r += r*r ;
   }, Kokkos::Sum<real_t>(R) );  
   R = MPI_Allreduce_scalar(R);
 
+  // z <- M^(-1)r 
+  solve_z( foreach_cell, CGdata, cells, boundarycondition );  
+
+  // p <- z
   // Compute r.z for alpha
   real_t r_dot_z = 0;
   foreach_cell.reduce_cell( "Gravity_cg::r_dot_z", CGdata, 
     CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& r_dot_z)
   {
+    CGdata.at(iCell_CGdata, CG_IP) = CGdata.at(iCell_CGdata, CG_IZ);
     r_dot_z += CGdata.at(iCell_CGdata, CG_IR) * CGdata.at(iCell_CGdata, CG_IZ);
   }, Kokkos::Sum<real_t>(r_dot_z));
   r_dot_z = MPI_Allreduce_scalar(r_dot_z);
@@ -312,10 +327,20 @@ void GravitySolver_cg::update_gravity_field(
       CGdata.at(iCell_CGdata, CG_PHI) += alpha*CGdata.at(iCell_CGdata, CG_IP);
       real_t r = CGdata.at(iCell_CGdata, CG_IR) - alpha*matprod(CGdata, iCell_CGdata, CG_IP, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition);
       CGdata.at(iCell_CGdata, CG_IR) = r;
-      CGdata.at(iCell_CGdata, CG_IZ) = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
       Rnext += r*r;
     }, Kokkos::Sum<real_t>(Rnext));
     Rnext = MPI_Allreduce_scalar(Rnext);
+
+    // z <- M^(-1)r 
+    solve_z( foreach_cell, CGdata, cells, boundarycondition ); 
+
+    foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
+      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+    {
+      auto cell_size = cells.getCellSize(iCell_CGdata);
+      real_t r = CGdata.at(iCell_CGdata, CG_IR);
+      CGdata.at(iCell_CGdata, CG_IZ) = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
+    });
 
     // Compute r.z for alpha
     real_t r_dot_z_next = 0;
