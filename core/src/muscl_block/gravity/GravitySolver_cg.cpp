@@ -25,29 +25,6 @@ struct GravitySolver_cg::Data{
   uint32_t nbOctsPerGroup;
 };
 
-GravitySolver_cg::GravitySolver_cg(
-  const ConfigMap& configMap,
-  const HydroParams& params, 
-  std::shared_ptr<AMRmesh> pmesh,
-  const id2index_t& fm,
-  uint32_t bx, uint32_t by, uint32_t bz,
-  Timers& timers )
- : pdata(new Data
-    {configMap, 
-    params, 
-    pmesh->getLightOctree(), 
-    GhostCommunicator(pmesh),
-    fm,
-    bx, by, bz,
-    timers
-    })
-{
-
-}
-
-GravitySolver_cg::~GravitySolver_cg()
-{}
-
 namespace{
 
 using ForeachCell = AMRBlockForeachCell_group;
@@ -191,7 +168,114 @@ real_t MPI_Allreduce_scalar( real_t local_v )
   return res;
 }
 
+// bx, by, bz dimension of block
+// dx, dy, dz size of cell at level 0 (Lx/bx)
+Kokkos::View<real_t**> compute_inv_M(int bx, int by, int bz, real_t dx, real_t dy, real_t dz)
+{
+  int n = bx*by*bz;
+  Kokkos::View<real_t**> el( "Cholesky:el", n, n );
+  // Fill with Poisson's matrix coefficients (= matprod on fixed grid)
+  for(int i = 0; i<n; i++)
+  {
+    el(i,i) = - 2 * (dx*dy/dz + dx*dz/dy + dy*dz/dx);
+    el(i,i+1) = el(i+1,i) = - dy*dz/dx; 
+    el(i,i-1) = el(i-1,i) = + dy*dz/dx;
+    el(i,i+bx) = el(i+bx,i) = - dx*dz/dy; 
+    el(i,i-bx) = el(i-bx,i) = + dx*dz/dy;
+    el(i,i+bx*by) = el(i+bx*by,i) = - dx*dy/dz; 
+    el(i,i-bx*by) = el(i-bx*by,i) = + dx*dy/dz;
+  }
+
+  for (int i=0;i<n;i++) {
+    for (int j=i;j<n;j++) {
+      real_t sum=el(i,j);
+      for (int k=i-1;k>=0;k--) 
+        sum -= el(i,k)*el(j,k);
+      if (i == j) {
+        if (sum <= 0.0)
+          throw("Cholesky failed");
+        el(i,i)=sqrt(sum);
+      } 
+      else 
+        el(j,i)=sum/el(i,i);
+    }
+  }
+  for (int i=0;i<n;i++) 
+    for (int j=0;j<i;j++) 
+      el(j,i) = 0.;
+
+  Kokkos::View<real_t**> ainv( "M_inv", n, n );
+  for (int i=0;i<n;i++) 
+    for (int j=0;j<=i;j++)
+    {
+      real_t sum = (i==j? 1. : 0.);
+      for (int k=i-1;k>=j;k--) 
+        sum -= el(i,k)*ainv(j,k);
+      ainv(j,i)= sum/el(i,i);
+    }
+  for (int i=n-1;i>=0;i--) 
+    for (int j=0;j<=i;j++)
+    {
+      real_t sum = (i<j? 0. : ainv(j,i));
+      for (int k=i+1;k<n;k++) 
+        sum -= el(k,i)*ainv(j,k);
+      ainv(i,j) = ainv(j,i) = sum/el(i,i);
+    }	
+
+  return ainv;
+}
+
+KOKKOS_INLINE_FUNCTION
+void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3], Kokkos::View<real_t**> inv_M)
+{
+  foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
+      PATCH_LAMBDA(const CellIndex& iCell_CGdata)
+    {
+      real_t zi = 0;
+      int bx = iCell_CGdata.bx;
+      int by = iCell_CGdata.by;
+      int bz = iCell_CGdata.bz;
+      int i = iCell_CGdata.i + iCell_CGdata.j*bx + iCell_CGdata.k*bx*by;
+      for(int j=0; j<bx*by*bz; j++)
+      {
+        CellIndex iCell_k = iCell_CGdata;
+        iCell_k.i=j%bx;
+        iCell_k.j=(j/bx)%by;
+        iCell_k.k=(j/bx)/by;
+
+        real_t rj = CGdata.at(iCell_k, CG_IR);
+        zi += rj*inv_M(i,j);
+      }
+      int level = ;
+      real_t cell_scale = 1.0/(1 << level);
+      CGdata.at(iCell_CGdata, CG_IZ) = cell_scale*zi;
+    } ); 
+}
+
 } // namespace
+
+GravitySolver_cg::GravitySolver_cg(
+  const ConfigMap& configMap,
+  const HydroParams& params, 
+  std::shared_ptr<AMRmesh> pmesh,
+  const id2index_t& fm,
+  uint32_t bx, uint32_t by, uint32_t bz,
+  Timers& timers )
+ : pdata(new Data
+    {configMap, 
+    params, 
+    pmesh->getLightOctree(), 
+    GhostCommunicator(pmesh),
+    fm,
+    bx, by, bz,
+    timers
+    })
+{
+
+}
+
+GravitySolver_cg::~GravitySolver_cg()
+{}
 
 void GravitySolver_cg::update_gravity_field(
     DataArrayBlock U_, DataArrayBlock Ughost_,
