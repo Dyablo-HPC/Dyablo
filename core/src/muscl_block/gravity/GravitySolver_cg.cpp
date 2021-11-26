@@ -130,39 +130,14 @@ real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarInd
   return -res;
 }
 
-KOKKOS_INLINE_FUNCTION
-real_t Aii(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, real_t dx, real_t dy, real_t dz, const BoundaryConditionType boundarycondition[3])
-{
-  constexpr int ndim = 3;
+// AMENT, Marco, KNITTEL, Gunter, WEISKOPF, Daniel, et al. A parallel preconditioned conjugate gradient solver for the Poisson problem on a multi-GPU platform.
+// https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=5452414&tag=1
 
-  Kokkos::Array<real_t, 3> ddir { dx, dy, dz };
-
-  real_t res = 0;
-  for( ComponentIndex3D dir : {IX,IY,IZ} )
-  {
-    CellIndex::offset_t off_L{}; off_L[dir] = -1;
-    CellIndex::offset_t off_R{}; off_R[dir] = +1;
-    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, GCdata);
-    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, GCdata);
-    real_t S = (dx*dy*dz)/ddir[dir];
-
-    real_t hl = ddir[dir];
-    real_t hr = ddir[dir];  
-    if( iCell_L.level_diff()==-1 ) hl *= 0.75; 
-    if( iCell_R.level_diff()==-1 ) hr *= 0.75;
-    if( iCell_L.level_diff()==1 ) hl *= 1.5; 
-    if( iCell_R.level_diff()==1 ) hr *= 1.5;
-
-    real_t dvar_L = -S/hl;
-    real_t dvar_R = S/hr;
-    
-    if( boundarycondition[dir] == BC_ABSORBING && iCell_L.is_boundary() ) dvar_L = 0;
-    if( boundarycondition[dir] == BC_ABSORBING && iCell_R.is_boundary() ) dvar_R = 0;
-    
-    res += (dvar_R - dvar_L);
-  }
-  return -res;
-}
+// A = L + D + L^t = row{ A_z, A_y, A_x, A_{ii}, A_x, A_y, A_z }
+// M^{-1} = KK^t
+// K = I-LD^{-1} = row { A_z/A_{ii}, A_y/A_{ii}, A_x/A_{ii}, 1 }
+// M^{-1} = row{mz, my, mx, m0, mx, my, mz}
+// mk = A_k/A_{ii}; m0 = 1 + mx^2 + my^2 + mz^2
 
 KOKKOS_INLINE_FUNCTION
 void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3])
@@ -170,9 +145,29 @@ void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const 
   foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
       CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
-      auto cell_size = cells.getCellSize(iCell_CGdata);
-      real_t r = CGdata.at(iCell_CGdata, CG_IR);
-      real_t z = r/Aii(CGdata, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
+      auto ddir = cells.getCellSize(iCell_CGdata);
+      real_t m0 = 1.0;
+      real_t z = 0;
+
+      real_t Aii = 2/(ddir[IX]*ddir[IX]) + 2/(ddir[IY]*ddir[IY]) + 2/(ddir[IZ]*ddir[IZ]);
+      for( ComponentIndex3D dir : {IX,IY,IZ} )
+      {
+        CellIndex::offset_t off_L{}; off_L[dir] = -1;
+        CellIndex::offset_t off_R{}; off_R[dir] = +1;
+        CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, CGdata);
+        CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, CGdata);
+        
+        real_t Adir = 1/(ddir[dir]*ddir[dir]);
+        real_t mdir = Adir/Aii;
+        
+        m0 += mdir*mdir;
+
+        z += mdir * (  get_value( CGdata, iCell_L, CG_IR, off_L ) 
+                     + get_value( CGdata, iCell_R, CG_IR, off_R ) );
+
+      }
+
+      z += m0 * CGdata.at(iCell_CGdata, CG_IR);
       CGdata.at(iCell_CGdata, CG_IZ) = z;
     } ); 
 }
@@ -289,12 +284,16 @@ void GravitySolver_cg::update_gravity_field(
   }, Kokkos::Sum<real_t>(r_dot_z));
   r_dot_z = MPI_Allreduce_scalar(r_dot_z);
     
-  std::cout << "GC : " << R << "...";
+  std::cout << "GC : " << R << "..." << std::flush;
   // Conjugate gradient iteration
   int it=0;
   while( R/B > eps*eps )
   {
     it++;
+
+    //if( it%100 == 0 )
+    //  std::cout << "." << std::flush;
+    std::cout << R << std::endl;
     // Communicate ghosts for CG_IP
     // TODO : exchange only CG_IP
     CGdata.exchange_ghosts(ghost_comm);
@@ -333,14 +332,6 @@ void GravitySolver_cg::update_gravity_field(
 
     // z <- M^(-1)r 
     solve_z( foreach_cell, CGdata, cells, boundarycondition ); 
-
-    foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
-    {
-      auto cell_size = cells.getCellSize(iCell_CGdata);
-      real_t r = CGdata.at(iCell_CGdata, CG_IR);
-      CGdata.at(iCell_CGdata, CG_IZ) = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
-    });
 
     // Compute r.z for alpha
     real_t r_dot_z_next = 0;
