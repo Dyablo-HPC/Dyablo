@@ -131,13 +131,13 @@ real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarInd
 }
 
 // AMENT, Marco, KNITTEL, Gunter, WEISKOPF, Daniel, et al. A parallel preconditioned conjugate gradient solver for the Poisson problem on a multi-GPU platform.
-// https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=5452414&tag=1
+// https://www.researchgate.net/publication/221393140_A_Parallel_Preconditioned_Conjugate_Gradient_Solver_for_the_Poisson_Problem_on_a_Multi-GPU_Platform
 
-// A = L + D + L^t = row{ A_z, A_y, A_x, A_{ii}, A_x, A_y, A_z }
-// M^{-1} = KK^t
-// K = I-LD^{-1} = row { A_z/A_{ii}, A_y/A_{ii}, A_x/A_{ii}, 1 }
-// M^{-1} = row{mz, my, mx, m0, mx, my, mz}
-// mk = A_k/A_{ii}; m0 = 1 + mx^2 + my^2 + mz^2
+// A = L + D + L^t = row{ A_z, A_y, A_x, A_0, A_x, A_y, A_z }
+// K = I-LD^{-1} = row { K_z, K_y, K_x, K_0 }
+// K_k = A_k/A_0; K_0 = 1
+// M^{-1} = KK^t = row{mz, my, mx, m0, mx, my, mz}
+// mk = K_k*K_0; m0 = K_0^2 + K_x^2 + K_y^2 + K_z^2
 
 KOKKOS_INLINE_FUNCTION
 void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3])
@@ -146,10 +146,28 @@ void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const 
       CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
       auto ddir = cells.getCellSize(iCell_CGdata);
-      real_t m0 = 1.0;
-      real_t z = 0;
+      real_t dx = ddir[IX];
+      real_t dy = ddir[IY];
+      real_t dz = ddir[IZ];
 
-      real_t Aii = 2/(ddir[IX]*ddir[IX]) + 2/(ddir[IY]*ddir[IY]) + 2/(ddir[IZ]*ddir[IZ]);
+      real_t Ax = -1/(dx*dx);
+      real_t Ay = -1/(dy*dy);
+      real_t Az = -1/(dz*dz);
+      real_t A0 = 2/(dx*dx) + 2/(dy*dy) + 2/(dz*dz);
+
+      real_t Kx = - Ax / A0;
+      real_t Ky = - Ay / A0;
+      real_t Kz = - Az / A0;
+      real_t K0 = 1;
+
+      real_t m[3];
+      m[IX] = Kx*K0;
+      m[IY] = Ky*K0;
+      m[IZ] = Kz*K0;
+      real_t m0 = K0*K0 + Kx*Kx + Ky*Ky + Kz*Kz;
+
+      real_t z = m0 * CGdata.at(iCell_CGdata, CG_IR);
+
       for( ComponentIndex3D dir : {IX,IY,IZ} )
       {
         CellIndex::offset_t off_L{}; off_L[dir] = -1;
@@ -157,17 +175,11 @@ void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const 
         CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, CGdata);
         CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, CGdata);
         
-        real_t Adir = 1/(ddir[dir]*ddir[dir]);
-        real_t mdir = Adir/Aii;
-        
-        m0 += mdir*mdir;
 
-        z += mdir * (  get_value( CGdata, iCell_L, CG_IR, off_L ) 
-                     + get_value( CGdata, iCell_R, CG_IR, off_R ) );
+        z += m[dir] * (  get_value( CGdata, iCell_L, CG_IR, off_L ) 
+                       + get_value( CGdata, iCell_R, CG_IR, off_R ) );
 
       }
-
-      z += m0 * CGdata.at(iCell_CGdata, CG_IR);
       CGdata.at(iCell_CGdata, CG_IZ) = z;
     } ); 
 }
