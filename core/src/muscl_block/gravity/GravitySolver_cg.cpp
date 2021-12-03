@@ -36,6 +36,7 @@ constexpr VarIndex CG_IP = (VarIndex)0;
 constexpr VarIndex CG_IR = (VarIndex)1;
 constexpr VarIndex CG_PHI = (VarIndex)2;
 constexpr VarIndex CG_IZ = (VarIndex)3;
+constexpr VarIndex CG_IZ2 = (VarIndex)4;
 
 KOKKOS_INLINE_FUNCTION
 real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, const CellIndex::offset_t& offset)
@@ -142,16 +143,69 @@ real_t Aii(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, real_t dx,
 }
 
 KOKKOS_INLINE_FUNCTION
-void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3])
+void solve_z(const ForeachCell& foreach_cell, GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3], const GhostCommunicator& ghost_comm)
 {
-  foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+  auto jacobi_step = [&](VarIndex IZ_in, VarIndex IZ_out)
+  {
+    foreach_cell.foreach_cell( "Gravity_cg::jacobi_step", CGdata, 
+        CELL_LAMBDA(const CellIndex& iCell_CGdata)
     {
-      auto cell_size = cells.getCellSize(iCell_CGdata);
-      real_t r = CGdata.at(iCell_CGdata, CG_IR);
-      real_t z = r/Aii(CGdata, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
-      CGdata.at(iCell_CGdata, CG_IZ) = z;
-    } ); 
+      auto ddir = cells.getCellSize(iCell_CGdata);
+      real_t dx = ddir[IX];
+      real_t dy = ddir[IZ];
+      real_t dz = ddir[IY];
+      
+      //z = 1/aii * (r - sum (Aij rj) )
+      real_t aii = 0;
+      real_t z = CGdata.at(iCell_CGdata, CG_IR);
+      for( ComponentIndex3D dir : {IX,IY,IZ} )
+      {
+        CellIndex::offset_t off_L{}; off_L[dir] = -1;
+        CellIndex::offset_t off_R{}; off_R[dir] = +1;
+        CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, CGdata);
+        CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, CGdata);
+        real_t S = (dx*dy*dz)/ddir[dir];
+
+        real_t hl = ddir[dir];
+        real_t hr = ddir[dir];  
+        if( iCell_L.level_diff()==-1 ) hl *= 0.75; 
+        if( iCell_R.level_diff()==-1 ) hr *= 0.75;
+        if( iCell_L.level_diff()==1 ) hl *= 1.5; 
+        if( iCell_R.level_diff()==1 ) hr *= 1.5;
+
+        real_t dvar_L = S*( get_value( CGdata, iCell_L, IZ_in, off_L ) )/hl;
+        real_t dvar_R = S*( get_value( CGdata, iCell_R, IZ_in, off_R ) )/hr;
+        aii += S/hr+S/hl;
+        
+        if( boundarycondition[dir] == BC_ABSORBING && iCell_L.is_boundary() ) dvar_L = 0;
+        if( boundarycondition[dir] == BC_ABSORBING && iCell_R.is_boundary() ) dvar_R = 0;
+        
+        z -= (dvar_R + dvar_L);
+      }      
+
+      z = z/aii;
+      CGdata.at(iCell_CGdata, IZ_out) = z;
+    } );
+  };
+
+  jacobi_step(CG_IR, CG_IZ);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ, CG_IZ2);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ2, CG_IZ);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ, CG_IZ2);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ2, CG_IZ);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ, CG_IZ2);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ2, CG_IZ);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ, CG_IZ2);
+  //CGdata.exchange_ghosts(ghost_comm);
+  jacobi_step(CG_IZ2, CG_IZ);
+
 }
 
 /// Right-hand term for linear solver : 4 Pi G rho
@@ -166,90 +220,6 @@ real_t MPI_Allreduce_scalar( real_t local_v )
   real_t res;
   MPI_Allreduce( &local_v, &res, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
   return res;
-}
-
-// bx, by, bz dimension of block
-// dx, dy, dz size of cell at level 0 (Lx/bx)
-Kokkos::View<real_t**> compute_inv_M(int bx, int by, int bz, real_t dx, real_t dy, real_t dz)
-{
-  int n = bx*by*bz;
-  Kokkos::View<real_t**> el( "Cholesky:el", n, n );
-  // Fill with Poisson's matrix coefficients (= matprod on fixed grid)
-  for(int i = 0; i<n; i++)
-  {
-    el(i,i) = - 2 * (dx*dy/dz + dx*dz/dy + dy*dz/dx);
-    el(i,i+1) = el(i+1,i) = - dy*dz/dx; 
-    el(i,i-1) = el(i-1,i) = + dy*dz/dx;
-    el(i,i+bx) = el(i+bx,i) = - dx*dz/dy; 
-    el(i,i-bx) = el(i-bx,i) = + dx*dz/dy;
-    el(i,i+bx*by) = el(i+bx*by,i) = - dx*dy/dz; 
-    el(i,i-bx*by) = el(i-bx*by,i) = + dx*dy/dz;
-  }
-
-  for (int i=0;i<n;i++) {
-    for (int j=i;j<n;j++) {
-      real_t sum=el(i,j);
-      for (int k=i-1;k>=0;k--) 
-        sum -= el(i,k)*el(j,k);
-      if (i == j) {
-        if (sum <= 0.0)
-          throw("Cholesky failed");
-        el(i,i)=sqrt(sum);
-      } 
-      else 
-        el(j,i)=sum/el(i,i);
-    }
-  }
-  for (int i=0;i<n;i++) 
-    for (int j=0;j<i;j++) 
-      el(j,i) = 0.;
-
-  Kokkos::View<real_t**> ainv( "M_inv", n, n );
-  for (int i=0;i<n;i++) 
-    for (int j=0;j<=i;j++)
-    {
-      real_t sum = (i==j? 1. : 0.);
-      for (int k=i-1;k>=j;k--) 
-        sum -= el(i,k)*ainv(j,k);
-      ainv(j,i)= sum/el(i,i);
-    }
-  for (int i=n-1;i>=0;i--) 
-    for (int j=0;j<=i;j++)
-    {
-      real_t sum = (i<j? 0. : ainv(j,i));
-      for (int k=i+1;k<n;k++) 
-        sum -= el(k,i)*ainv(j,k);
-      ainv(i,j) = ainv(j,i) = sum/el(i,i);
-    }	
-
-  return ainv;
-}
-
-KOKKOS_INLINE_FUNCTION
-void solve_z(const ForeachCell& foreach_cell, const GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3], Kokkos::View<real_t**> inv_M)
-{
-  foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
-      PATCH_LAMBDA(const CellIndex& iCell_CGdata)
-    {
-      real_t zi = 0;
-      int bx = iCell_CGdata.bx;
-      int by = iCell_CGdata.by;
-      int bz = iCell_CGdata.bz;
-      int i = iCell_CGdata.i + iCell_CGdata.j*bx + iCell_CGdata.k*bx*by;
-      for(int j=0; j<bx*by*bz; j++)
-      {
-        CellIndex iCell_k = iCell_CGdata;
-        iCell_k.i=j%bx;
-        iCell_k.j=(j/bx)%by;
-        iCell_k.k=(j/bx)/by;
-
-        real_t rj = CGdata.at(iCell_k, CG_IR);
-        zi += rj*inv_M(i,j);
-      }
-      int level = ;
-      real_t cell_scale = 1.0/(1 << level);
-      CGdata.at(iCell_CGdata, CG_IZ) = cell_scale*zi;
-    } ); 
 }
 
 } // namespace
@@ -311,7 +281,7 @@ void GravitySolver_cg::update_gravity_field(
   GlobalArray Uout = foreach_cell.get_global_array(Uout_, 0, 0, 0, fm);
 
   // Setup field manager for CGdata
-  FieldManager fieldManager( {CG_IP, CG_IR, CG_PHI, CG_IZ} );
+  FieldManager fieldManager( {CG_IP, CG_IR, CG_PHI, CG_IZ, CG_IZ2} );
   int fm_gc_count = fieldManager.nbfields();
   id2index_t fm_cg = fieldManager.get_id2index();
   // Allocate global array
@@ -360,7 +330,7 @@ void GravitySolver_cg::update_gravity_field(
   R = MPI_Allreduce_scalar(R);
 
   // z <- M^(-1)r 
-  solve_z( foreach_cell, CGdata, cells, boundarycondition );  
+  solve_z( foreach_cell, CGdata, cells, boundarycondition, ghost_comm );  
 
   // p <- z
   // Compute r.z for alpha
@@ -373,12 +343,14 @@ void GravitySolver_cg::update_gravity_field(
   }, Kokkos::Sum<real_t>(r_dot_z));
   r_dot_z = MPI_Allreduce_scalar(r_dot_z);
     
-  std::cout << "GC : " << R << "...";
+  std::cout << "GC : " << R << "..." << std::flush;
   // Conjugate gradient iteration
   int it=0;
   while( R/B > eps*eps )
   {
     it++;
+    std::cout << it << " : " << R << std::endl;
+    if( ! it%10 ) std::cout << "." << std::flush;
     // Communicate ghosts for CG_IP
     // TODO : exchange only CG_IP
     CGdata.exchange_ghosts(ghost_comm);
@@ -416,15 +388,7 @@ void GravitySolver_cg::update_gravity_field(
     Rnext = MPI_Allreduce_scalar(Rnext);
 
     // z <- M^(-1)r 
-    solve_z( foreach_cell, CGdata, cells, boundarycondition ); 
-
-    foreach_cell.foreach_cell( "Gravity_cg::solve_z", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
-    {
-      auto cell_size = cells.getCellSize(iCell_CGdata);
-      real_t r = CGdata.at(iCell_CGdata, CG_IR);
-      CGdata.at(iCell_CGdata, CG_IZ) = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r
-    });
+    solve_z( foreach_cell, CGdata, cells, boundarycondition, ghost_comm); 
 
     // Compute r.z for alpha
     real_t r_dot_z_next = 0;
