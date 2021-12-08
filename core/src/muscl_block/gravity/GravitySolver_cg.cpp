@@ -142,9 +142,14 @@ real_t Aii(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, real_t dx,
   return -res;
 }
 
-KOKKOS_INLINE_FUNCTION
-void solve_z(const ForeachCell& foreach_cell, GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition[3], const GhostCommunicator& ghost_comm)
+void solve_z(const ForeachCell& foreach_cell, GhostedArray& CGdata, const ForeachCell::CellMetaData& cells, const BoundaryConditionType boundarycondition_[3], const GhostCommunicator& ghost_comm)
 {
+  Kokkos::Array<BoundaryConditionType,3> boundarycondition{
+    boundarycondition_[IX],
+    boundarycondition_[IY],
+    boundarycondition_[IZ],
+  };
+
   auto jacobi_step = [&](VarIndex IZ_in, VarIndex IZ_out)
   {
     foreach_cell.foreach_cell( "Gravity_cg::jacobi_step", CGdata, 
@@ -157,7 +162,7 @@ void solve_z(const ForeachCell& foreach_cell, GhostedArray& CGdata, const Foreac
       
       //z = 1/aii * (r - sum (Aij rj) )
       real_t aii = 0;
-      real_t z = CGdata.at(iCell_CGdata, CG_IR);
+      real_t z = -CGdata.at(iCell_CGdata, CG_IR);
       for( ComponentIndex3D dir : {IX,IY,IZ} )
       {
         CellIndex::offset_t off_L{}; off_L[dir] = -1;
@@ -183,27 +188,34 @@ void solve_z(const ForeachCell& foreach_cell, GhostedArray& CGdata, const Foreac
         z -= (dvar_R + dvar_L);
       }      
 
-      z = z/aii;
+      z = -z/aii;
       CGdata.at(iCell_CGdata, IZ_out) = z;
     } );
   };
 
+  // foreach_cell.foreach_cell( "Gravity_cg::jacobi_step", CGdata, 
+  //       CELL_LAMBDA(const CellIndex& iCell_CGdata)
+  // {
+  //   auto ddir = cells.getCellSize(iCell_CGdata);
+  //   CGdata.at(iCell_CGdata, CG_IZ) = CGdata.at(iCell_CGdata, CG_IR)/ddir[IX];
+  // });
+
   jacobi_step(CG_IR, CG_IZ);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ, CG_IZ2);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ2, CG_IZ);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ, CG_IZ2);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ2, CG_IZ);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ, CG_IZ2);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ2, CG_IZ);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ, CG_IZ2);
-  //CGdata.exchange_ghosts(ghost_comm);
+  CGdata.exchange_ghosts(ghost_comm);
   jacobi_step(CG_IZ2, CG_IZ);
 
 }
