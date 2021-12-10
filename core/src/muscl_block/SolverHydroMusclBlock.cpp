@@ -43,6 +43,30 @@ namespace dyablo { namespace muscl_block {
 // ==== CLASS SolverHydroMusclBlock IMPL =================
 // =======================================================
 
+void SolverHydroMusclBlock::init_tracers()
+{
+  // TODO : properly initialize with useful data
+  int Nx=10, Ny=10, Nz=10;
+  real_t L = 1.0;
+  int Ntracers = Nx*Ny*Nz;
+  ParticleArray tracers( "Tracers", Ntracers, TRACER_VAR_COUNT );
+  Kokkos::parallel_for( "Init Tracers", Ntracers,
+    KOKKOS_LAMBDA( uint32_t iTracer )
+  {
+    real_t x = (Ntracers%Nx) * (L/Nx);
+    real_t y = ((Ntracers/Nx)%Ny) * (L/Nx);
+    real_t z = (Ntracers/(Nx*Ny)) * (L/Nx);
+
+    tracers( iTracer, PX ) = x;
+    tracers( iTracer, PY ) = y;
+    tracers( iTracer, PZ ) = z;
+    tracers( iTracer, VX ) = L/2-x;
+    tracers( iTracer, VY ) = L/2-y;
+    tracers( iTracer, VZ ) = L/2-z;
+    tracers( iTracer, M ) = iTracer;
+  });
+  this->tracer_particles = tracers;
+}
 // =======================================================
 // =======================================================
 /**
@@ -118,6 +142,9 @@ SolverHydroMusclBlock::SolverHydroMusclBlock(HydroParams& params,
   
   // copy U into U2
   Kokkos::deep_copy(U2,U);
+
+  // Particles initializtaion
+  init_tracers();
 
   // compute initialize time step
   compute_dt();
@@ -356,6 +383,27 @@ void SolverHydroMusclBlock::next_iteration_impl()
   // perform one step integration
   godunov_unsplit(m_dt);
 
+  // Update particle positions
+  // TODO : do it properly
+  {
+    ParticleArray& tracers = this->tracer_particles;
+    real_t dt = this->m_dt;
+    Kokkos::parallel_for( "Particle update", tracers.extent(0),
+      KOKKOS_LAMBDA( uint32_t iParticle )
+    {
+      real_t& x = tracers(iParticle, PX);
+      real_t vx = tracers(iParticle, VX);
+      real_t& y = tracers(iParticle, PY);
+      real_t vy = tracers(iParticle, VY);
+      real_t& z = tracers(iParticle, PZ);
+      real_t vz = tracers(iParticle, VZ);
+
+      x += dt * vx;
+      y += dt * vy;
+      z += dt * vz;
+    });
+  }
+
   // mesh adaptation (perform refine / coarsen)
   // at the end: most current data will be stored in U
   // amr cycle is automatically disabled when level_min == level_max
@@ -421,6 +469,7 @@ void SolverHydroMusclBlock::save_solution_impl()
 
   timers.get("outputs").start();
 
+  // TODO Add particle output
   this->io_manager->save_snapshot(U, Ughost, m_iteration, m_t);
 
   timers.get("outputs").stop();

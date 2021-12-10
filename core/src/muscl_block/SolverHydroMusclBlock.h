@@ -29,6 +29,15 @@
 
 namespace dyablo { namespace muscl_block {
 
+using ParticleArray = Kokkos::View<real_t**>;
+// TODO use field manager
+enum TracerVar{
+  PX, PY, PZ,
+  VX, VY, VZ,
+  M,
+  TRACER_VAR_COUNT
+};
+
 /**
  * Main hydrodynamics data structure for 2D/3D MUSCL-Hancock scheme
  * for block AMR.
@@ -94,6 +103,8 @@ public:
   //! flux accumulator - array of octant's block data
   DataArrayBlock Fluxes;
 
+  ParticleArray tracer_particles; 
+
   //! field manager for scalar variables mapping to memory index
   FieldManager fieldMgr;
   
@@ -109,6 +120,7 @@ public:
   
   //! init wrapper (actual initialization)
   void init(DataArrayBlock Udata);
+  void init_tracers();
 
   //! override base class, do_amr_cycle is supposed to be called after
   //! the numerical scheme (godunov_unsplit)
