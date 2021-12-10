@@ -12,6 +12,8 @@
 
 #include "shared/amr/AMRmesh.h"
 
+#include "muscl_block/particles/ParticleArray.h"
+
 namespace dyablo {
 
 /**
@@ -213,7 +215,7 @@ public:
   uint64_t       m_global_num_quads;
   uint32_t       m_local_num_quads;
 
-private:
+public:
 
   /*
    * XMDF utilities.

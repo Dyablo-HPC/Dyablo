@@ -1240,12 +1240,7 @@ void
 HDF5_Writer::io_xdmf_write_footer()
 {
   
-  FILE *fd = this->m_xdmf_file;
-  
-  fprintf(fd, "    </Grid>\n");
-  fprintf(fd, "  </Domain>\n");
-  fprintf(fd, "</Xdmf>\n");
-  
+  FILE *fd = this->m_xdmf_file;  
 } // HDF5_Writer::io_xdmf_write_footer
 
 // =======================================================

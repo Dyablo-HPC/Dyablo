@@ -26,17 +26,9 @@
 #include "shared/amr/LightOctree.h"
 #include "muscl_block/update/MusclBlockUpdate.h"
 #include "muscl_block/io/IOManager.h"
+#include "muscl_block/particles/ParticleArray.h"
 
 namespace dyablo { namespace muscl_block {
-
-using ParticleArray = Kokkos::View<real_t**>;
-// TODO use field manager
-enum TracerVar{
-  PX, PY, PZ,
-  VX, VY, VZ,
-  M,
-  TRACER_VAR_COUNT
-};
 
 /**
  * Main hydrodynamics data structure for 2D/3D MUSCL-Hancock scheme

@@ -53,9 +53,9 @@ void SolverHydroMusclBlock::init_tracers()
   Kokkos::parallel_for( "Init Tracers", Ntracers,
     KOKKOS_LAMBDA( uint32_t iTracer )
   {
-    real_t x = (Ntracers%Nx) * (L/Nx);
-    real_t y = ((Ntracers/Nx)%Ny) * (L/Nx);
-    real_t z = (Ntracers/(Nx*Ny)) * (L/Nx);
+    real_t x = (iTracer%Nx) * (L/Nx);
+    real_t y = ((iTracer/Nx)%Ny) * (L/Ny);
+    real_t z = (iTracer/(Nx*Ny)) * (L/Nz);
 
     tracers( iTracer, PX ) = x;
     tracers( iTracer, PY ) = y;
@@ -391,16 +391,10 @@ void SolverHydroMusclBlock::next_iteration_impl()
     Kokkos::parallel_for( "Particle update", tracers.extent(0),
       KOKKOS_LAMBDA( uint32_t iParticle )
     {
-      real_t& x = tracers(iParticle, PX);
-      real_t vx = tracers(iParticle, VX);
-      real_t& y = tracers(iParticle, PY);
-      real_t vy = tracers(iParticle, VY);
-      real_t& z = tracers(iParticle, PZ);
-      real_t vz = tracers(iParticle, VZ);
-
-      x += dt * vx;
-      y += dt * vy;
-      z += dt * vz;
+      
+      tracers(iParticle, PX) += dt * tracers(iParticle, VX);
+      tracers(iParticle, PY) += dt * tracers(iParticle, VY);
+      tracers(iParticle, PZ) += dt * tracers(iParticle, VZ);
     });
   }
 
@@ -470,7 +464,7 @@ void SolverHydroMusclBlock::save_solution_impl()
   timers.get("outputs").start();
 
   // TODO Add particle output
-  this->io_manager->save_snapshot(U, Ughost, m_iteration, m_t);
+  this->io_manager->save_snapshot(U, Ughost, tracer_particles, m_iteration, m_t);
 
   timers.get("outputs").stop();
     

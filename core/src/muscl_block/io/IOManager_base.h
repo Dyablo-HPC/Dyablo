@@ -4,6 +4,7 @@
 #include "shared/FieldManager.h"
 #include "utils/misc/RegisteringFactory.h"
 #include "utils/monitoring/Timers.h"
+#include "muscl_block/particles/ParticleArray.h"
 
 namespace dyablo {
 namespace muscl_block {
@@ -31,7 +32,7 @@ public:
    * @param iter iteration number
    * @param time physical time of the simulation
    **/
-  virtual void save_snapshot( const DataArrayBlock& U, const DataArrayBlock& Ughost, uint32_t iter, real_t time ) = 0;
+  virtual void save_snapshot( const DataArrayBlock& U, const DataArrayBlock& Ughost, const ParticleArray& tracers, uint32_t iter, real_t time ) = 0;
 };
 
 using IOManagerFactory = RegisteringFactory< IOManager, 
