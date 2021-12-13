@@ -1170,8 +1170,9 @@ HDF5_Writer::io_xdmf_write_main_include(const std::string &name)
 
   FILE *fd = this->m_main_xdmf_file;
 
+  // Grid[1] is amr mesh, grid[2] are particles
   fprintf(fd, "      <xi:include href=\"%s\""
-	  " xpointer=\"xpointer(//Xdmf/Domain/Grid)\" />\n", name.c_str());
+	 " xpointer=\"xpointer(//Xdmf/Domain/Grid[1])\" />\n", name.c_str());
 
 } // HDF5_Writer::io_xdmf_write_main_include
 
