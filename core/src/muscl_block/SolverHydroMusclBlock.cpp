@@ -386,16 +386,61 @@ void SolverHydroMusclBlock::next_iteration_impl()
   // Update particle positions
   // TODO : do it properly
   {
+    timers.get("Particles").start();
+
     ParticleArray& tracers = this->tracer_particles;
     real_t dt = this->m_dt;
+    DataArrayBlock& U = this->U;
+    const LightOctree& lmesh = this->amr_mesh->getLightOctree();
+    auto fm = fieldMgr.get_id2index();
+    real_t bx = this->bx;
+    real_t by = this->by;
+    real_t bz = this->bz;
+    real_t xmin = params.xmin; 
+    real_t ymin = params.ymin;
+    real_t zmin = params.zmin; 
+    real_t xmax = params.xmax; 
+    real_t ymax = params.ymax;
+    real_t zmax = params.zmax;        
+
     Kokkos::parallel_for( "Particle update", tracers.extent(0),
       KOKKOS_LAMBDA( uint32_t iParticle )
     {
-      
-      tracers(iParticle, PX) += dt * tracers(iParticle, VX);
-      tracers(iParticle, PY) += dt * tracers(iParticle, VY);
-      tracers(iParticle, PZ) += dt * tracers(iParticle, VZ);
+      real_t& x = tracers(iParticle, PX);
+      real_t& y = tracers(iParticle, PY);
+      real_t& z = tracers(iParticle, PZ);
+      real_t& vx = tracers(iParticle, VX);
+      real_t& vy = tracers(iParticle, VY);
+      real_t& vz = tracers(iParticle, VZ);
+
+      LightOctree::OctantIndex iOct = lmesh.getiOctFromPos( {x,y,z} );
+      real_t oct_size = lmesh.getSize( iOct );
+      LightOctree::pos_t oct_corner = lmesh.getCorner( iOct );
+      oct_corner[IX] = xmin + oct_corner[IX] * (xmax-xmin);
+      oct_corner[IY] = ymin + oct_corner[IY] * (ymax-ymin);
+      oct_corner[IZ] = zmin + oct_corner[IZ] * (zmax-zmin);      
+      LightOctree::pos_t cell_size; 
+      cell_size[IX] = oct_size * (xmax-xmin)/bx;
+      cell_size[IY] = oct_size * (ymax-ymin)/by;
+      cell_size[IZ] = oct_size * (zmax-zmin)/bz;
+
+      int ix = (x-oct_corner[IX])/cell_size[IX];
+      int iy = (y-oct_corner[IY])/cell_size[IY];
+      int iz = (z-oct_corner[IZ])/cell_size[IZ];      
+      uint32_t iCell = ix + bx*iy + bx*by*iz;
+
+      vx = U(iCell, fm[IU], iOct.iOct);
+      vy = U(iCell, fm[IV], iOct.iOct);
+      vz = U(iCell, fm[IW], iOct.iOct);
+      x += dt * vx;
+      y += dt * vy;
+      z += dt * vz;
+      x = xmin + fmod(x-2*xmin+xmax,xmax-xmin);
+      y = ymin + fmod(y-2*ymin+xmax,ymax-ymin);
+      z = zmin + fmod(z-2*zmin+xmax,zmax-zmin);
     });
+
+    timers.get("Particles").stop();
   }
 
   // mesh adaptation (perform refine / coarsen)
