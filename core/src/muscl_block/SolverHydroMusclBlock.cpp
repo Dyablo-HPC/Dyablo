@@ -401,7 +401,7 @@ void SolverHydroMusclBlock::next_iteration_impl()
     real_t zmin = params.zmin; 
     real_t xmax = params.xmax; 
     real_t ymax = params.ymax;
-    real_t zmax = params.zmax;        
+    real_t zmax = params.zmax;   
 
     Kokkos::parallel_for( "Particle update", tracers.extent(0),
       KOKKOS_LAMBDA( uint32_t iParticle )
@@ -413,7 +413,21 @@ void SolverHydroMusclBlock::next_iteration_impl()
       real_t& vy = tracers(iParticle, VY);
       real_t& vz = tracers(iParticle, VZ);
 
-      LightOctree::OctantIndex iOct = lmesh.getiOctFromPos( {x,y,z} );
+      real_t x01 = (x-xmin)/(xmax-xmin);
+      real_t y01 = (y-ymin)/(ymax-ymin);
+      real_t z01 = (z-zmin)/(zmax-zmin);
+      assert( x01 >= 0 && x01 <= 1.0 );
+      assert( y01 >= 0 && y01 <= 1.0 );
+      assert( z01 >= 0 && x01 <= 1.0 );
+      if( x01 == 0.0 ) x01 = nextafter(0.0, 1.0);
+      if( x01 == 1.0 ) x01 = nextafter(1.0, 0.0);
+      if( y01 == 0.0 ) y01 = nextafter(0.0, 1.0);
+      if( y01 == 1.0 ) y01 = nextafter(1.0, 0.0);
+      if( z01 == 0.0 ) z01 = nextafter(0.0, 1.0);
+      if( z01 == 1.0 ) x01 = nextafter(1.0, 0.0);
+
+      LightOctree::OctantIndex iOct = lmesh.getiOctFromPos( {x01,y01,z01} );
+      assert(!iOct.isGhost);
       real_t oct_size = lmesh.getSize( iOct );
       LightOctree::pos_t oct_corner = lmesh.getCorner( iOct );
       oct_corner[IX] = xmin + oct_corner[IX] * (xmax-xmin);
