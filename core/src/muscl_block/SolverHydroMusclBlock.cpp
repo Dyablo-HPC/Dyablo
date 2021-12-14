@@ -401,9 +401,42 @@ void SolverHydroMusclBlock::next_iteration_impl()
     real_t zmin = params.zmin; 
     real_t xmax = params.xmax; 
     real_t ymax = params.ymax;
-    real_t zmax = params.zmax;   
+    real_t zmax = params.zmax;
+    int max_level = params.level_max;
+    int ndim = 3;
 
-    Kokkos::parallel_for( "Particle update", tracers.extent(0),
+    uint32_t nbParticles = tracers.extent(0);
+    int mpi_size = amr_mesh->getNproc();
+    Kokkos::View<uint32_t*> particle_domain( "particle_domain", nbParticles);
+    Kokkos::View<uint32_t*> particle_send_count( "particle_send_count", mpi_size);
+    Kokkos::parallel_for( "Particle domain", nbParticles,
+      KOKKOS_LAMBDA( uint32_t iParticle )
+    {
+      real_t x = tracers(iParticle, PX);
+      real_t y = tracers(iParticle, PY);
+      real_t z = tracers(iParticle, PZ);
+      real_t x01 = (x-xmin)/(xmax-xmin);
+      real_t y01 = (y-ymin)/(ymax-ymin);
+      real_t z01 = (z-zmin)/(zmax-zmin);
+      assert( x01 >= 0 && x01 <= 1.0 );
+      assert( y01 >= 0 && y01 <= 1.0 );
+      assert( z01 >= 0 && x01 <= 1.0 );
+      if( x01 == 0.0 ) x01 = nextafter(0.0, 1.0);
+      if( x01 == 1.0 ) x01 = nextafter(1.0, 0.0);
+      if( y01 == 0.0 ) y01 = nextafter(0.0, 1.0);
+      if( y01 == 1.0 ) y01 = nextafter(1.0, 0.0);
+      if( z01 == 0.0 ) z01 = nextafter(0.0, 1.0);
+      if( z01 == 1.0 ) x01 = nextafter(1.0, 0.0);   
+      
+      int domain = lmesh.getDomainFromPos({x01,y01,z01});
+
+      particle_domain(iParticle) = domain;
+      Kokkos::atomic_increment( &particle_send_count( domain ) );
+    });
+
+    todo : échanger particules
+
+    Kokkos::parallel_for( "Particle update", nbParticles,
       KOKKOS_LAMBDA( uint32_t iParticle )
     {
       real_t& x = tracers(iParticle, PX);

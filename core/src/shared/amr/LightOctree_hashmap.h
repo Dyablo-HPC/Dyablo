@@ -28,13 +28,38 @@ public:
     LightOctree_hashmap( const AMRmesh_t* pmesh, uint8_t level_min, uint8_t level_max )
     : oct_map(pmesh->getNumOctants()+pmesh->getNumGhosts()),
       oct_data("LightOctree::oct_data", pmesh->getNumOctants()+pmesh->getNumGhosts(), OCT_DATA_COUNT),
-      numOctants(pmesh->getNumOctants()), numGhosts(pmesh->getNumGhosts()) , min_level(level_min), max_level(level_max), ndim(pmesh->getDim())
+      numOctants(pmesh->getNumOctants()), numGhosts(pmesh->getNumGhosts()) , min_level(level_min), max_level(level_max), 
+      morton_intervals("morton_intervals", pmesh->getNproc()+1), ndim(pmesh->getDim())
     {
         is_periodic[IX] = pmesh->getPeriodic(IX*2);
         is_periodic[IY] = pmesh->getPeriodic(IY*2);
         is_periodic[IZ] = pmesh->getPeriodic(IZ*2);
         std::cout << "LightOctree rehash ..." << std::endl;
         init(pmesh, oct_data, oct_map, numOctants, min_level, max_level);
+
+        auto morton_intervals_host = Kokkos::create_mirror_view( morton_intervals );
+        morton_intervals_host(morton_intervals_host.size()-1) = uint64_t(-1);
+        morton_t first_morton;
+        {
+            auto pos = pmesh->getCenter((uint32_t)0);
+            index_t<3> logical_coords;
+            uint32_t octant_count = pow_2( max_level );
+            real_t octant_size = 1.0/octant_count;
+            logical_coords[IX] = std::floor(pos[IX]/octant_size);
+            logical_coords[IY] = std::floor(pos[IY]/octant_size);
+            logical_coords[IZ] = (ndim-2)*std::floor(pos[IZ]/octant_size);
+
+            first_morton = compute_morton_key( logical_coords );
+        }
+
+        int rank = pmesh->getRank();
+        morton_intervals_host(rank) = first_morton;
+
+        MPI_Allgather(  MPI_IN_PLACE                , 1, MPI_UINT64_T, 
+                        &morton_intervals_host(0)   , 1, MPI_UINT64_T,
+                        MPI_COMM_WORLD );
+
+        Kokkos::deep_copy(morton_intervals, morton_intervals_host);
     }
     //! @copydoc LightOctree_base::getNumOctants()
     KOKKOS_INLINE_FUNCTION uint32_t getNumOctants() const
@@ -248,6 +273,35 @@ public:
         return {};
     }
 
+    KOKKOS_INLINE_FUNCTION
+    int getDomainFromPos(const pos_t& pos) const
+    {
+        assert( 0 < pos[IX] && pos[IX] < 1 );
+        assert( 0 < pos[IY] && pos[IY] < 1 );
+        if(ndim == 3)
+            assert( 0 < pos[IZ] && pos[IZ] < 1 );
+        else
+            assert( pos[IZ] == 0 );
+        morton_t morton;
+        {
+            index_t<3> logical_coords;
+            uint32_t octant_count = pow_2( max_level );
+            real_t octant_size = 1.0/octant_count;
+            logical_coords[IX] = std::floor(pos[IX]/octant_size);
+            logical_coords[IY] = std::floor(pos[IY]/octant_size);
+            logical_coords[IZ] = (ndim-2)*std::floor(pos[IZ]/octant_size);
+
+            morton = compute_morton_key( logical_coords );
+        }
+
+        // first i with morton_intervals[i] > morton, minus 1
+        for(size_t i=0; i<morton_intervals.size(); i++)
+            if( morton_intervals(i) > morton )
+                return i-1;
+        assert(false);
+        return 0;
+    }
+
 private:
     using morton_t = uint64_t; //! Type of morton index
     using level_t = uint8_t; //! Type for level
@@ -265,6 +319,7 @@ private:
         ISBOUND,
         OCT_DATA_COUNT
     };
+
     using oct_data_t = DataArray;
     //! Kokkos::view containing octants position and level 
     //! ex: (oct_data(iOct, ILEVEL) is octant level)
@@ -288,7 +343,8 @@ private:
     uint32_t numOctants, numGhosts; //! Number of local octants (no ghosts), Number of ghosts.
     level_t min_level; //! Coarser level of the octree
     level_t max_level; //! Finer level of the octree
-    Kokkos::Array<bool,3> is_periodic;   
+    Kokkos::View<morton_t*> morton_intervals;
+    Kokkos::Array<bool,3> is_periodic; 
     
 protected:
     int ndim; //! 2D or 3D 
