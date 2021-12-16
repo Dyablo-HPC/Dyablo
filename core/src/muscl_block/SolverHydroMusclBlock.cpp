@@ -408,7 +408,7 @@ void SolverHydroMusclBlock::next_iteration_impl()
     uint32_t nbParticles = tracers.extent(0);
     int mpi_size = amr_mesh->getNproc();
     Kokkos::View<uint32_t*> particle_domain( "particle_domain", nbParticles);
-    Kokkos::View<uint32_t*> particle_send_count( "particle_send_count", mpi_size);
+    Kokkos::View<int*> send_count( "send_count", mpi_size);
     Kokkos::parallel_for( "Particle domain", nbParticles,
       KOKKOS_LAMBDA( uint32_t iParticle )
     {
@@ -430,11 +430,64 @@ void SolverHydroMusclBlock::next_iteration_impl()
       
       int domain = lmesh.getDomainFromPos({x01,y01,z01});
 
+      assert(domain >= 0 && domain < mpi_size);
       particle_domain(iParticle) = domain;
-      Kokkos::atomic_increment( &particle_send_count( domain ) );
+      Kokkos::atomic_increment( &send_count( domain ) );
     });
 
-    todo : échanger particules
+    Kokkos::View<int*> rank_offset( "rank_offset", mpi_size );
+    Kokkos::parallel_scan( "compute_offset", mpi_size,
+      KOKKOS_LAMBDA( int rank, int& offset, bool final )
+    {
+      if(final) rank_offset(rank) = offset;
+      offset += send_count(rank);
+    });
+
+    auto send_count_host = Kokkos::create_mirror_view( send_count );
+    // NOT mirror_VIEW : modified on device after
+    auto rank_offset_send_host = Kokkos::create_mirror( rank_offset );
+    Kokkos::deep_copy(rank_offset_send_host, rank_offset);
+    Kokkos::deep_copy(send_count_host, send_count);
+
+    Kokkos::View< real_t**, Kokkos::LayoutLeft > particles_send("particles_send", tracers.extent(1), tracers.extent(0));
+    Kokkos::parallel_for( "Particle pack", nbParticles,
+      KOKKOS_LAMBDA( uint32_t iParticle )
+    {
+      int rank = particle_domain(iParticle);
+      int iParticle_new = Kokkos::atomic_fetch_add(&rank_offset(rank), 1);
+      for( int ivar=0; ivar<particles_send.extent(1); ivar++ )
+      {
+        particles_send( ivar, iParticle_new ) = tracers( iParticle, ivar );
+      }
+    });
+
+    std::vector<int> recv_count(mpi_size);
+    MPI_Alltoall( send_count_host.data(), 1, MPI_INT,
+                  recv_count.data()     , 1, MPI_INT,
+                  MPI_COMM_WORLD);
+    std::vector<int> rank_offset_recv(mpi_size);
+    int offset = 0;
+    for(int i=0; i<mpi_size; i++)
+    {
+      rank_offset_recv[i] = offset;
+      offset+=recv_count[i];
+    }
+    int nbParticles_new = offset;
+    Kokkos::View< real_t**, Kokkos::LayoutLeft > particles_recv("particles_recv", tracers.extent(1), nbParticles_new);
+    MPI_Alltoallv( particles_send.data(), send_count_host.data(), rank_offset_send_host.data(), MPI_DOUBLE,
+                   particles_recv.data(), recv_count.data()     , rank_offset_recv.data()     , MPI_DOUBLE,
+                   MPI_COMM_WORLD);
+    nbParticles = nbParticles_new;
+    Kokkos::realloc( tracers, nbParticles, tracers.extent(1));
+
+    Kokkos::parallel_for( "Particle unpack", nbParticles_new,
+      KOKKOS_LAMBDA( uint32_t iParticle )
+    {
+      for( int ivar=0; ivar < particles_send.extent(1); ivar++ )
+      {
+        tracers( iParticle, ivar ) = particles_recv( ivar, iParticle );
+      }
+    });    
 
     Kokkos::parallel_for( "Particle update", nbParticles,
       KOKKOS_LAMBDA( uint32_t iParticle )
