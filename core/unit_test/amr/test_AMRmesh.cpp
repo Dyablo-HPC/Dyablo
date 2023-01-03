@@ -35,7 +35,7 @@ void run_test(const Test_data& test_data)
   Timers timers;
 
   std::vector<Spot> spots = {
-    {0.5,0.5,0.5,2,10},
+    {0.5,0.5,0.5,0.1,10},
     {0.25,0.25,0.25,width,level_max}
   };
 
@@ -82,11 +82,23 @@ void run_test(const Test_data& test_data)
           real_t dist_y = spots[i].y - c[1]; 
           real_t dist_z = spots[i].z - c[2]; 
 
+          // Spot inside current cell, refine
+          if(  abs(dist_x) <= (s/2.) 
+            && abs(dist_y) <= (s/2.) 
+            && abs(dist_z) <= (s/2.) )
+          {
+            refine = true;
+            break;
+          }
+
           real_t dist2 = dist_x*dist_x + dist_y*dist_y + dist_z*dist_z;
-          real_t r2 = spots[i].r0*spots[i].r0*s*s;
+          real_t r2 = spots[i].r0*spots[i].r0;
 
           if( dist2 < r2  )
+          {
             refine = true;
+            break;
+          }
         }
       }
       if(refine)
@@ -207,7 +219,7 @@ TYPED_TEST(Test_AMRmesh, narrow_h6)
   Test_data td{};
   td.level_min = 4;
   td.level_max = 6;
-  td.width = 5;
+  td.width = 1/(double)(1<<(td.level_max-4));
   run_test<dyablo::AMRmesh_impl<typename TestFixture::AMRmesh_t>>(td);
 }
 
@@ -216,7 +228,7 @@ TYPED_TEST(Test_AMRmesh, narrow_h18)
   Test_data td{};
   td.level_min = 4;
   td.level_max = 18;
-  td.width = 5;
+  td.width = 1/(double)(1<<(td.level_max-4));;
   run_test<dyablo::AMRmesh_impl<typename TestFixture::AMRmesh_t>>(td);
 }
 
@@ -225,7 +237,7 @@ TYPED_TEST(Test_AMRmesh, narrow_h20)
   Test_data td{};
   td.level_min = 4;
   td.level_max = 20;
-  td.width = 5;
+  td.width = 1/(double)(1<<(td.level_max-4));;
   run_test<dyablo::AMRmesh_impl<typename TestFixture::AMRmesh_t>>(td);
 }
 
@@ -234,6 +246,6 @@ TYPED_TEST(Test_AMRmesh, wide_h10)
   Test_data td{};
   td.level_min = 4;
   td.level_max = 10;
-  td.width = 15;
+  td.width = 0.1;
   run_test<dyablo::AMRmesh_impl<typename TestFixture::AMRmesh_t>>(td);
 }
