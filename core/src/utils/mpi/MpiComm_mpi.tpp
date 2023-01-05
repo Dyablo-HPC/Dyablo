@@ -107,6 +107,33 @@ void MpiComm::MPI_Alltoall( const T* sendbuf, int sendcount, T* recvbuf, int rec
                   mpi_comm_id );
 }
 
+template<typename T>
+void MpiComm::MPI_Alltoallv( const T* sendbuf, const int* sendcounts, T* recvbuf, const int* recvcounts ) const
+{
+  using namespace MpiComm_impl;
+  int comm_size = this->MPI_Comm_size();
+  std::vector<int> sdispls( mpi_comm_size );
+  std::vector<int> rdispls( comm_size );
+  for(int i=1; i<comm_size; i++)
+  {
+    sdispls[i] = sdispls[i-1] + sendcounts[i-1];
+    rdispls[i] = rdispls[i-1] + recvcounts[i-1];
+  }
+  ::MPI_Alltoallv( sendbuf, sendcounts, sdispls.data(), mpi_type<T>(), 
+                   recvbuf, recvcounts, rdispls.data(), mpi_type<T>(),
+                   mpi_comm_id );
+}
+
+template<typename T>
+void MpiComm::MPI_Alltoallv( const T* sendbuf, const int* sendcounts, T* recvbuf ) const
+{
+  using namespace MpiComm_impl;
+  int comm_size = this->MPI_Comm_size();
+  std::vector<int> recvcounts( comm_size );
+  this->MPI_Alltoall( sendcounts, 1, recvcounts.data(), 1 );
+  this->MPI_Alltoallv( sendbuf, sendcounts, recvbuf, recvcounts.data() );
+}
+
 template<typename Kokkos_View_t>
 MpiComm::MPI_Request_t MpiComm::MPI_Isend( const Kokkos_View_t& view, int dest, int tag ) const
 {

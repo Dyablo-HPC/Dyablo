@@ -535,6 +535,7 @@ void AMRmesh_hashmap_new::loadBalance_userdata( level_t compact_levels, DataArra
 void AMRmesh_hashmap_new::adapt(bool dummy)
 {
   int mpi_size = mpi_comm.MPI_Comm_size();
+  int mpi_rank = mpi_comm.MPI_Comm_rank();
   level_t level_max = pdata->level_max;
 
   using OctantIndex = LightOctree_hashmap::OctantIndex;
@@ -544,6 +545,7 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
 
   int ndim = lmesh.getNdim();
   oct_index_t nbOcts = getNumOctants();
+  oct_index_t nbGhosts = getNumGhosts();
 
   // Double buffering for markers
   Kokkos::View<int*, Kokkos::LayoutLeft> markers_device_in("adapt::markers", nbOcts);
@@ -660,6 +662,21 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
 
     std::cout << "initial 2:1 modified : " << modified_count_host() << std::endl;
 
+    // Compute origin rank and iOct of ghosts
+    constexpr int GHOST_RANK = 0;
+    constexpr int GHOST_IOCT = 1;
+    Kokkos::View<uint32_t**, Kokkos::LayoutLeft> rank_iOct_ghosts("rank_iOct_ghost", nbGhosts, 2);
+    { 
+      Kokkos::View<uint32_t**, Kokkos::LayoutLeft> rank_iOct_local("rank_iOct_local", nbOcts, 2);
+      Kokkos::parallel_for("adapt::compute_rank_iOct_local", nbOcts,
+        KOKKOS_LAMBDA( oct_index_t iOct )
+      {
+        rank_iOct_local(iOct, GHOST_RANK) = mpi_rank;
+        rank_iOct_local(iOct, GHOST_IOCT) = iOct;
+      });      
+      ghost_comm.exchange_ghosts<0>( rank_iOct_local, rank_iOct_ghosts);
+    }
+
     // While markers were modified on any process
     while( modified_count_global > 0 )
     {
@@ -667,6 +684,9 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       Kokkos::View<uint32_t> recheck_count_device ( "recheck_count" );
       Kokkos::View<oct_index_t* > recheck_iOcts("recheck_iOcts", nbOcts );
       Kokkos::View<bool* > iOct_rechecked("iOct_rechecked", nbOcts );
+      Kokkos::View<uint32_t> recheck_ghost_count_device ( "recheck_ghost_count" );
+      Kokkos::View<oct_index_t* > recheck_ghost_iOcts("recheck_ghost_iOcts", nbGhosts );
+      Kokkos::View<bool* > iOct_ghost_rechecked("iOct_ghost_rechecked", nbGhosts );
       Kokkos::parallel_for( "adapt::compute_recheck_2:1", modified_count_host(), 
         KOKKOS_LAMBDA( uint32_t i_modified )
       {
@@ -684,8 +704,17 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
           {
             OctantIndex iOct_n = ns[n];
           
-            // TODO : take ghosts into account
-            if( !iOct_n.isGhost)
+            if( iOct_n.isGhost)
+            {
+              // Atomic check if iOct_n was already added to recheck_ghost_iOcts
+              if( !Kokkos::atomic_compare_exchange( &iOct_ghost_rechecked(iOct_n.iOct), false, true ) )
+              {
+                // Append iOct_n to recheck_ghost_iOcts
+                uint32_t i = Kokkos::atomic_fetch_inc( &recheck_ghost_count_device() );
+                recheck_ghost_iOcts(i) = iOct_n.iOct;
+              }
+            }
+            else
             {
               // Atomic check if iOct_n was already added to recheck_iOcts
               if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct_n.iOct), false, true ) )
@@ -695,43 +724,79 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
                 recheck_iOcts(i) = iOct_n.iOct;
               }
             }
-            
           }
         }        
       });
 
-      { //TODO Communicate iOct_ghost_rechecked to remote domain
-
-        // Append all octants at the edge of the domain for recheck
-        Kokkos::parallel_for( "adapt::trigger_recheck_border", nbOcts, 
-        KOKKOS_LAMBDA( oct_index_t iOct )
+      { // Communicate ghost to recheck and add them to recheck_iOcts
+        auto recheck_ghost_count_host = Kokkos::create_mirror_view( recheck_ghost_count_device );
+        Kokkos::deep_copy( recheck_ghost_count_host, recheck_ghost_count_device );
+        
+        // Compute number of ghosts to send to each rank
+        Kokkos::View<int*> to_send_counts_device("to_send_count", mpi_size);        
+        Kokkos::parallel_for( "adapt::communicate_recheck_2:1::count", recheck_ghost_count_host(), 
+          KOKKOS_LAMBDA( uint32_t i_ghost )
         {
-          int nz_max = ndim == 2? 0:1;
-          for( int8_t nz=-nz_max; nz<=nz_max; nz++ )
-          for( int8_t ny=-1; ny<=1; ny++ )
-          for( int8_t nx=-1; nx<=1; nx++ )
-          if( nx!=0 || ny!=0 || nz!=0 )
-          {
-            auto ns = lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
-            for(int n=0; n<ns.size(); n++)
-            {
-              OctantIndex iOct_n = ns[n];
-            
-              if( iOct_n.isGhost ) 
-              { 
-                // Atomic check if iOct was already added to recheck_iOcts
-                if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct), false, true ) )
-                {
-                  // Append iOct to recheck_iOcts
-                  uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
-                  recheck_iOcts(i) = iOct;
-                }
-                return;
-              }
-          }
-        }        
-      });
+          oct_index_t iOct_ghost = recheck_ghost_iOcts(i_ghost);
+          int target_rank = rank_iOct_ghosts(iOct_ghost, GHOST_RANK);
+          Kokkos::atomic_inc( &to_send_counts_device( target_rank ) );
+        });
 
+        // Compute offsets to pack ghosts
+        Kokkos::View<uint32_t*> to_send_offset("to_send_offset", mpi_size);
+        Kokkos::parallel_scan( "adapt::communicate_recheck_offset", mpi_size,
+          KOKKOS_LAMBDA(int rank, int& sum, bool final)
+        {
+          if(final) to_send_offset(rank) = sum;
+          sum += to_send_counts_device(rank);
+        });
+        // Pack ghosts
+        Kokkos::View<uint32_t*> to_send("to_send", recheck_ghost_count_host());
+        Kokkos::parallel_for( "adapt::communicate_recheck::pack", recheck_ghost_count_host(), 
+          KOKKOS_LAMBDA( uint32_t i_ghost )
+        {
+          oct_index_t iOct_ghost = recheck_ghost_iOcts(i_ghost);
+          int target_rank = rank_iOct_ghosts(iOct_ghost, GHOST_RANK);
+          int i_packed = Kokkos::atomic_fetch_inc( &to_send_offset( target_rank ) );
+          to_send(i_packed) = rank_iOct_ghosts(iOct_ghost, GHOST_IOCT);
+        });
+
+        // Get send and recv counts on host
+        auto to_send_counts_host = Kokkos::create_mirror_view(to_send_counts_device);
+        Kokkos::deep_copy(to_send_counts_host, to_send_counts_device);
+        std::vector<int> to_recv_counts_host(mpi_size);
+        mpi_comm.MPI_Alltoall( to_send_counts_host.data(), 1, to_recv_counts_host.data(), 1 );
+        int to_recv_count_total = 0;
+        for( int i=0; i<mpi_size; i++ )
+          to_recv_count_total += to_recv_counts_host[i];
+
+        // Get remote octs to re check
+        Kokkos::View<oct_index_t*> to_recv("to_recv", to_recv_count_total);
+#ifdef MPI_IS_CUDA_AWARE
+        mpi_comm.MPI_Alltoallv( to_send.data(), to_send_counts_host.data(), to_recv.data(), to_recv_counts_host.data() );
+#else
+        {
+          auto to_send_host = Kokkos::create_mirror_view(to_send);
+          auto to_recv_host = Kokkos::create_mirror_view(to_recv);
+          Kokkos::deep_copy( to_send_host, to_send );
+          mpi_comm.MPI_Alltoallv( to_send_host.data(), to_send_counts_host.data(), to_recv_host.data(), to_recv_counts_host.data() );
+          Kokkos::deep_copy( to_recv, to_recv_host );
+        }
+#endif
+        // Add recieved ghosts in the list of octs to recheck
+        Kokkos::parallel_for( "adapt::add_recheck_ghosts", to_recv_count_total, 
+        KOKKOS_LAMBDA( uint32_t i_recvd )
+        {
+          oct_index_t iOct = to_recv(i_recvd);
+
+          // Atomic check if iOct was already added to recheck_iOcts
+          if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct), false, true ) )
+          {
+            // Append iOct to recheck_ghost_iOcts
+            uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
+            recheck_iOcts(i) = iOct;
+          }
+        });
       }
 
       auto recheck_count_host = Kokkos::create_mirror_view(recheck_count_device);
