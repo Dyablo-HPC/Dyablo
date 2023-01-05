@@ -10,7 +10,7 @@ int main(int argc, char *argv[])
   DyabloSession mpi_session(argc, argv);
 
   /*
-   * read parameter file and initialize a ConfigMap object
+   * Read parameter file and initialize a ConfigMap object
    */
   std::string input_file = std::string(argv[1]);
   ConfigMap configMap = ConfigMap::broadcast_parameters(input_file);
