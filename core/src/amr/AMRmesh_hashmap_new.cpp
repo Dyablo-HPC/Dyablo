@@ -663,9 +663,6 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     // While markers were modified on any process
     while( modified_count_global > 0 )
     {
-      // Exchange ghosts
-      ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
-
       // Compute cells to recheck and store them only once
       Kokkos::View<uint32_t> recheck_count_device ( "recheck_count" );
       Kokkos::View<oct_index_t* > recheck_iOcts("recheck_iOcts", nbOcts );
@@ -698,15 +695,52 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
                 recheck_iOcts(i) = iOct_n.iOct;
               }
             }
+            
           }
         }        
       });
+
+      { //TODO Communicate iOct_ghost_rechecked to remote domain
+
+        // Append all octants at the edge of the domain for recheck
+        Kokkos::parallel_for( "adapt::trigger_recheck_border", nbOcts, 
+        KOKKOS_LAMBDA( oct_index_t iOct )
+        {
+          int nz_max = ndim == 2? 0:1;
+          for( int8_t nz=-nz_max; nz<=nz_max; nz++ )
+          for( int8_t ny=-1; ny<=1; ny++ )
+          for( int8_t nx=-1; nx<=1; nx++ )
+          if( nx!=0 || ny!=0 || nz!=0 )
+          {
+            auto ns = lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
+            for(int n=0; n<ns.size(); n++)
+            {
+              OctantIndex iOct_n = ns[n];
+            
+              if( iOct_n.isGhost ) 
+              { 
+                // Atomic check if iOct was already added to recheck_iOcts
+                if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct), false, true ) )
+                {
+                  // Append iOct to recheck_iOcts
+                  uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
+                  recheck_iOcts(i) = iOct;
+                }
+                return;
+              }
+          }
+        }        
+      });
+
+      }
 
       auto recheck_count_host = Kokkos::create_mirror_view(recheck_count_device);
       Kokkos::deep_copy(recheck_count_host, recheck_count_device);
 
       // Update input markers
       Kokkos::deep_copy( markers_device_in, markers_device_out );
+      // Update input ghost markers
+      ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
 
       // reset modified markers
       modified_count_device = Kokkos::View<uint32_t>( "modified_count" );
