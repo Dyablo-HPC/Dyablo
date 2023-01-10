@@ -559,37 +559,6 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       return markers_device_in( iOct.iOct );
   };
   
-  // Compute the lowest marker possible for local octant taking into account neighbor octant
-  auto best_marker = KOKKOS_LAMBDA( OctantIndex iOct, int marker_current, OctantIndex iOct_n, int marker_neighbor )
-  {
-    int level_current = lmesh.getLevel(iOct);
-    int level_neighbor = lmesh.getLevel(iOct_n);
-    
-    auto are_siblings = [&]()
-    {
-      auto pos_current = old_storage_device.get_logical_coords( iOct );
-      auto pos_neighbor = old_storage_device.get_logical_coords( iOct );
-
-      return pos_current[IX]/2 == pos_neighbor[IX]/2
-        &&   pos_current[IY]/2 == pos_neighbor[IY]/2
-        &&   pos_current[IZ]/2 == pos_neighbor[IZ]/2;
-        
-    };    
-
-    // If octants are siblings and local cannot be coarsened because of partial coarsening
-    if( marker_current == -1 && marker_neighbor != -1 && are_siblings() )
-    {
-      marker_current = 0; // Cancel coarsening
-    }
-    // If current marker violates 2:1 (too coarse compared to neighbor)
-    if( level_current+marker_current < level_neighbor+marker_neighbor-1 )
-    {
-      // Set to smallest compatible marker
-      return (level_neighbor-level_current)+marker_neighbor-1;
-    }
-    else
-      return marker_current;
-  };
 
   // Compute correct markers : 2:1 balance and remove partially coarsened octants
   {
@@ -598,6 +567,38 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     {
       assert( !iOct.isGhost ); // Remote markers cannot be modified locally
       markers_device_out( iOct.iOct ) = marker;
+    };
+
+    // Compute the lowest marker possible for local octant taking into account neighbor octant
+    auto best_marker = KOKKOS_LAMBDA( OctantIndex iOct, int marker_current, OctantIndex iOct_n, int marker_neighbor )
+    {
+      int level_current = lmesh.getLevel(iOct);
+      int level_neighbor = lmesh.getLevel(iOct_n);
+      
+      auto are_siblings = [&]()
+      {
+        auto pos_current = old_storage_device.get_logical_coords( iOct );
+        auto pos_neighbor = old_storage_device.get_logical_coords( iOct );
+
+        return pos_current[IX]/2 == pos_neighbor[IX]/2
+          &&   pos_current[IY]/2 == pos_neighbor[IY]/2
+          &&   pos_current[IZ]/2 == pos_neighbor[IZ]/2;
+          
+      };    
+
+      // If octants are siblings and local cannot be coarsened because of partial coarsening
+      if( marker_current == -1 && marker_neighbor != -1 && are_siblings() )
+      {
+        marker_current = 0; // Cancel coarsening
+      }
+      // If current marker violates 2:1 (too coarse compared to neighbor)
+      if( level_current+marker_current < level_neighbor+marker_neighbor-1 )
+      {
+        // Set to smallest compatible marker
+        return (level_neighbor-level_current)+marker_neighbor-1;
+      }
+      else
+        return marker_current;
     };
 
     // Check siblings for partial coarsening and modify marker if all siblings not coarsened
@@ -635,8 +636,8 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       }
     };
     
-    // Check for 2:1 balance and modify marker to enforce these rules
-    // return true if marker was modified, false otherwise
+    // Check for 2:1 balance and partial coarsening and modify marker to enforce these rules
+    // return new marker value
     auto check_21_cell = KOKKOS_LAMBDA( oct_index_t iOct )
     {
       int marker_current = getMarker( {iOct, false} );
@@ -682,6 +683,7 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     {
       check_partial_coarsen(iOct);
     });
+    // Update input markers
     Kokkos::deep_copy( markers_device_in, markers_device_out );
     ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
 
@@ -689,6 +691,9 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     Kokkos::View<uint32_t> recheck_count_device ( "recheck_count" );
     Kokkos::View<oct_index_t* > recheck_iOcts("recheck_iOcts", nbOcts );
     Kokkos::View<bool* > iOct_rechecked("iOct_rechecked", nbOcts );
+    Kokkos::View<uint32_t> recheck_count_ghost_device ( "recheck_count_ghost" );
+    Kokkos::View<oct_index_t* > recheck_iOcts_ghost("recheck_iOcts_ghost", nbGhosts );
+    Kokkos::View<bool* > iOct_rechecked_ghost("iOct_rechecked_ghost", nbGhosts );
     Kokkos::parallel_for("adapt::check_2_1", nbOcts,
       KOKKOS_LAMBDA( oct_index_t iOct )
     { 
@@ -714,60 +719,18 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
             {
               assert( !iOct_n.isGhost ); // TODO : MPI
               // Atomic check if iOct_n was already added to recheck_iOcts
-              if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct_n.iOct), false, true ) )
+              
+              if( iOct_n.isGhost )
               {
-                // Append iOct_n to recheck_iOcts
-                uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
-                recheck_iOcts(i) = iOct_n.iOct;
+                if( !Kokkos::atomic_compare_exchange( &iOct_rechecked_ghost(iOct_n.iOct), false, true ) )
+                {
+                  // Append iOct_n to recheck_iOcts_ghost
+                  uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_ghost_device() );
+                  recheck_iOcts_ghost(i) = iOct_n.iOct;
+                }
               }
-            }
-          }
-        }
-      }
-    });
-    Kokkos::deep_copy( markers_device_in, markers_device_out );
-
-    auto recheck_count_host = Kokkos::create_mirror_view( recheck_count_device );
-    Kokkos::deep_copy( recheck_count_host, recheck_count_device );
-
-    // TODO : MPI
-    while( recheck_count_host() > 0 )
-    {
-      std::cout << "recheck " << recheck_count_host() << std::endl;
-
-      // reset recheck list
-      // TODO : try fill()?
-      recheck_count_device = Kokkos::View<uint32_t>("recheck_count");
-      iOct_rechecked = Kokkos::View<bool* >("iOct_rechecked", nbOcts );
-      Kokkos::View<oct_index_t* > recheck_iOcts_last = recheck_iOcts;
-      recheck_iOcts = Kokkos::View<oct_index_t* >("recheck_iOcts", nbOcts );
-      
-      Kokkos::parallel_for("adapt::recheck_2_1", recheck_count_host(),
-        KOKKOS_LAMBDA( uint32_t i_recheck )
-      { 
-        oct_index_t iOct = recheck_iOcts_last(i_recheck);
-        int marker_new = check_21_cell(iOct);
-        int marker_old = getMarker( {iOct, false} );
-        if( marker_new != marker_old)
-        {
-          // Check neighborhood for possible reverse 2:1 violations
-          // And add violating octants to recompute list 
-          int nz_max = ndim == 2? 0:1;
-          for( int8_t nz=-nz_max; nz<=nz_max; nz++ )
-          for( int8_t ny=-1; ny<=1; ny++ )
-          for( int8_t nx=-1; nx<=1; nx++ )
-          if( nx!=0 || ny!=0 || nz!=0 )
-          {
-            auto ns = lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
-            for(int n=0; n<ns.size(); n++)
-            {
-              OctantIndex iOct_n = ns[n];
-              int marker_neighbor = getMarker( iOct_n );
-              // If neighbor needs to be modified after update : add for recheck
-              if( best_marker( iOct_n, marker_neighbor, {iOct, false}, marker_new ) != marker_neighbor )
+              else
               {
-                assert( !iOct_n.isGhost ); // TODO : MPI
-                // Atomic check if iOct_n was already added to recheck_iOcts
                 if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct_n.iOct), false, true ) )
                 {
                   // Append iOct_n to recheck_iOcts
@@ -778,40 +741,10 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
             }
           }
         }
-      });
-
-      Kokkos::deep_copy( recheck_count_host, recheck_count_device );
-      Kokkos::deep_copy( markers_device_in, markers_device_out );  
-    }
-
-
-
-
-
-/*
-    // Check all local cells a first time and mark them when modified
-    Kokkos::View<uint32_t> modified_count_device ( "modified_count" );
-    Kokkos::View<oct_index_t* > modified_iOcts("modified_iOcts", nbOcts );
-    Kokkos::parallel_for( "adapt::check_initial_2:1", nbOcts, 
-      KOKKOS_LAMBDA( oct_index_t iOct )
-    {
-      bool modified = check_21_cell(iOct);
-      if( modified ) 
-      { // Append iOct to modified_iOcts
-        uint32_t i = Kokkos::atomic_fetch_inc( &modified_count_device() );
-        modified_iOcts(i) = iOct;
       }
     });
+    Kokkos::deep_copy( markers_device_in, markers_device_out );
 
-    // Get modified_count on host
-    auto modified_count_host = Kokkos::create_mirror_view(modified_count_device);
-    Kokkos::deep_copy(modified_count_host, modified_count_device);
-
-    // Compute global modified_count
-    uint32_t modified_count_global;
-    mpi_comm.MPI_Allreduce(&modified_count_host(), &modified_count_global, 1, MpiComm::MPI_Op_t::SUM );
-
-    std::cout << "initial 2:1 modified : " << modified_count_host() << std::endl;
 
     // Compute origin rank and iOct of ghosts
     constexpr int GHOST_RANK = 0;
@@ -828,67 +761,27 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       ghost_comm.exchange_ghosts<0>( rank_iOct_local, rank_iOct_ghosts);
     }
 
-    // While markers were modified on any process
-    while( modified_count_global > 0 )
+    auto recheck_count_host = Kokkos::create_mirror_view( recheck_count_device );
+    auto recheck_count_ghost_host = Kokkos::create_mirror_view( recheck_count_ghost_device );
+    // Compute global modified_count
+    uint32_t recheck_count_total;
     {
-      // Compute cells to recheck and store them only once
-      Kokkos::View<uint32_t> recheck_count_device ( "recheck_count" );
-      Kokkos::View<oct_index_t* > recheck_iOcts("recheck_iOcts", nbOcts );
-      Kokkos::View<bool* > iOct_rechecked("iOct_rechecked", nbOcts );
-      Kokkos::View<uint32_t> recheck_ghost_count_device ( "recheck_ghost_count" );
-      Kokkos::View<oct_index_t* > recheck_ghost_iOcts("recheck_ghost_iOcts", nbGhosts );
-      Kokkos::View<bool* > iOct_ghost_rechecked("iOct_ghost_rechecked", nbGhosts );
-      Kokkos::parallel_for( "adapt::compute_recheck_2:1", modified_count_host(), 
-        KOKKOS_LAMBDA( uint32_t i_modified )
-      {
-        oct_index_t iOct = modified_iOcts(i_modified);
+      Kokkos::deep_copy( recheck_count_host, recheck_count_device );
+      Kokkos::deep_copy( recheck_count_ghost_host, recheck_count_ghost_device );
+      uint32_t recheck_count_total_local = recheck_count_host() + recheck_count_ghost_host();
+      mpi_comm.MPI_Allreduce(&recheck_count_total_local, &recheck_count_total, 1, MpiComm::MPI_Op_t::SUM );
+    }
 
-        // Add all neighbors of modified oct to recheck_iOcts
-        int nz_max = ndim == 2? 0:1;
-        for( int8_t nz=-nz_max; nz<=nz_max; nz++ )
-        for( int8_t ny=-1; ny<=1; ny++ )
-        for( int8_t nx=-1; nx<=1; nx++ )
-        if( nx!=0 || ny!=0 || nz!=0 )
-        {
-          auto ns = lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
-          for(int n=0; n<ns.size(); n++)
-          {
-            OctantIndex iOct_n = ns[n];
-          
-            if( iOct_n.isGhost)
-            {
-              // Atomic check if iOct_n was already added to recheck_ghost_iOcts
-              if( !Kokkos::atomic_compare_exchange( &iOct_ghost_rechecked(iOct_n.iOct), false, true ) )
-              {
-                // Append iOct_n to recheck_ghost_iOcts
-                uint32_t i = Kokkos::atomic_fetch_inc( &recheck_ghost_count_device() );
-                recheck_ghost_iOcts(i) = iOct_n.iOct;
-              }
-            }
-            else
-            {
-              // Atomic check if iOct_n was already added to recheck_iOcts
-              if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct_n.iOct), false, true ) )
-              {
-                // Append iOct_n to recheck_iOcts
-                uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
-                recheck_iOcts(i) = iOct_n.iOct;
-              }
-            }
-          }
-        }        
-      });
-
+    while( recheck_count_total > 0 )
+    {
       { // Communicate ghost to recheck and add them to recheck_iOcts
-        auto recheck_ghost_count_host = Kokkos::create_mirror_view( recheck_ghost_count_device );
-        Kokkos::deep_copy( recheck_ghost_count_host, recheck_ghost_count_device );
-        
+       
         // Compute number of ghosts to send to each rank
         Kokkos::View<int*> to_send_counts_device("to_send_count", mpi_size);        
-        Kokkos::parallel_for( "adapt::communicate_recheck_2:1::count", recheck_ghost_count_host(), 
+        Kokkos::parallel_for( "adapt::communicate_recheck_2:1::count", recheck_count_ghost_host(), 
           KOKKOS_LAMBDA( uint32_t i_ghost )
         {
-          oct_index_t iOct_ghost = recheck_ghost_iOcts(i_ghost);
+          oct_index_t iOct_ghost = recheck_iOcts_ghost(i_ghost);
           int target_rank = rank_iOct_ghosts(iOct_ghost, GHOST_RANK);
           Kokkos::atomic_inc( &to_send_counts_device( target_rank ) );
         });
@@ -902,11 +795,11 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
           sum += to_send_counts_device(rank);
         });
         // Pack ghosts
-        Kokkos::View<uint32_t*> to_send("to_send", recheck_ghost_count_host());
-        Kokkos::parallel_for( "adapt::communicate_recheck::pack", recheck_ghost_count_host(), 
+        Kokkos::View<uint32_t*> to_send("to_send", recheck_count_ghost_host());
+        Kokkos::parallel_for( "adapt::communicate_recheck::pack", recheck_count_ghost_host(), 
           KOKKOS_LAMBDA( uint32_t i_ghost )
         {
-          oct_index_t iOct_ghost = recheck_ghost_iOcts(i_ghost);
+          oct_index_t iOct_ghost = recheck_iOcts_ghost(i_ghost);
           int target_rank = rank_iOct_ghosts(iOct_ghost, GHOST_RANK);
           int i_packed = Kokkos::atomic_fetch_inc( &to_send_offset( target_rank ) );
           to_send(i_packed) = rank_iOct_ghosts(iOct_ghost, GHOST_IOCT);
@@ -943,50 +836,88 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
           // Atomic check if iOct was already added to recheck_iOcts
           if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct), false, true ) )
           {
-            // Append iOct to recheck_ghost_iOcts
+            // Append iOct to recheck_iOcts
             uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
             recheck_iOcts(i) = iOct;
           }
         });
       }
 
-      auto recheck_count_host = Kokkos::create_mirror_view(recheck_count_device);
-      Kokkos::deep_copy(recheck_count_host, recheck_count_device);
+      Kokkos::deep_copy( recheck_count_host, recheck_count_device );
+      std::cout << "recheck " << recheck_count_host() << std::endl;
 
-      // Update input markers
-      Kokkos::deep_copy( markers_device_in, markers_device_out );
-      // Update input ghost markers
       ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
 
-      // reset modified markers
-      modified_count_device = Kokkos::View<uint32_t>( "modified_count" );
-      //modified_iOcts = Kokkos::View<oct_index_t* >("modified_iOcts", nbOcts );
-      // Check local cells marked for recheck and mark them when modified
-      Kokkos::parallel_for( "adapt::recheck_2:1", recheck_count_host(), 
+      // reset recheck list
+      // TODO : try fill()?
+      recheck_count_device = Kokkos::View<uint32_t>("recheck_count");
+      iOct_rechecked = Kokkos::View<bool* >("iOct_rechecked", nbOcts );
+      Kokkos::View<oct_index_t* > recheck_iOcts_last = recheck_iOcts;
+      recheck_iOcts = Kokkos::View<oct_index_t* >("recheck_iOcts", nbOcts );
+      // Reset check ghosts
+      recheck_count_ghost_device = Kokkos::View<uint32_t>("recheck_count_ghost");
+      iOct_rechecked_ghost = Kokkos::View<bool* >("iOct_rechecked_ghost", nbOcts );
+      
+      Kokkos::parallel_for("adapt::recheck_2_1", recheck_count_host(),
         KOKKOS_LAMBDA( uint32_t i_recheck )
-      {
-        oct_index_t iOct = recheck_iOcts(i_recheck);
-
-        bool modified = check_21_cell(iOct);
-        if( modified ) 
-        { // Append iOct to modified_iOcts
-          uint32_t i = Kokkos::atomic_fetch_inc( &modified_count_device() );
-          modified_iOcts(i) = iOct;
+      { 
+        oct_index_t iOct = recheck_iOcts_last(i_recheck);
+        int marker_new = check_21_cell(iOct);
+        int marker_old = getMarker( {iOct, false} );
+        if( marker_new != marker_old)
+        {
+          // Check neighborhood for possible reverse 2:1 violations
+          // And add violating octants to recompute list 
+          int nz_max = ndim == 2? 0:1;
+          for( int8_t nz=-nz_max; nz<=nz_max; nz++ )
+          for( int8_t ny=-1; ny<=1; ny++ )
+          for( int8_t nx=-1; nx<=1; nx++ )
+          if( nx!=0 || ny!=0 || nz!=0 )
+          {
+            auto ns = lmesh.findNeighbors({iOct,false}, {nx,ny,nz});
+            for(int n=0; n<ns.size(); n++)
+            {
+              OctantIndex iOct_n = ns[n];
+              int marker_neighbor = getMarker( iOct_n );
+              // If neighbor needs to be modified after update : add for recheck
+              if( best_marker( iOct_n, marker_neighbor, {iOct, false}, marker_new ) != marker_neighbor )
+              {
+                assert( !iOct_n.isGhost ); // TODO : MPI
+                // Atomic check if iOct_n was already added to recheck_iOcts
+                
+                if( iOct_n.isGhost )
+                {
+                  if( !Kokkos::atomic_compare_exchange( &iOct_rechecked_ghost(iOct_n.iOct), false, true ) )
+                  {
+                    // Append iOct_n to recheck_iOcts_ghost
+                    uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_ghost_device() );
+                    recheck_iOcts_ghost(i) = iOct_n.iOct;
+                  }
+                }
+                else
+                {
+                  if( !Kokkos::atomic_compare_exchange( &iOct_rechecked(iOct_n.iOct), false, true ) )
+                  {
+                    // Append iOct_n to recheck_iOcts
+                    uint32_t i = Kokkos::atomic_fetch_inc( &recheck_count_device() );
+                    recheck_iOcts(i) = iOct_n.iOct;
+                  }
+                }
+              }
+            }
+          }
         }
       });
 
-      // Update modified_count_host and modified_count_global
-      Kokkos::deep_copy(modified_count_host, modified_count_device);
-      mpi_comm.MPI_Allreduce(&modified_count_host(), &modified_count_global, 1, MpiComm::MPI_Op_t::SUM );
-
-      std::cout << "2:1 modified : " << modified_count_host() << std::endl;
+      Kokkos::deep_copy( markers_device_in, markers_device_out ); 
+      { // Update recheck_count_total
+        Kokkos::deep_copy( recheck_count_host, recheck_count_device );
+        Kokkos::deep_copy( recheck_count_ghost_host, recheck_count_ghost_device );
+        uint32_t recheck_count_total_local = recheck_count_host() + recheck_count_ghost_host();
+        mpi_comm.MPI_Allreduce(&recheck_count_total_local, &recheck_count_total, 1, MpiComm::MPI_Op_t::SUM );
+      }
+      
     }
-
-    // Update result markers and free temporary markers
-    Kokkos::deep_copy( markers_device_in, markers_device_out );
-    markers_device_out = Kokkos::View<int*, Kokkos::LayoutLeft>();
-
-    */
   }
 
   // Apply corrected markers
