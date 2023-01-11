@@ -717,11 +717,9 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
             // If neighbor needs to be modified after update : add for recheck
             if( best_marker( iOct_n, marker_neighbor, {iOct, false}, marker_new ) != marker_neighbor )
             {
-              assert( !iOct_n.isGhost ); // TODO : MPI
-              // Atomic check if iOct_n was already added to recheck_iOcts
-              
               if( iOct_n.isGhost )
               {
+                // Atomic check if iOct_n was already added to recheck_iOcts
                 if( !Kokkos::atomic_compare_exchange( &iOct_rechecked_ghost(iOct_n.iOct), false, true ) )
                 {
                   // Append iOct_n to recheck_iOcts_ghost
@@ -882,11 +880,9 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
               // If neighbor needs to be modified after update : add for recheck
               if( best_marker( iOct_n, marker_neighbor, {iOct, false}, marker_new ) != marker_neighbor )
               {
-                assert( !iOct_n.isGhost ); // TODO : MPI
-                // Atomic check if iOct_n was already added to recheck_iOcts
-                
                 if( iOct_n.isGhost )
                 {
+                  // Atomic check if iOct_n was already added to recheck_iOcts
                   if( !Kokkos::atomic_compare_exchange( &iOct_rechecked_ghost(iOct_n.iOct), false, true ) )
                   {
                     // Append iOct_n to recheck_iOcts_ghost
