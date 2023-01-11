@@ -22,6 +22,7 @@ class AnalyticalFormula_RayleighTaylor;
 class AnalyticalFormula_OrszagTang;
 class AnalyticalFormula_MHD_blast;
 class AnalyticalFormula_MHD_rotor;
+class AnalyticalFormula_cosmo;
 } // namespace dyablo
 
 
@@ -40,7 +41,7 @@ bool dyablo::InitialConditionsFactory::init()
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_OrszagTang> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_blast> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_rotor> );
-
+  DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_cosmo> );
   return true;
 }
 
