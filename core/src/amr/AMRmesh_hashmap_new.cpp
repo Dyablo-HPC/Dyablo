@@ -842,7 +842,6 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       }
 
       Kokkos::deep_copy( recheck_count_host, recheck_count_device );
-      std::cout << "recheck " << recheck_count_host() << std::endl;
 
       ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
 
