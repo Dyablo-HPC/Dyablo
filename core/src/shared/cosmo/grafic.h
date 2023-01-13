@@ -60,9 +60,6 @@ class grafic{
 
   int getLevel(int);
 
-
-  //float* readFile(fstream&, float*, float*);
-
 };
 
 
@@ -96,31 +93,6 @@ void grafic::compute_supercomoving(){
 }
 
 
-// float* grafic::readFile(fstream& gfile, float* offset, float *field){
-
-//     int32_t tag;
-
-//     gfile.read((char*)&tag,sizeof(tag));
-//     gfile.read((char*)&hdr,sizeof(hdrparam));
-//     gfile.read((char*)&tag,sizeof(tag));   
-    
-//     // Reading the density
-//     field=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-//     offset=field;
-//     for(int i=0;i<hdr.nz;i++){
-//       gfile.read((char*)&tag,sizeof(tag));
-//       gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-//       gfile.read((char*)&tag,sizeof(tag));
-//       offset+=hdr.nx*hdr.ny;
-//     }
-    
-//     gfile.close();  
-//     //cout << offset<<endl;
-//     return offset;
-
-// }
-
-
 // a simple method to read (dens +velx/y/z) rafic headers + data cubes
 void grafic::readdata(std::string inputDir){
   int32_t tag;
@@ -130,21 +102,21 @@ void grafic::readdata(std::string inputDir){
   
   gfile.open(inputDir + "/ic_deltab", ios::in|ios::binary);
   if (gfile.is_open()) {
-    gfile.read((char*)&tag,sizeof(tag));
-    gfile.read((char*)&hdr,sizeof(hdrparam));
-    gfile.read((char*)&tag,sizeof(tag));   
-    
-    // Reading the density
-    dens=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-    offset=dens;
-    for(i=0;i<hdr.nz;i++){
       gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-      gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
-    }
-    
-    gfile.close();  
+      gfile.read((char*)&hdr,sizeof(hdrparam));
+      gfile.read((char*)&tag,sizeof(tag));   
+      
+      // Reading the density
+      dens=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+      offset=dens;
+      for(i=0;i<hdr.nz;i++){
+        gfile.read((char*)&tag,sizeof(tag));
+        gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
+        gfile.read((char*)&tag,sizeof(tag));
+        offset+=hdr.nx*hdr.ny;
+      }
+      
+      gfile.close();  
 
   }
   else{
@@ -228,12 +200,18 @@ void grafic::setup_cosmotime(){
 
 }
 
+/**
+ * Print header
+*/
 void grafic::printHeader(){
 
  std::cout << "GRAFIC : header " << std::endl 
            << "nx = " << hdr.nx << std::endl
            << "ny = " << hdr.ny << std::endl
            << "nz = " << hdr.nz << std::endl
+           << "levelx = " << levelx << std::endl
+           << "levely = " << levely << std::endl
+           << "levelz = " << levelz << std::endl
            << "x0 = " << hdr.xo << std::endl
            << "y0 = " << hdr.yo << std::endl
            << "z0 = " << hdr.zo << std::endl
