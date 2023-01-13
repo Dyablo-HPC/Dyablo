@@ -33,6 +33,8 @@ class grafic{
   float ob; // ugly fix for omegab not being present in the grafic header...
   supercomoving cosmounits;// supercomoving star units
   friedmann cosmotime;
+
+  int32_t levelx,levely,levelz;
   
   // the IC cubes
   float *dens;
@@ -56,7 +58,10 @@ class grafic{
 
   void printHeader();
 
-  float* readFile(fstream&, float*, float*);
+  int getLevel(int);
+
+
+  //float* readFile(fstream&, float*, float*);
 
 };
 
@@ -91,29 +96,29 @@ void grafic::compute_supercomoving(){
 }
 
 
-float* grafic::readFile(fstream& gfile, float* offset, float *field){
+// float* grafic::readFile(fstream& gfile, float* offset, float *field){
 
-    int32_t tag;
+//     int32_t tag;
 
-    gfile.read((char*)&tag,sizeof(tag));
-    gfile.read((char*)&hdr,sizeof(hdrparam));
-    gfile.read((char*)&tag,sizeof(tag));   
+//     gfile.read((char*)&tag,sizeof(tag));
+//     gfile.read((char*)&hdr,sizeof(hdrparam));
+//     gfile.read((char*)&tag,sizeof(tag));   
     
-    // Reading the density
-    field=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-    offset=field;
-    for(int i=0;i<hdr.nz;i++){
-      gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-      gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
-    }
+//     // Reading the density
+//     field=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+//     offset=field;
+//     for(int i=0;i<hdr.nz;i++){
+//       gfile.read((char*)&tag,sizeof(tag));
+//       gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
+//       gfile.read((char*)&tag,sizeof(tag));
+//       offset+=hdr.nx*hdr.ny;
+//     }
     
-    gfile.close();  
-    //cout << offset<<endl;
-    return offset;
+//     gfile.close();  
+//     //cout << offset<<endl;
+//     return offset;
 
-}
+// }
 
 
 // a simple method to read (dens +velx/y/z) rafic headers + data cubes
@@ -125,11 +130,11 @@ void grafic::readdata(std::string inputDir){
   
   gfile.open(inputDir + "/ic_deltab", ios::in|ios::binary);
   if (gfile.is_open()) {
-    //offset = readFile(gfile, offset, dens);
     gfile.read((char*)&tag,sizeof(tag));
     gfile.read((char*)&hdr,sizeof(hdrparam));
     gfile.read((char*)&tag,sizeof(tag));   
     
+    // Reading the density
     dens=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
     offset=dens;
     for(i=0;i<hdr.nz;i++){
@@ -138,7 +143,9 @@ void grafic::readdata(std::string inputDir){
       gfile.read((char*)&tag,sizeof(tag));
       offset+=hdr.nx*hdr.ny;
     }
-   gfile.close(); 
+    
+    gfile.close();  
+
   }
   else{
         std::cout << "Error opening file" << std::endl;
@@ -207,7 +214,11 @@ void grafic::readdata(std::string inputDir){
   else{
         std::cout << "Error opening file" << std::endl;
         throw std::invalid_argument( "Error while opening directory " + inputDir);
-  }  
+  }
+
+  levelx = getLevel(hdr.nx);  
+  levely = getLevel(hdr.ny);  
+  levelz = getLevel(hdr.nz);  
 }
 
 //===========================================================
@@ -222,7 +233,7 @@ void grafic::printHeader(){
  std::cout << "GRAFIC : header " << std::endl 
            << "nx = " << hdr.nx << std::endl
            << "ny = " << hdr.ny << std::endl
-           << "nz = " <<   hdr.nz << std::endl
+           << "nz = " << hdr.nz << std::endl
            << "x0 = " << hdr.xo << std::endl
            << "y0 = " << hdr.yo << std::endl
            << "z0 = " << hdr.zo << std::endl
@@ -232,5 +243,25 @@ void grafic::printHeader(){
            << "om = " << hdr.om << std::endl
            << "ov = " << hdr.ov << std::endl
            << "##########################" << std::endl;
+
+}
+
+/**
+ * Get the power of a given number
+*/
+int grafic::getLevel(int n){
+    
+    int level = 0;
+
+    if(n>0)
+    {
+        while(n%2 == 0)
+        {
+            n/=2;
+            level++;
+        }
+
+}
+    return level;
 
 }

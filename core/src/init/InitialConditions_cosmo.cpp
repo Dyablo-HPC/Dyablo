@@ -119,9 +119,9 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     // let's assign a very large temperature to prevent pressure issues in low dens regions
     float cosmo_temp =1e4;
 
-    int nlevelx = graficIC.hdr.nx;
-    int nlevely = graficIC.hdr.ny;
-    int nlevelz = graficIC.hdr.nz;
+    int nlevelx = graficIC.levelx;
+    int nlevely = graficIC.levely;
+    int nlevelz = graficIC.levelz;
     int ix = x*nlevelx;
     int iy = y*nlevely;
     int iz = z*nlevelz;
@@ -151,7 +151,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     res.rho_v = cosmo_vely*1e3*cosmo_astart/graficIC.cosmounits.vstar;
     res.rho_w = cosmo_velz*1e3*cosmo_astart/graficIC.cosmounits.vstar; 
     res.e_tot = res.rho*u2/2.0 + p/(gamma0-1.0);
-    
+
     return res; 
   }
 };
