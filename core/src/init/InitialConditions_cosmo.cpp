@@ -7,11 +7,7 @@ namespace dyablo{
 
 struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
-  const real_t x0;
-  const real_t y0;
-  const real_t u0;
-  const real_t v0;
-  const real_t beta;  
+  const int levelMin;
   const real_t gamma0;
   const real_t smallr;
   const real_t smallc;
@@ -37,16 +33,13 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   const std::string graficDir;
   grafic graficIC;
 
+
   /**
    * Constructor
   */
   AnalyticalFormula_cosmo( ConfigMap& configMap ) : 
 
-    x0(configMap.getValue<real_t>("isentropic_vortex","x0", 0.5)), 
-    y0(configMap.getValue<real_t>("isentropic_vortex","x0", 0.5)), 
-    u0(configMap.getValue<real_t>("isentropic_vortex","u0", 0.)), 
-    v0(configMap.getValue<real_t>("isentropic_vortex","v0", 0.)), 
-    beta(configMap.getValue<real_t>("isentropic_vortex","beta", 1.0)),
+    levelMin(configMap.getValue<int>("amr","level_min", 5)),
     gamma0(configMap.getValue<real_t>("hydro","gamma0", 1.4)), 
     smallr(configMap.getValue<real_t>("hydro","smallr", 1e-10)), 
     smallc(configMap.getValue<real_t>("hydro","smallc", 1e-10)),
@@ -72,9 +65,10 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   {
 
     //Reading the grafic initial conditions
-    std::cout << "GRAFIC : reading initial Conditions from " + graficDir <<std::endl;
-    graficIC.readdata(graficDir);
-    graficIC.ob=OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
+    std::string graficPath = graficDir + std::to_string(levelMin);
+    std::cout << "GRAFIC : reading initial Conditions from " + graficPath <<std::endl;
+    graficIC.readdata(graficPath);
+    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
 
     // Print grafic header
     graficIC.printHeader();
@@ -104,7 +98,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   KOKKOS_INLINE_FUNCTION
   ConsHydroState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
   {
-
     // Getting some info from the grafic header
     double cosmo_ob = graficIC.ob;
     double cosmo_om = graficIC.hdr.om;
@@ -117,45 +110,48 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     //float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0);
 
     // let's assign a very large temperature to prevent pressure issues in low dens regions
-    float cosmo_temp =1e4;
+    float cosmo_temp = 1e4;
 
-    int nlevelx = graficIC.levelx;
-    int nlevely = graficIC.levely;
-    int nlevelz = graficIC.levelz;
+    int nlevelx = graficIC.hdr.nx;
+    int nlevely = graficIC.hdr.ny;
+    int nlevelz = graficIC.hdr.nz;
     int ix = x*nlevelx;
     int iy = y*nlevely;
     int iz = z*nlevelz;
 
     // Extract and convert data from the grafic cube
-    float cosmo_density = graficIC.dens[ix + iy*nlevely + iz*nlevelz*nlevelz];
-    float cosmo_velx    = graficIC.velx[ix + iy*nlevely + iz*nlevelz*nlevelz];
-    float cosmo_vely    = graficIC.vely[ix + iy*nlevely + iz*nlevelz*nlevelz];
-    float cosmo_velz    = graficIC.velz[ix + iy*nlevely + iz*nlevelz*nlevelz];
-    
+    int index = ix + iy*nlevely + iz*nlevelz*nlevelz;
+
+    float cosmo_density = graficIC.dens[index];
+    float cosmo_velx    = graficIC.velx[index];
+    float cosmo_vely    = graficIC.vely[index];
+    float cosmo_velz    = graficIC.velz[index];
+
     // Physical baryon density in kg/m3
     float cosmo_rhob = (cosmo_density + 1.0) * cosmo_ob * cosmo_rhoc / (cosmo_astart*cosmo_astart*cosmo_astart);  
     // Physical pressure
     double cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - YHE) / PROTON_MASS * (1. + yHE)) * KBOLTZ * cosmo_temp;  
 
-    ConsHydroState res;
-    real_t r2 = (x-x0)*(x-x0)+(y-y0)*(y-y0) ;
-    real_t delta = beta/2./M_PI * exp((1.0-r2)/2.0) ;
-    //real_t T = 1.0 - (gamma0 - 1.0)*beta*beta / (8.0*gamma0*M_PI*M_PI) * exp(1.0-r2) ;
-    real_t u = u0 + delta * (y0 - y);
-    real_t v = v0 + delta * (x - x0);
-    real_t u2 = u*u + v*v ;
-    
+    real_t u = cosmo_velx * 1e3 * cosmo_astart/graficIC.cosmounits.vstar;
+    real_t v = cosmo_vely * 1e3 * cosmo_astart/graficIC.cosmounits.vstar;
+    real_t w = cosmo_velz * 1e3 * cosmo_astart/graficIC.cosmounits.vstar;
+    real_t u2 = u*u + v*v + w*w;
+
     real_t p = cosmo_pressure/graficIC.cosmounits.pstar*(cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart)/(gamma0-1.);
+
+    ConsHydroState res;
     res.rho = (cosmo_density+1.0)*cosmo_ob/cosmo_om;
-    res.rho_u = cosmo_velx*1e3*cosmo_astart/graficIC.cosmounits.vstar; 
-    res.rho_v = cosmo_vely*1e3*cosmo_astart/graficIC.cosmounits.vstar;
-    res.rho_w = cosmo_velz*1e3*cosmo_astart/graficIC.cosmounits.vstar; 
+    res.rho_u = u*res.rho; 
+    res.rho_v = v*res.rho;
+    res.rho_w = w*res.rho; 
+
     res.e_tot = res.rho*u2/2.0 + p/(gamma0-1.0);
 
     return res; 
   }
 };
 } // namespace dyablo
+
 
 FACTORY_REGISTER(dyablo::InitialConditionsFactory, 
                  dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_cosmo>, 
