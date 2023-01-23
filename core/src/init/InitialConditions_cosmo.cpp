@@ -63,7 +63,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
     graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/"))
   {
-
     //Reading the grafic initial conditions
     std::string graficPath = graficDir + std::to_string(levelMin);
     std::cout << "GRAFIC : reading initial Conditions from " + graficPath <<std::endl;
@@ -95,6 +94,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
                                                  x, y, z, dx, dy, dz );
   }
 
+
   KOKKOS_INLINE_FUNCTION
   ConsHydroState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
   {
@@ -122,10 +122,10 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     // Extract and convert data from the grafic cube
     int index = ix + iy*nlevely + iz*nlevelz*nlevelz;
 
-    float cosmo_density = graficIC.dens[index];
-    float cosmo_velx    = graficIC.velx[index];
-    float cosmo_vely    = graficIC.vely[index];
-    float cosmo_velz    = graficIC.velz[index];
+    float cosmo_density = graficIC.kdens(index);
+    float cosmo_velx    = graficIC.kvelx(index);
+    float cosmo_vely    = graficIC.kvely(index);
+    float cosmo_velz    = graficIC.kvelz(index);
 
     // Physical baryon density in kg/m3
     float cosmo_rhob = (cosmo_density + 1.0) * cosmo_ob * cosmo_rhoc / (cosmo_astart*cosmo_astart*cosmo_astart);  

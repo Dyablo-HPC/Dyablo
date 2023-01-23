@@ -38,9 +38,14 @@ class grafic{
   
   // the IC cubes
   float *dens;
-  float *vely;
   float *velx;
+  float *vely;
   float *velz;
+
+  Kokkos::View<float*> kdens;
+  Kokkos::View<float*> kvelx;
+  Kokkos::View<float*> kvely;
+  Kokkos::View<float*> kvelz;
 
   //======================== methods for 
 
@@ -71,7 +76,7 @@ void grafic::readhdr(){
   gfile.open("IC/ic_deltab",ios::in|ios::binary);
   gfile.read((char*)&tag,sizeof(tag));
   gfile.read((char*)&hdr,sizeof(hdrparam));
-  gfile.close();    
+  gfile.close();
 }
 
 // a simple method to compute supercomoving star units
@@ -100,24 +105,33 @@ void grafic::readdata(std::string inputDir){
   int i;
   float *offset=0;
   
+  // Reading the density
   gfile.open(inputDir + "/ic_deltab", ios::in|ios::binary);
   if (gfile.is_open()) {
       gfile.read((char*)&tag,sizeof(tag));
       gfile.read((char*)&hdr,sizeof(hdrparam));
-      gfile.read((char*)&tag,sizeof(tag));   
-      
-      // Reading the density
-      dens=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-      offset=dens;
-      for(i=0;i<hdr.nz;i++){
-        gfile.read((char*)&tag,sizeof(tag));
-        gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-        gfile.read((char*)&tag,sizeof(tag));
-        offset+=hdr.nx*hdr.ny;
-      }
-      
-      gfile.close();  
+      gfile.read((char*)&tag,sizeof(tag)); 
 
+    int size = hdr.nx*hdr.ny*hdr.nz;
+    dens=(float*)calloc(size,sizeof(float));
+
+    offset=dens;
+    for(i=0;i<hdr.nz;i++){
+      gfile.read((char*)&tag,sizeof(tag));
+      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
+      gfile.read((char*)&tag,sizeof(tag));
+      offset+=hdr.nx*hdr.ny;
+    }
+
+    gfile.close();  
+   
+    kdens =  Kokkos::View<float*>("kdens", size);
+    auto mirror = create_mirror_view(kdens);
+    // populate h_a
+    for(i=0; i<size; i++)
+      mirror(i) = dens[i];
+    // Copy (dest, source)
+    deep_copy(kdens, mirror);
   }
   else{
         std::cout << "Error opening file" << std::endl;
@@ -131,7 +145,9 @@ void grafic::readdata(std::string inputDir){
     gfile.read((char*)&hdr,sizeof(hdrparam));
     gfile.read((char*)&tag,sizeof(tag));   
     
+    int size = hdr.nx*hdr.ny*hdr.nz;
     velx=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+
     offset=velx;
     for(i=0;i<hdr.nz;i++){
       gfile.read((char*)&tag,sizeof(tag));
@@ -140,6 +156,14 @@ void grafic::readdata(std::string inputDir){
       offset+=hdr.nx*hdr.ny;
     }    
     gfile.close(); 
+
+    kvelx =  Kokkos::View<float*>("kvelx", size);
+    auto mirror = create_mirror_view(kvelx);
+    // populate h_a
+    for(i=0; i<size; i++)
+      mirror(i) = velx[i];
+    // Copy (dest, source)
+    deep_copy(kvelx, mirror);
   }
   else{
         std::cout << "Error opening file" << std::endl;
@@ -152,7 +176,9 @@ void grafic::readdata(std::string inputDir){
     gfile.read((char*)&hdr,sizeof(hdrparam));
     gfile.read((char*)&tag,sizeof(tag));   
     
+    int size = hdr.nx*hdr.ny*hdr.nz;
     vely=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+
     offset=vely;
     for(i=0;i<hdr.nz;i++){
       gfile.read((char*)&tag,sizeof(tag));
@@ -161,6 +187,14 @@ void grafic::readdata(std::string inputDir){
       offset+=hdr.nx*hdr.ny;
     } 
     gfile.close();  
+
+    kvely =  Kokkos::View<float*>("kvely", size);
+    auto mirror = create_mirror_view(kvely);
+    // populate h_a
+    for(i=0; i<size; i++)
+      mirror(i) = vely[i];
+    // Copy (dest, source)
+    deep_copy(kvely, mirror);
   }
   else{
         std::cout << "Error opening file" << std::endl;
@@ -173,7 +207,9 @@ void grafic::readdata(std::string inputDir){
     gfile.read((char*)&hdr,sizeof(hdrparam));
     gfile.read((char*)&tag,sizeof(tag));   
     
+    int size = hdr.nx*hdr.ny*hdr.nz;
     velz=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+
     offset=velz;
     for(i=0;i<hdr.nz;i++){
       gfile.read((char*)&tag,sizeof(tag));
@@ -182,6 +218,15 @@ void grafic::readdata(std::string inputDir){
       offset+=hdr.nx*hdr.ny;
     }   
     gfile.close();  
+
+    kvelz =  Kokkos::View<float*>("kvelz", size);
+    auto mirror = create_mirror_view(kvelz);
+    // populate h_a
+    for(i=0; i<size; i++)
+      mirror(i) = velz[i];
+    // Copy (dest, source)
+    deep_copy(kvelz, mirror);
+
   }
   else{
         std::cout << "Error opening file" << std::endl;
@@ -223,6 +268,7 @@ void grafic::printHeader(){
            << "##########################" << std::endl;
 
 }
+
 
 /**
  * Get the power of a given number
