@@ -4,6 +4,7 @@
 #include "Friedmann.h"
 using namespace std;
 
+
 // A Structure for the Grafic Header format
 struct hdrparam{
   int32_t nx,ny,nz;
@@ -12,6 +13,7 @@ struct hdrparam{
   float astart;
   float om,ov,H0;
 };
+
 
 // A Structure for Supercomoving Units
 struct supercomoving{
@@ -22,7 +24,6 @@ struct supercomoving{
   double vstar; 
   double pstar; 
 };
-
 
 
 // The Grafic IC class
@@ -36,50 +37,46 @@ class grafic{
 
   int32_t levelx,levely,levelz;
   
-  // the IC cubes
-  float *dens;
-  float *velx;
-  float *vely;
-  float *velz;
-
+  // IC cubes
   Kokkos::View<float*> kdens;
   Kokkos::View<float*> kvelx;
   Kokkos::View<float*> kvely;
   Kokkos::View<float*> kvelz;
 
-  //======================== methods for 
-
-  // .. reading hdr
-  void readhdr();
-
-  // .. allocating and reading the IC data cubes
+  void readHeader(std::string);
+  void readFile(std::string, Kokkos::View<float*>&);
   void readdata(std::string);
-
-  //... computing supercomoving units
   void compute_supercomoving();
-
-  //... setting up cosmological times 
   void setup_cosmotime();
-
   void printHeader();
-
   int getLevel(int);
-
 };
 
 
-// a simple method to read grafic headers 
-void grafic::readhdr(){
+/**
+ * Reading of the grafic header
+*/
+void grafic::readHeader(std::string inputDir){
   int32_t tag;
   fstream gfile ;
   
-  gfile.open("IC/ic_deltab",ios::in|ios::binary);
-  gfile.read((char*)&tag,sizeof(tag));
-  gfile.read((char*)&hdr,sizeof(hdrparam));
-  gfile.close();
+  gfile.open(inputDir, ios::in|ios::binary);
+
+  if (gfile.is_open()) {
+    gfile.read((char*)&tag,sizeof(tag));
+    gfile.read((char*)&hdr,sizeof(hdrparam));
+    gfile.read((char*)&tag,sizeof(tag));   
+    gfile.close();
+  }
+    else{
+        throw std::invalid_argument( "Error while opening directory " + inputDir);
+  } 
 }
 
-// a simple method to compute supercomoving star units
+
+/**
+ *  Compute supercomoving star units
+*/
 void grafic::compute_supercomoving(){
 
   // Some conversion factors to implement the supercomoving variables
@@ -94,155 +91,84 @@ void grafic::compute_supercomoving(){
   cosmounits.tstar = 2. / cosmo_H0 / sqrt(cosmo_om); // sec
   cosmounits.vstar = cosmounits.rstar / cosmounits.tstar; //m/s
   cosmounits.pstar = cosmounits.rhostar * cosmounits.vstar * cosmounits.vstar;
-
 }
 
 
-// a simple method to read (dens +velx/y/z) rafic headers + data cubes
-void grafic::readdata(std::string inputDir){
+/**
+ * Reading grafic file
+*/
+void grafic::readFile(std::string inputDir, Kokkos::View<float*>& kview){
+
   int32_t tag;
   fstream gfile;
   int i;
   float *offset=0;
-  
-  // Reading the density
-  gfile.open(inputDir + "/ic_deltab", ios::in|ios::binary);
-  if (gfile.is_open()) {
-      gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)&hdr,sizeof(hdrparam));
-      gfile.read((char*)&tag,sizeof(tag)); 
+  float* data;
 
-    int size = hdr.nx*hdr.ny*hdr.nz;
-    dens=(float*)calloc(size,sizeof(float));
-
-    offset=dens;
-    for(i=0;i<hdr.nz;i++){
-      gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-      gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
-    }
-
-    gfile.close();  
-   
-    kdens =  Kokkos::View<float*>("kdens", size);
-    auto mirror = create_mirror_view(kdens);
-    // populate h_a
-    for(i=0; i<size; i++)
-      mirror(i) = dens[i];
-    // Copy (dest, source)
-    deep_copy(kdens, mirror);
-  }
-  else{
-        std::cout << "Error opening file" << std::endl;
-        throw std::invalid_argument( "Error while opening directory " + inputDir);
-  }  
-  
-  // Reading the 3 velocities
-  gfile.open(inputDir + "/ic_velbx", ios::in|ios::binary);
+  gfile.open(inputDir, ios::in|ios::binary);
   if (gfile.is_open()) {
     gfile.read((char*)&tag,sizeof(tag));
     gfile.read((char*)&hdr,sizeof(hdrparam));
-    gfile.read((char*)&tag,sizeof(tag));   
-    
-    int size = hdr.nx*hdr.ny*hdr.nz;
-    velx=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-
-    offset=velx;
-    for(i=0;i<hdr.nz;i++){
-      gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-      gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
-    }    
-    gfile.close(); 
-
-    kvelx =  Kokkos::View<float*>("kvelx", size);
-    auto mirror = create_mirror_view(kvelx);
-    // populate h_a
-    for(i=0; i<size; i++)
-      mirror(i) = velx[i];
-    // Copy (dest, source)
-    deep_copy(kvelx, mirror);
-  }
-  else{
-        std::cout << "Error opening file" << std::endl;
-        throw std::invalid_argument( "Error while opening directory " + inputDir);
-  }     
-  
-  gfile.open(inputDir + "/ic_velby", ios::in|ios::binary);
-  if (gfile.is_open()) {
     gfile.read((char*)&tag,sizeof(tag));
-    gfile.read((char*)&hdr,sizeof(hdrparam));
-    gfile.read((char*)&tag,sizeof(tag));   
-    
+
     int size = hdr.nx*hdr.ny*hdr.nz;
-    vely=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
-
-    offset=vely;
-    for(i=0;i<hdr.nz;i++){
-      gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
-      gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
-    } 
-    gfile.close();  
-
-    kvely =  Kokkos::View<float*>("kvely", size);
-    auto mirror = create_mirror_view(kvely);
-    // populate h_a
-    for(i=0; i<size; i++)
-      mirror(i) = vely[i];
-    // Copy (dest, source)
-    deep_copy(kvely, mirror);
-  }
-  else{
-        std::cout << "Error opening file" << std::endl;
-        throw std::invalid_argument( "Error while opening directory " + inputDir);
-  }    
-  
-  gfile.open(inputDir + "/ic_velbz", ios::in|ios::binary);
-  if (gfile.is_open()) {
-    gfile.read((char*)&tag,sizeof(tag));
-    gfile.read((char*)&hdr,sizeof(hdrparam));
-    gfile.read((char*)&tag,sizeof(tag));   
     
-    int size = hdr.nx*hdr.ny*hdr.nz;
-    velz=(float*)calloc(hdr.nx*hdr.ny*hdr.nz,sizeof(float));
+    data=(float*)calloc(size, sizeof(float));
 
-    offset=velz;
+    offset=data;
     for(i=0;i<hdr.nz;i++){
       gfile.read((char*)&tag,sizeof(tag));
       gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
       gfile.read((char*)&tag,sizeof(tag));
       offset+=hdr.nx*hdr.ny;
     }   
-    gfile.close();  
+    gfile.close();
 
-    kvelz =  Kokkos::View<float*>("kvelz", size);
-    auto mirror = create_mirror_view(kvelz);
-    // populate h_a
-    for(i=0; i<size; i++)
-      mirror(i) = velz[i];
+  auto mirror = create_mirror_view(kview);
+  for(int i=0; i<size; i++){
+    mirror(i) = data[i];
+  }
     // Copy (dest, source)
-    deep_copy(kvelz, mirror);
+  deep_copy(kview, mirror);
 
   }
   else{
-        std::cout << "Error opening file" << std::endl;
         throw std::invalid_argument( "Error while opening directory " + inputDir);
   }
+}
 
-  levelx = getLevel(hdr.nx);  
+
+/**
+ * Reading grafic files and filling data structures
+ */
+void grafic::readdata(std::string inputDir){
+
+  // Initialize kokkos views
+  readHeader(inputDir+ "/ic_deltab");
+  int size = hdr.nx*hdr.ny*hdr.nz;
+  kdens =  Kokkos::View<float*>("kdens", size);
+  kvelx =  Kokkos::View<float*>("kvelx", size);
+  kvely =  Kokkos::View<float*>("kvely", size);
+  kvelz =  Kokkos::View<float*>("kvelz", size);
+
+  // Read density and velocity files
+  readFile(inputDir + "/ic_deltab", kdens);
+  readFile(inputDir + "/ic_velbx", kvelx);
+  readFile(inputDir + "/ic_velby", kvely);
+  readFile(inputDir + "/ic_velbz", kvelz);
+
+  levelx = getLevel(hdr.nx);
   levely = getLevel(hdr.ny);  
   levelz = getLevel(hdr.nz);  
 }
 
-//===========================================================
+
+/**
+ * Setup cosmo times
+*/
 void grafic::setup_cosmotime(){
   cosmotime.setup_friedmann(hdr.astart*0.95,1.05,hdr.om,hdr.ov,262144);
   cosmotime.compute_friedmann();
-
 }
 
 /**
@@ -266,7 +192,6 @@ void grafic::printHeader(){
            << "om = " << hdr.om << std::endl
            << "ov = " << hdr.ov << std::endl
            << "##########################" << std::endl;
-
 }
 
 
@@ -287,5 +212,4 @@ int grafic::getLevel(int n){
 
 }
     return level;
-
 }
