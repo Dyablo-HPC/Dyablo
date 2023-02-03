@@ -117,12 +117,10 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     int iz = z*nlevelz;
 
     // Extract and convert data from the grafic cube
-    int index = ix + iy*nlevely + iz*nlevelz*nlevelz;
-
-    float cosmo_density = graficIC.kdens(index);
-    float cosmo_velx    = graficIC.kvelx(index);
-    float cosmo_vely    = graficIC.kvely(index);
-    float cosmo_velz    = graficIC.kvelz(index);
+    float cosmo_density = graficIC.kdens(ix,iy,iz);
+    float cosmo_velx    = graficIC.kvelx(ix,iy,iz);
+    float cosmo_vely    = graficIC.kvely(ix,iy,iz);
+    float cosmo_velz    = graficIC.kvelz(ix,iy,iz);
 
     // Physical baryon density in kg/m3
     float cosmo_rhob = (cosmo_density + 1.0) * cosmo_ob * cosmo_rhoc / (cosmo_astart*cosmo_astart*cosmo_astart);  

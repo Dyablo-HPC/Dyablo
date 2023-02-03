@@ -44,41 +44,28 @@ void grafic::compute_supercomoving(){
 /**
  * Reading grafic file
 */
-void grafic::readFile(std::string fileName, Kokkos::View<float*>& kview){
-
-  int32_t tag;
+void grafic::readFile(std::string fileName, CosmoView& kview){  
   fstream gfile;
-  int i;
-  float *offset=0;
-  float* data;
+
+  auto kview_host = create_mirror_view(kview);
 
   gfile.open(fileName, ios::in|ios::binary);
   if (gfile.is_open()) {
+    int32_t tag;
+
     gfile.read((char*)&tag,sizeof(tag));
     gfile.read((char*)&hdr,sizeof(hdrparam));
     gfile.read((char*)&tag,sizeof(tag));
 
-    int size = hdr.nx*hdr.ny*hdr.nz;
-    
-    data=(float*)calloc(size, sizeof(float));
-
-    offset=data;
-    for(i=0;i<hdr.nz;i++){
+    for(int iz=0;iz<hdr.nz;iz++){
       gfile.read((char*)&tag,sizeof(tag));
-      gfile.read((char*)(offset),sizeof(float)*hdr.nx*hdr.ny);
+      gfile.read((char*)(&kview_host(0,0,iz)),sizeof(float)*hdr.nx*hdr.ny);
       gfile.read((char*)&tag,sizeof(tag));
-      offset+=hdr.nx*hdr.ny;
     }   
     gfile.close();
 
-    auto mirror = create_mirror_view(kview);
-    for(int i=0; i<size; i++){
-      mirror(i) = data[i];
-    }
-
     // Copy (dest, source)
-    deep_copy(kview, mirror);
-
+    deep_copy(kview, kview_host);
   }
   else{
         throw std::invalid_argument( "Error while opening file " + fileName);
@@ -93,11 +80,10 @@ void grafic::readdata(std::string inputDir){
 
   // Initialize kokkos views
   readHeader(inputDir+ "/ic_deltab");
-  int size = hdr.nx*hdr.ny*hdr.nz;
-  kdens =  Kokkos::View<float*>("kdens", size);
-  kvelx =  Kokkos::View<float*>("kvelx", size);
-  kvely =  Kokkos::View<float*>("kvely", size);
-  kvelz =  Kokkos::View<float*>("kvelz", size);
+  kdens =  CosmoView("kdens", hdr.nx, hdr.ny, hdr.nz);
+  kvelx =  CosmoView("kvelx", hdr.nx, hdr.ny, hdr.nz);
+  kvely =  CosmoView("kvely", hdr.nx, hdr.ny, hdr.nz);
+  kvelz =  CosmoView("kvelz", hdr.nx, hdr.ny, hdr.nz);
 
   // Read density and velocity files
   readFile(inputDir + "/ic_deltab", kdens);

@@ -42,13 +42,14 @@ class grafic{
   int32_t levelx,levely,levelz;
   
   // IC cubes
-  Kokkos::View<float*> kdens;
-  Kokkos::View<float*> kvelx;
-  Kokkos::View<float*> kvely;
-  Kokkos::View<float*> kvelz;
+  using CosmoView = Kokkos::View<float***, Kokkos::LayoutLeft>;
+  CosmoView kdens;
+  CosmoView kvelx;
+  CosmoView kvely;
+  CosmoView kvelz;
 
   void readHeader(std::string);
-  void readFile(std::string, Kokkos::View<float*>&);
+  void readFile(std::string inputDir, CosmoView& kview);
   void readdata(std::string);
   void compute_supercomoving();
   void setup_cosmotime();
