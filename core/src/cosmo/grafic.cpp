@@ -1,66 +1,13 @@
-#include <fstream>
-#include <iostream>
-#include <stdexcept>
-#include "Friedmann.h"
-using namespace std;
-
-
-// A Structure for the Grafic Header format
-struct hdrparam{
-  int32_t nx,ny,nz;
-  float dx;
-  float xo,yo,zo;
-  float astart;
-  float om,ov,H0;
-};
-
-
-// A Structure for Supercomoving Units
-struct supercomoving{
-    
-  double rstar; 
-  double rhostar;
-  double tstar; 
-  double vstar; 
-  double pstar; 
-};
-
-
-// The Grafic IC class
-class grafic{
- public:
-
-  hdrparam hdr;   // the header
-  float ob; // ugly fix for omegab not being present in the grafic header...
-  supercomoving cosmounits;// supercomoving star units
-  friedmann cosmotime;
-
-  int32_t levelx,levely,levelz;
-  
-  // IC cubes
-  Kokkos::View<float*> kdens;
-  Kokkos::View<float*> kvelx;
-  Kokkos::View<float*> kvely;
-  Kokkos::View<float*> kvelz;
-
-  void readHeader(std::string);
-  void readFile(std::string, Kokkos::View<float*>&);
-  void readdata(std::string);
-  void compute_supercomoving();
-  void setup_cosmotime();
-  void printHeader();
-  int getLevel(int);
-};
-
+#include "grafic.h"
 
 /**
  * Reading of the grafic header
 */
-void grafic::readHeader(std::string inputDir){
+void grafic::readHeader(std::string fileName){
   int32_t tag;
   fstream gfile ;
   
-  gfile.open(inputDir, ios::in|ios::binary);
+  gfile.open(fileName, ios::in|ios::binary);
 
   if (gfile.is_open()) {
     gfile.read((char*)&tag,sizeof(tag));
@@ -69,7 +16,7 @@ void grafic::readHeader(std::string inputDir){
     gfile.close();
   }
     else{
-        throw std::invalid_argument( "Error while opening directory " + inputDir);
+        throw std::invalid_argument( "Error while opening file " + fileName);
   } 
 }
 
@@ -97,7 +44,7 @@ void grafic::compute_supercomoving(){
 /**
  * Reading grafic file
 */
-void grafic::readFile(std::string inputDir, Kokkos::View<float*>& kview){
+void grafic::readFile(std::string fileName, Kokkos::View<float*>& kview){
 
   int32_t tag;
   fstream gfile;
@@ -105,7 +52,7 @@ void grafic::readFile(std::string inputDir, Kokkos::View<float*>& kview){
   float *offset=0;
   float* data;
 
-  gfile.open(inputDir, ios::in|ios::binary);
+  gfile.open(fileName, ios::in|ios::binary);
   if (gfile.is_open()) {
     gfile.read((char*)&tag,sizeof(tag));
     gfile.read((char*)&hdr,sizeof(hdrparam));
@@ -124,16 +71,17 @@ void grafic::readFile(std::string inputDir, Kokkos::View<float*>& kview){
     }   
     gfile.close();
 
-  auto mirror = create_mirror_view(kview);
-  for(int i=0; i<size; i++){
-    mirror(i) = data[i];
-  }
+    auto mirror = create_mirror_view(kview);
+    for(int i=0; i<size; i++){
+      mirror(i) = data[i];
+    }
+
     // Copy (dest, source)
-  deep_copy(kview, mirror);
+    deep_copy(kview, mirror);
 
   }
   else{
-        throw std::invalid_argument( "Error while opening directory " + inputDir);
+        throw std::invalid_argument( "Error while opening file " + fileName);
   }
 }
 
@@ -167,8 +115,7 @@ void grafic::readdata(std::string inputDir){
  * Setup cosmo times
 */
 void grafic::setup_cosmotime(){
-  cosmotime.setup_friedmann(hdr.astart*0.95,1.05,hdr.om,hdr.ov,262144);
-  cosmotime.compute_friedmann();
+  cosmotime.setup_friedmann(hdr.astart*0.95, 1.05, hdr.om, hdr.ov, 262144);
 }
 
 /**

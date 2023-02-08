@@ -14,6 +14,7 @@
 #include "gravity/GravitySolver.h"
 #include "hydro/HydroUpdate.h"
 #include "amr/MapUserData.h"
+#include "cosmo/grafic.h"
 
 namespace dyablo {
 
@@ -23,6 +24,7 @@ namespace dyablo {
  **/
 class DyabloTimeLoop{
 private:
+
   std::shared_ptr<AMRmesh> init_amr_mesh( ConfigMap& configMap )
   {
     int ndim = configMap.getValue<int>("mesh", "ndim", 3);
@@ -66,10 +68,25 @@ public:
     m_communicator( GlobalMpiSession::get_comm_world() ),
     m_amr_mesh( init_amr_mesh( configMap ) ),
     m_foreach_cell( *m_amr_mesh, configMap ),
-    m_loadbalance_coherent_levels( configMap.getValue<int>("amr", "loadbalance_coherent_levels", 3) )
+    m_loadbalance_coherent_levels( configMap.getValue<int>("amr", "loadbalance_coherent_levels", 3) ),
+    graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/")),    
+    levelMin(configMap.getValue<int>("amr","level_min", 5)),
+    dt_factor(configMap.getValue<real_t>("cosmo","dt_factor", 1.02)),
+    a_end(configMap.getValue<real_t>("cosmo","aEnd", 1))
   {
+    // Rset start and end time according to grafic file
+    std::string graficPath = graficDir + std::to_string(levelMin);
+    std::cout << "GRAFIC : reading astart from " + graficPath  + "/ic_deltab" <<std::endl;
+    graficIC.readHeader(graficPath + "/ic_deltab");
+    graficIC.setup_cosmotime();
+    m_t =     graficIC.cosmotime.aexp2ttilde(graficIC.hdr.astart);
+    m_t_end = graficIC.cosmotime.aexp2ttilde(a_end);
+
+    m_output_timeslice_count =  m_t / m_output_timeslice;
+    m_checkpoint_timeslice_count = m_t / m_checkpoint_timeslice;
+    std::cout << "GRAFIC : start aexp= " << graficIC.hdr.astart << " ttilde=" << m_t << " a_end="<< a_end << " t_end=" << m_t_end << std::endl;
+
     int ndim = configMap.getValue<int>("mesh", "ndim", 3);
-    
 
     std::string gravity_solver_id = configMap.getValue<std::string>("gravity", "solver", "none");
     if( gravity_solver_id == "none" )
@@ -325,6 +342,15 @@ public:
     {
       timers.get("dt").start();
       double dt_local = compute_dt->compute_dt( U );
+      
+      // Recompute dt for cosmo
+      double aexp = graficIC.cosmotime.ttilde2aexp(m_t);
+      double dtcosmo = -0.5*sqrt(graficIC.hdr.om)*graficIC.cosmotime.integ_da_dt_tilde(aexp*dt_factor, aexp, graficIC.hdr.om, graficIC.hdr.ov, 1e-8);
+      std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" << dtcosmo << " aexp=" << aexp << " z=" << 1/(aexp)-1  <<std::endl;
+
+      if(dtcosmo<dt_local){
+        dt_local = dtcosmo;
+      }
 
       m_communicator.MPI_Allreduce(&dt_local, &dt, 1, MpiComm::MPI_Op_t::MIN);
       // correct dt if end of simulation
@@ -467,6 +493,11 @@ private:
   std::shared_ptr<AMRmesh> m_amr_mesh;
   ForeachCell m_foreach_cell;
   int m_loadbalance_coherent_levels;
+  const std::string graficDir;
+  const int levelMin;
+  real_t dt_factor;
+  real_t a_end;
+  grafic graficIC;
 
   using CellArray = ForeachCell::CellArray_global_ghosted;
 

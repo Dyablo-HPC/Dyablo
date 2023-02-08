@@ -14,6 +14,9 @@ set( core_src
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_second_derivative_error.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_pseudo_gradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/FieldManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/cosmo/grafic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/cosmo/Friedmann.cpp
+
 )
 
 set( ic_src
