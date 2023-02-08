@@ -1,7 +1,7 @@
 #include "InitialConditions_analytical.h"
 #include "AnalyticalFormula_tools.h"
-#include "../shared/cosmo/PhysicsConstants.h"
-#include "../shared/cosmo/grafic.h"
+#include "../cosmo/PhysicsConstants.h"
+#include "../cosmo/grafic.h"
 
 namespace dyablo{
 
@@ -72,11 +72,8 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     // Print grafic header
     graficIC.printHeader();
 
-    std::cout<<"GRAFIC : setting up supercomoving units"<<std::endl;
+    std::cout << "GRAFIC : setting up supercomoving units" << std::endl;
     graficIC.compute_supercomoving();
-
-    std::cout<<"GRAFIC : setting up cosmic time"<<std::endl;
-    graficIC.setup_cosmotime();
   }
 
 
