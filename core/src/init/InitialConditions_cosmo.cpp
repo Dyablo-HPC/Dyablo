@@ -80,15 +80,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   KOKKOS_INLINE_FUNCTION
   bool need_refine( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const 
   {
-    // Need refine can be implemented using the auto_refine method that uses value() and the 
-    // refinement criterion used in the rest of the code
-    // You can also write your own refinement criterion, for example if you want to refine based on geometry
-    real_t gamma0 = this->gamma0;
-    real_t smallr = this->smallr;
-    real_t smallp = this->smallp;
-    real_t error_max = this->error_max;
-    return AnalyticalFormula_tools::auto_refine( *this, gamma0, smallr, smallp, error_max,
-                                                 x, y, z, dx, dy, dz );
+    return false;
   }
 
 
@@ -103,18 +95,15 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     double cosmo_astart = graficIC.hdr.astart;
 
     // let's assign a temperature (Recfast Calibration for Planck(+18?)
-    //double cosmo_z = 1./cosmo_astart-1.;
-    //float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0);
+    double cosmo_z = 1./cosmo_astart-1.;
+    float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0);
 
     // let's assign a very large temperature to prevent pressure issues in low dens regions
-    float cosmo_temp = 1e4;
+    //float cosmo_temp = 100;  // 1e4
 
-    int nlevelx = graficIC.hdr.nx;
-    int nlevely = graficIC.hdr.ny;
-    int nlevelz = graficIC.hdr.nz;
-    int ix = x*nlevelx;
-    int iy = y*nlevely;
-    int iz = z*nlevelz;
+    int ix = x*graficIC.hdr.nx;
+    int iy = y*graficIC.hdr.ny;
+    int iz = z*graficIC.hdr.nz;
 
     // Extract and convert data from the grafic cube
     float cosmo_density = graficIC.kdens(ix,iy,iz);
