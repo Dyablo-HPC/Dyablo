@@ -51,6 +51,7 @@ class grafic{
   void readHeader(std::string);
   void readFile(std::string inputDir, CosmoView& kview);
   void readdata(std::string);
+
   void compute_supercomoving();
   void setup_cosmotime();
   void printHeader();

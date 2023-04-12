@@ -38,6 +38,7 @@ void grafic::compute_supercomoving(){
   cosmounits.tstar = 2. / cosmo_H0 / sqrt(cosmo_om); // sec
   cosmounits.vstar = cosmounits.rstar / cosmounits.tstar; //m/s
   cosmounits.pstar = cosmounits.rhostar * cosmounits.vstar * cosmounits.vstar;
+  printf("vstar=%f\n", cosmounits.vstar);
 }
 
 

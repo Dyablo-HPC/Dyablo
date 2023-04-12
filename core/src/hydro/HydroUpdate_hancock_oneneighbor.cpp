@@ -445,7 +445,7 @@ void apply_gravity_correction( const GhostedArray& Uin,
     ekin_old += rhow*rhow;
   }
   
-  ekin_old = 0.5 * ekin_old / rhoNew;
+  ekin_old = 0.5 * ekin_old / rhoNew;   // coucou  /rhoOld
 
   rhou += 0.5 * dt * gx * (rhoOld + rhoNew);
   rhov += 0.5 * dt * gy * (rhoOld + rhoNew);

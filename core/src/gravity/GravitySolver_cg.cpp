@@ -87,7 +87,7 @@ real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, 
   {
     real_t sum = 0;
     int nbCells =
-    foreach_smaller_neighbor<ndim, false>( 
+    foreach_smaller_neighbor<ndim, true>( 
       iCell_U, offset, U, 
       [&](const ForeachCell::CellIndex& iCell_ghost)
     {
@@ -144,6 +144,13 @@ real_t b(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t rho_mean, r
   return -gravity_constant*(Uin.at(iCell_Uin, ID)-rho_mean)*size[IX]*size[IY]*size[IZ];
 }
 
+/// Right-hand term for linear solver : 4 Pi G rho
+KOKKOS_INLINE_FUNCTION
+real_t b_cosmo(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
+{
+  return -6*gravity_constant*(Uin.at(iCell_Uin, ID)/rho_mean-1)*size[IX]*size[IY]*size[IZ];
+}
+
 real_t MPI_Allreduce_scalar( real_t local_v )
 {
   real_t res;
@@ -153,9 +160,10 @@ real_t MPI_Allreduce_scalar( real_t local_v )
 
 } // namespace
 
+
 void GravitySolver_cg::update_gravity_field(
   const ForeachCell::CellArray_global_ghosted& Uin,
-  const ForeachCell::CellArray_global_ghosted& Uout )
+  const ForeachCell::CellArray_global_ghosted& Uout, double aexp)
 {
   uint8_t ndim = pdata->foreach_cell.getDim();
   ForeachCell& foreach_cell = pdata->foreach_cell;
@@ -165,6 +173,9 @@ void GravitySolver_cg::update_gravity_field(
   GhostCommunicator ghost_comm(std::shared_ptr<AMRmesh>(&foreach_cell.get_amr_mesh(), [](AMRmesh*){}));
 
   real_t gravity_constant = pdata->gravity_constant;
+  if(aexp>0)
+    gravity_constant = aexp;
+
   real_t eps = pdata->CG_eps;
 
   ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
@@ -195,7 +206,9 @@ void GravitySolver_cg::update_gravity_field(
     // Get gravity potential from last iteration as approximate solution
     CGdata.at(iCell_CGdata, CG_PHI) = Uin.at(iCell_CGdata, IGPHI);
     auto cell_size = cells.getCellSize(iCell_CGdata);
-    real_t bi = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+ // real_t bi = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+      real_t bi = b_cosmo(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+
     real_t r = bi - matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
     real_t z = r/Aii(Uin, iCell_CGdata, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition); // z = M^(-1)r

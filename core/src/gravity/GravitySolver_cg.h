@@ -21,8 +21,7 @@ public:
                 Timers& timers );
   ~GravitySolver_cg();
   void update_gravity_field( const ForeachCell::CellArray_global_ghosted& Uin,
-                             const ForeachCell::CellArray_global_ghosted& Uout);
-
+                             const ForeachCell::CellArray_global_ghosted& Uout, const double param=0);
    struct Data;
 private:
   std::unique_ptr<Data> pdata;

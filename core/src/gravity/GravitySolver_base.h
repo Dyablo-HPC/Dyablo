@@ -18,7 +18,8 @@ public:
   //               Timers& timers );
   virtual ~GravitySolver(){}
   virtual void update_gravity_field( const ForeachCell::CellArray_global_ghosted& Uin,
-                                     const ForeachCell::CellArray_global_ghosted& Uout) = 0;
+                                     const ForeachCell::CellArray_global_ghosted& Uout, const double param=0) = 0;
+
 };
 
 using GravitySolverFactory = RegisteringFactory< GravitySolver, 

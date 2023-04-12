@@ -50,7 +50,7 @@ public:
   ~GravitySolver_analytical(){}
 
   void update_gravity_field( const ForeachCell::CellArray_global_ghosted& Uin,
-                             const ForeachCell::CellArray_global_ghosted& Uout)
+                             const ForeachCell::CellArray_global_ghosted& Uout, const double param=0)
   {
     AnalyticalFormula_t& analytical_formula = this->analytical_formula;
     ForeachCell& foreach_cell = this->foreach_cell;

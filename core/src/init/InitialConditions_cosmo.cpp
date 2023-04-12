@@ -25,10 +25,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   const real_t cosmo_center_x;
   const real_t cosmo_center_y;
   const real_t cosmo_center_z;
-  const real_t cosmo_density_in;
-  const real_t cosmo_density_out;
-  const real_t cosmo_pressure_in;
-  const real_t cosmo_pressure_out;
 
   const std::string graficDir;
   grafic graficIC;
@@ -56,10 +52,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     cosmo_center_x(configMap.getValue<real_t>("cosmo","center_x", (xmin+xmax)/2)),
     cosmo_center_y(configMap.getValue<real_t>("cosmo","center_y", (ymin+ymax)/2)),
     cosmo_center_z(configMap.getValue<real_t>("cosmo","center_z", (zmin+zmax)/2)),
-    cosmo_density_in(configMap.getValue<real_t>("cosmo","density_in", 1.0)),
-    cosmo_density_out(configMap.getValue<real_t>("cosmo","density_out", 1.2)),
-    cosmo_pressure_in(configMap.getValue<real_t>("cosmo","pressure_in", 10.0)),
-    cosmo_pressure_out(configMap.getValue<real_t>("cosmo","pressure_out", 0.1)),
 
     graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/"))
   {
@@ -67,8 +59,8 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     std::string graficPath = graficDir + std::to_string(levelMin);
     std::cout << "GRAFIC : reading initial Conditions from " + graficPath <<std::endl;
     graficIC.readdata(graficPath);
-    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
-
+    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format  coucou
+ 
     // Print grafic header
     graficIC.printHeader();
 
@@ -96,10 +88,10 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
     // let's assign a temperature (Recfast Calibration for Planck(+18?)
     double cosmo_z = 1./cosmo_astart-1.;
-    float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0);
+    float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0); //coucou
 
     // let's assign a very large temperature to prevent pressure issues in low dens regions
-    //float cosmo_temp = 100;  // 1e4
+    //float cosmo_temp = 1e4;  // 1e4
 
     int ix = x*graficIC.hdr.nx;
     int iy = y*graficIC.hdr.ny;
@@ -113,6 +105,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
     // Physical baryon density in kg/m3
     float cosmo_rhob = (cosmo_density + 1.0) * cosmo_ob * cosmo_rhoc / (cosmo_astart*cosmo_astart*cosmo_astart);  
+
     // Physical pressure
     double cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - YHE) / PROTON_MASS * (1. + yHE)) * KBOLTZ * cosmo_temp;  
 
@@ -121,14 +114,14 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     real_t w = cosmo_velz * 1e3 * cosmo_astart/graficIC.cosmounits.vstar;
     real_t u2 = u*u + v*v + w*w;
 
-    real_t p = cosmo_pressure/graficIC.cosmounits.pstar*(cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart)/(gamma0-1.);
+    real_t p = fmax(cosmo_pressure/graficIC.cosmounits.pstar*(cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart*cosmo_astart), smallp);
 
     ConsHydroState res;
     res.rho = (cosmo_density+1.0)*cosmo_ob/cosmo_om;
     res.rho_u = u*res.rho; 
     res.rho_v = v*res.rho;
     res.rho_w = w*res.rho; 
-
+    
     res.e_tot = res.rho*u2/2.0 + p/(gamma0-1.0);
 
     return res; 

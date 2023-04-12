@@ -22,10 +22,11 @@ public:
   }
   ~GravitySolver_constant(){}
   void update_gravity_field( const ForeachCell::CellArray_global_ghosted& Uin,
-                             const ForeachCell::CellArray_global_ghosted& Uout)
+                             const ForeachCell::CellArray_global_ghosted& Uout, const double param)
   {
     /* Does nothing : constant values are used when applying gravity */
   }
+
 };
 
 } //namespace dyablo 

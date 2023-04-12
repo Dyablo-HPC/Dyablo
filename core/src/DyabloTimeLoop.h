@@ -72,19 +72,27 @@ public:
     graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/")),    
     levelMin(configMap.getValue<int>("amr","level_min", 5)),
     dt_factor(configMap.getValue<real_t>("cosmo","dt_factor", 1.02)),
-    a_end(configMap.getValue<real_t>("cosmo","aEnd", 1))
+    a_end(configMap.getValue<real_t>("cosmo","aEnd", -1))
   {
-    // Rset start and end time according to grafic file
-    std::string graficPath = graficDir + std::to_string(levelMin);
-    std::cout << "GRAFIC : reading astart from " + graficPath  + "/ic_deltab" <<std::endl;
-    graficIC.readHeader(graficPath + "/ic_deltab");
-    graficIC.setup_cosmotime();
-    m_t =     graficIC.cosmotime.aexp2ttilde(graficIC.hdr.astart);
-    m_t_end = graficIC.cosmotime.aexp2ttilde(a_end);
+    // Check if cosmo mode is activated 
+    if(a_end>0){
+      // Reset start and end time according to grafic file
+      std::string graficPath = graficDir + std::to_string(levelMin);
+      std::cout << "GRAFIC : reading astart from " + graficPath  + "/ic_deltab" <<std::endl;
+      graficIC.readHeader(graficPath + "/ic_deltab");
+      
+      graficIC.setup_cosmotime();
+      m_t =     graficIC.cosmotime.aexp2ttilde(graficIC.hdr.astart);
+      m_t_end = graficIC.cosmotime.aexp2ttilde(a_end);
 
-    m_output_timeslice_count =  m_t / m_output_timeslice;
-    m_checkpoint_timeslice_count = m_t / m_checkpoint_timeslice;
-    std::cout << "GRAFIC : start aexp= " << graficIC.hdr.astart << " ttilde=" << m_t << " a_end="<< a_end << " t_end=" << m_t_end << std::endl;
+      // Mean mass for a raw cell
+      double mass0 = (OMEGAB/graficIC.hdr.om)/(1<<3*levelMin);
+      configMap.getValue<real_t>("cosmo", "mass0", mass0);
+
+      m_output_timeslice_count =  m_t / m_output_timeslice;
+      m_checkpoint_timeslice_count = m_t / m_checkpoint_timeslice;
+      std::cout << "GRAFIC : start aexp= " << graficIC.hdr.astart << " ttilde=" << m_t << " a_end="<< a_end << " t_end=" << m_t_end << " mass0=" << mass0 << std::endl;
+    }
 
     int ndim = configMap.getValue<int>("mesh", "ndim", 3);
 
@@ -133,8 +141,6 @@ public:
       m_foreach_cell,
       timers
     );
-
-    
 
     std::string compute_dt_id = configMap.getValue<std::string>("dt", "dt_kernel", "Compute_dt_generic");
     this->compute_dt = Compute_dtFactory::make_instance( compute_dt_id,
@@ -254,6 +260,7 @@ public:
       int any_interrupted;
       m_communicator.MPI_Allreduce(&interrupted, &any_interrupted, 1, MpiComm::MPI_Op_t::LOR);
       finished = ( m_t_end > 0    && m_t >= (m_t_end - 1e-14) ) // End if physical time exceeds end time
+              || ( a_end > 0 && graficIC.cosmotime.ttilde2aexp(m_t) >= (a_end - 1e-14) )  // Stop codition for cosmo since m_t_end can be negative when a_end is set
               || ( m_iter_end > 0 && m_iter >= m_iter_end    )  // Or if iter count exceeds maximum iter count
               || any_interrupted;
     }
@@ -271,7 +278,10 @@ public:
     int rank = m_communicator.MPI_Comm_rank();
     if ( rank == 0 ) 
     {
-      printf("final time is %f\n", m_t);
+      if(a_end>0)
+          printf("final time is %f, z=%lf\n", m_t, 1.0/(graficIC.cosmotime.ttilde2aexp(m_t))-1);
+      else
+          printf("final time is %f\n", m_t);
 
       timers.print();
 
@@ -338,18 +348,22 @@ public:
     }
 
     // Compute new dt
-    real_t dt = 0;    
+    real_t dt = 0;
+    double aexp = 0;    
     {
       timers.get("dt").start();
       double dt_local = compute_dt->compute_dt( U );
       
       // Recompute dt for cosmo
-      double aexp = graficIC.cosmotime.ttilde2aexp(m_t);
-      double dtcosmo = -0.5*sqrt(graficIC.hdr.om)*graficIC.cosmotime.integ_da_dt_tilde(aexp*dt_factor, aexp, graficIC.hdr.om, graficIC.hdr.ov, 1e-8);
-      std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" << dtcosmo << " aexp=" << aexp << " z=" << 1/(aexp)-1  <<std::endl;
+      if(a_end>0){
 
-      if(dtcosmo<dt_local){
-        dt_local = dtcosmo;
+          aexp = graficIC.cosmotime.ttilde2aexp(m_t);
+          double dtcosmo = -0.5*sqrt(graficIC.hdr.om)*graficIC.cosmotime.integ_da_dt_tilde(aexp*dt_factor, aexp, graficIC.hdr.om, graficIC.hdr.ov, 1e-8);
+          std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" << dtcosmo << " aexp=" << aexp << " z=" << 1/(aexp)-1  <<std::endl;
+
+          if(dtcosmo<dt_local){
+          dt_local = dtcosmo;
+          }
       }
 
       m_communicator.MPI_Allreduce(&dt_local, &dt, 1, MpiComm::MPI_Op_t::MIN);
@@ -376,8 +390,9 @@ public:
     timers.get("MPI ghosts").stop();
     
     // Update gravity
-    if( gravity_solver )
-      gravity_solver->update_gravity_field(U, U);
+    if( gravity_solver ){
+      gravity_solver->update_gravity_field(U, U, aexp);    
+    }
 
     // Update hydro
     godunov_updater->update( U, U2, dt ); //TODO : make U2 a temporary array?
