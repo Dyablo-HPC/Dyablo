@@ -206,8 +206,12 @@ void GravitySolver_cg::update_gravity_field(
     // Get gravity potential from last iteration as approximate solution
     CGdata.at(iCell_CGdata, CG_PHI) = Uin.at(iCell_CGdata, IGPHI);
     auto cell_size = cells.getCellSize(iCell_CGdata);
- // real_t bi = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
-      real_t bi = b_cosmo(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+
+    real_t bi = 0;
+    if(aexp>0)  // cosmo case
+      bi = b_cosmo(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+    else
+      bi = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
 
     real_t r = bi - matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
