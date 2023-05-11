@@ -1,8 +1,10 @@
 set( core_src
+    ${CMAKE_CURRENT_SOURCE_DIR}/amr/AMRmesh_pablo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/amr/AMRmesh_hashmap.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/amr/AMRmesh_hashmap_new.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/amr/AMRmesh.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/amr/MapUserData_mean.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/hydro/HydroUpdate_none.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/hydro/HydroUpdate_hancock.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/hydro/HydroUpdate_hancock_oneneighbor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/hydro/HydroUpdate_euler.cpp
@@ -11,13 +13,16 @@ set( core_src
     ${CMAKE_CURRENT_SOURCE_DIR}/gravity/GravitySolver_constant.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/gravity/GravitySolver_cg.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_generic.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_fixed.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_particles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_second_derivative_error.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_pseudo_gradient.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_cosmo.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/FieldManager.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/cosmo/grafic.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/cosmo/Friedmann.cpp
-
+    ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_tracers.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_NGP_move.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_NGP_density.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_CIC_move.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/particles/ParticleUpdate_CIC_density.cpp
 )
 
 set( ic_src
@@ -30,18 +35,20 @@ set( ic_src
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_orszag_tang.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_MHD_blast.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_MHD_rotor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_zeldovitch.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_cosmoPart.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_simple_particles.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/init/InitialConditions_cosmo.cpp
 )
      
 set( legacy_src
     ${CMAKE_CURRENT_SOURCE_DIR}/legacy/CopyGhostBlockCellData.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/legacy/MarkOctantsHydroFunctor.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/legacy/io_utils.cpp
+    # ${CMAKE_CURRENT_SOURCE_DIR}/legacy/io_utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/hydro/HydroUpdate_legacy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/compute_dt/Compute_dt_legacy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/refine_condition/RefineCondition_legacy.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/legacy/MapUserData_legacy.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/io/IOManager_hdf5.cpp
 )
 
 set( mpi_src

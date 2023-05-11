@@ -3,6 +3,7 @@
 #include "utils/monitoring/Timers.h"
 #include "mpi/GhostCommunicator.h"
 #include "foreach_cell/ForeachCell_utils.h"
+#include "cosmology/CosmoManager.h"
 #include <mpi.h>
 
 namespace dyablo { 
@@ -20,6 +21,8 @@ struct GravitySolver_cg::Data{
   real_t gravity_constant = 1;
   real_t CG_eps;
   bool print_cg_iter;
+
+  CosmoManager cosmo_manager;
 };
 
 GravitySolver_cg::GravitySolver_cg(
@@ -43,7 +46,8 @@ GravitySolver_cg::GravitySolver_cg(
       },
       configMap.getValue<real_t>("gravity", "4_Pi_G", 1.0), // 4*Pi*G
       configMap.getValue<real_t>("gravity", "CG_eps", 1E-3),  // target ||r||/||b|| for conjugate gradient
-      configMap.getValue<bool>("gravity", "print_cg_iter", false) 
+      configMap.getValue<bool>("gravity", "print_cg_iter", false),
+      CosmoManager(configMap)
     })
 {
   int ndim = configMap.getValue<int>("mesh", "ndim", 3);
@@ -59,18 +63,19 @@ GravitySolver_cg::~GravitySolver_cg()
 
 namespace{
 
-using ForeachCell = AMRBlockForeachCell_group;
 using GlobalArray = typename ForeachCell::CellArray_global;
 using GhostedArray = typename ForeachCell::CellArray_global_ghosted;
 using CellIndex = typename ForeachCell::CellIndex;
 
-constexpr VarIndex CG_IP = (VarIndex)0;
-constexpr VarIndex CG_IR = (VarIndex)1;
-constexpr VarIndex CG_PHI = (VarIndex)2;
-//constexpr VarIndex CG_IZ = (VarIndex)3;
+enum VarIndex_CG
+{
+  ID, IGX, IGY, IGZ,
+  CG_IP, CG_IR, CG_PHI, IGPHI
+};
 
+template< typename Array_t >
 KOKKOS_INLINE_FUNCTION
-real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, const CellIndex::offset_t& offset)
+real_t get_value(const Array_t& U, const CellIndex& iCell_U, VarIndex var, const CellIndex::offset_t& offset)
 {
   constexpr int ndim = 3;
   if( iCell_U.is_boundary() )
@@ -87,8 +92,8 @@ real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, 
   {
     real_t sum = 0;
     int nbCells =
-    foreach_smaller_neighbor<ndim, true>( 
-      iCell_U, offset, U, 
+    foreach_smaller_neighbor<ndim, true>( // TODO : select enable_different_block=false when block-based
+      iCell_U, offset, U.getShape(), 
       [&](const ForeachCell::CellIndex& iCell_ghost)
     {
       sum += U.at(iCell_ghost, var);
@@ -97,8 +102,9 @@ real_t get_value(const GhostedArray& U, const CellIndex& iCell_U, VarIndex var, 
   } 
 }
 
+template< typename Array_t >
 KOKKOS_INLINE_FUNCTION
-real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarIndex var, real_t dx, real_t dy, real_t dz, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition)
+real_t matprod(const Array_t& GCdata, const CellIndex& iCell_CGdata, VarIndex var, real_t dx, real_t dy, real_t dz, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition)
 {
   //constexpr int ndim = 3;
 
@@ -109,8 +115,8 @@ real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarInd
   {
     CellIndex::offset_t off_L{}; off_L[dir] = -1;
     CellIndex::offset_t off_R{}; off_R[dir] = +1;
-    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, GCdata);
-    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, GCdata);
+    CellIndex iCell_L = iCell_CGdata.getNeighbor_ghost(off_L, GCdata.getShape());
+    CellIndex iCell_R = iCell_CGdata.getNeighbor_ghost(off_R, GCdata.getShape());
     real_t S = (dx*dy*dz)/ddir[dir];
 
     real_t hl = ddir[dir];
@@ -132,23 +138,20 @@ real_t matprod(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, VarInd
 }
 
 KOKKOS_INLINE_FUNCTION
-real_t Aii(const GhostedArray& GCdata, const CellIndex& iCell_CGdata, real_t dx, real_t dy, real_t dz, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition)
+real_t Aii(const UserData::FieldAccessor& GCdata, const CellIndex& iCell_CGdata, real_t dx, real_t dy, real_t dz, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition)
 {
   return (dx*dy*dz)*(2/(dx*dx)+2/(dy*dy)+2/(dz*dz));
 }
 
 /// Right-hand term for linear solver : 4 Pi G rho
+template<bool cosmo_run>
 KOKKOS_INLINE_FUNCTION
-real_t b(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
+real_t b(const UserData::FieldAccessor& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
 {
-  return -gravity_constant*(Uin.at(iCell_Uin, ID)-rho_mean)*size[IX]*size[IY]*size[IZ];
-}
-
-/// Right-hand term for linear solver : 4 Pi G rho
-KOKKOS_INLINE_FUNCTION
-real_t b_cosmo(const GhostedArray& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
-{
-  return -6*gravity_constant*(Uin.at(iCell_Uin, ID)/rho_mean-1)*size[IX]*size[IY]*size[IZ];
+  if (cosmo_run)
+    return -6.0*gravity_constant*(Uin.at(iCell_Uin, ID)/rho_mean-1.0)*size[IX]*size[IY]*size[IZ];
+  else
+    return -gravity_constant*(Uin.at(iCell_Uin, ID)-rho_mean)*size[IX]*size[IY]*size[IZ];
 }
 
 real_t MPI_Allreduce_scalar( real_t local_v )
@@ -160,10 +163,15 @@ real_t MPI_Allreduce_scalar( real_t local_v )
 
 } // namespace
 
+void GravitySolver_cg::update_gravity_field( UserData& U, real_t t ) {
+  if (pdata->cosmo_manager.cosmo_run)
+    update_gravity_field_aux<true>(U, t);
+  else
+    update_gravity_field_aux<false>(U, t);
+}
 
-void GravitySolver_cg::update_gravity_field(
-  const ForeachCell::CellArray_global_ghosted& Uin,
-  const ForeachCell::CellArray_global_ghosted& Uout, double aexp)
+template<bool cosmo_run>
+void GravitySolver_cg::update_gravity_field_aux( UserData& U, real_t t )
 {
   uint8_t ndim = pdata->foreach_cell.getDim();
   ForeachCell& foreach_cell = pdata->foreach_cell;
@@ -173,10 +181,13 @@ void GravitySolver_cg::update_gravity_field(
   GhostCommunicator ghost_comm(std::shared_ptr<AMRmesh>(&foreach_cell.get_amr_mesh(), [](AMRmesh*){}));
 
   real_t gravity_constant = pdata->gravity_constant;
-  if(aexp>0)
-    gravity_constant = aexp;
+  auto cosmo_manager = pdata->cosmo_manager;
+  if (cosmo_run)
+    gravity_constant = cosmo_manager.timeToExpansion(t);
 
   real_t eps = pdata->CG_eps;
+
+  UserData::FieldAccessor Uin = U.getAccessor( {{"rho", ID}, {"gphi", IGPHI}} );
 
   ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
@@ -189,7 +200,7 @@ void GravitySolver_cg::update_gravity_field(
 
   real_t rho_mean = 0;
   foreach_cell.reduce_cell( "Gravity_cg::rho_mean", CGdata, 
-    CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_rhomean)
+    KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_rhomean)
   {
     ForeachCell::CellMetaData::pos_t size = cells.getCellSize(iCell_CGdata);
     real_t rhoi = Uin.at(iCell_CGdata, ID);
@@ -201,17 +212,12 @@ void GravitySolver_cg::update_gravity_field(
   // Compute initial residual
   real_t R=0, B=0, r_dot_z=0;
   foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
-    CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r, real_t& update_b, real_t& update_r_dot_z )
+    KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r, real_t& update_b, real_t& update_r_dot_z )
   {
     // Get gravity potential from last iteration as approximate solution
     CGdata.at(iCell_CGdata, CG_PHI) = Uin.at(iCell_CGdata, IGPHI);
     auto cell_size = cells.getCellSize(iCell_CGdata);
-
-    real_t bi = 0;
-    if(aexp>0)  // cosmo case
-      bi = b_cosmo(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
-    else
-      bi = b(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
+    real_t bi = b<cosmo_run>(Uin, iCell_CGdata, rho_mean, gravity_constant, cell_size);
 
     real_t r = bi - matprod(Uin, iCell_CGdata, IGPHI, cell_size[IX], cell_size[IY], cell_size[IZ], boundarycondition);
     CGdata.at(iCell_CGdata, CG_IR) = r; // r = b-A*x0
@@ -240,7 +246,7 @@ void GravitySolver_cg::update_gravity_field(
     // Compute p'Ap for alpha    
     real_t pAp = 0;    
     foreach_cell.reduce_cell( "Gravity_cg::pAp", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& pAp)
+      KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& pAp)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);
 
@@ -258,7 +264,7 @@ void GravitySolver_cg::update_gravity_field(
     // Rnext <- ||r||
     real_t Rnext = 0, r_dot_z_next = 0;
     foreach_cell.reduce_cell( "Gravity_cg::alpha", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_Rnext, real_t& update_r_dot_z_next)
+      KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_Rnext, real_t& update_r_dot_z_next)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);
       real_t alpha = r_dot_z/pAp;
@@ -275,7 +281,7 @@ void GravitySolver_cg::update_gravity_field(
 
     // Update p <- z + r_dot_z_next/r_dot_z * p
     foreach_cell.foreach_cell( "Gravity_cg::beta", CGdata, 
-      CELL_LAMBDA(const CellIndex& iCell_CGdata)
+      KOKKOS_LAMBDA(const CellIndex& iCell_CGdata)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);
       real_t beta = r_dot_z_next/r_dot_z;
@@ -294,9 +300,16 @@ void GravitySolver_cg::update_gravity_field(
   // TODO : exchange only CG_PHI 
   CGdata.exchange_ghosts(ghost_comm);
 
+  UserData::FieldAccessor Uout = U.getAccessor({ 
+    {"gx", IGX},
+    {"gy", IGY},
+    {"gz", IGZ},
+    {"gphi", IGPHI}
+  });
+
   // Update force field in U from potential
-  foreach_cell.foreach_cell( "Gravity_cg::construct_force_field", Uout, 
-    CELL_LAMBDA(const CellIndex& iCell_Uout)
+  foreach_cell.foreach_cell( "Gravity_cg::construct_force_field", Uout.getShape(), 
+    KOKKOS_LAMBDA(const CellIndex& iCell_Uout)
   { 
     auto size = cells.getCellSize(iCell_Uout);
     CellIndex iCell_CGdata = CGdata.convert_index(iCell_Uout);

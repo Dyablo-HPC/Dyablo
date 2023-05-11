@@ -10,6 +10,7 @@ class RefineCondition_second_derivative_error;
 class RefineCondition_pseudo_gradient;
 class RefineCondition_cosmo;
 
+
 } //namespace dyablo 
 
 

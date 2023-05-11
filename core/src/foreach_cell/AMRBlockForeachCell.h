@@ -40,16 +40,16 @@ public:
 
     const AMRBlockForeachCell_CData& cdata = this->cdata;
     const LightOctree& lmesh = this->lmesh;
-    real_t oct_size = lmesh.getSize(iCell.iOct);
+    auto oct_size = lmesh.getSize(iCell.iOct);
 
     real_t dx_scale = (cdata.xmax-cdata.xmin)/cdata.bx;
     real_t dy_scale = (cdata.ymax-cdata.ymin)/cdata.by;
     real_t dz_scale = (cdata.zmax-cdata.zmin)/cdata.bz;
 
     return pos_t{
-      oct_size * dx_scale,
-      oct_size * dy_scale,
-      oct_size * dz_scale
+      oct_size[IX] * dx_scale,
+      oct_size[IY] * dy_scale,
+      oct_size[IZ] * dz_scale
     };
   }
   
@@ -80,6 +80,54 @@ public:
     return res;
   }
 
+  KOKKOS_INLINE_FUNCTION
+  CellIndex getCellFromPos( const pos_t& pos ) const
+  {
+    real_t xmin = cdata.xmin;
+    real_t xmax = cdata.xmax;
+    real_t ymin = cdata.ymin;
+    real_t ymax = cdata.ymax;
+    real_t zmin = cdata.zmin;
+    real_t zmax = cdata.zmax;
+    auto bx = cdata.bx; 
+    auto by = cdata.by; 
+    auto bz = cdata.bz; 
+
+    // TODO refactor : copied from  ForeachParticle::distribute()
+    real_t x = pos[IX];
+    real_t y = pos[IY];
+    real_t z = pos[IZ];
+    real_t x01 = (x-xmin)/(xmax-xmin);
+    real_t y01 = (y-ymin)/(ymax-ymin);
+    real_t z01 = (z-zmin)/(zmax-zmin);
+    assert( x01 > 0 && x01 < 1.0 );
+    assert( y01 > 0 && y01 < 1.0 );
+    assert( z01 >= 0 && x01 < 1.0 );
+
+    LightOctree::OctantIndex iOct = lmesh.getiOctFromPos( {x01,y01,z01} );
+    auto oct_size = lmesh.getSize( iOct );
+    LightOctree::pos_t oct_corner = lmesh.getCorner( iOct );
+    oct_corner[IX] = xmin + oct_corner[IX] * (xmax-xmin);
+    oct_corner[IY] = ymin + oct_corner[IY] * (ymax-ymin);
+    oct_corner[IZ] = zmin + oct_corner[IZ] * (zmax-zmin);      
+    LightOctree::pos_t cell_size; 
+    cell_size[IX] = oct_size[IX] * (xmax-xmin)/bx;
+    cell_size[IY] = oct_size[IY] * (ymax-ymin)/by;
+    cell_size[IZ] = oct_size[IZ] * (zmax-zmin)/bz;
+
+    uint32_t ix = (x-oct_corner[IX])/cell_size[IX];
+    uint32_t iy = (y-oct_corner[IY])/cell_size[IY];
+    uint32_t iz = (z-oct_corner[IZ])/cell_size[IZ];      
+
+    assert(!iOct.isGhost);
+
+    return CellIndex{
+      iOct, 
+      ix, iy, iz, 
+      bx, by, bz, 
+      CellIndex::Status::LOCAL_TO_BLOCK 
+    };  
+  }
 private:
   const AMRBlockForeachCell_CData cdata;
   LightOctree lmesh;
@@ -110,6 +158,7 @@ class AMRBlockForeachCell_impl{
 public:
   using CellIndex = AMRBlockForeachCell_CellArray_impl::CellIndex;
   using CellArray_global = AMRBlockForeachCell_CellArray_impl::CellArray_global;
+  using CellArray_shape = AMRBlockForeachCell_CellArray_impl::CellArray_shape;
   using CellArray_global_ghosted = AMRBlockForeachCell_CellArray_impl::CellArray_global_ghosted;
   using CellMetaData = AMRBlockForeachCell_CellMetaData;
   friend CellMetaData;
@@ -149,6 +198,15 @@ public:
   int getDim() const 
   {
     return cdata.ndim;
+  }
+
+  static constexpr bool has_blocks()
+  {return true;}
+
+  // Only available when has_blocks() == true
+  Kokkos::Array<uint32_t, 3> blockSize() const
+  {
+    return {cdata.bx, cdata.by, cdata.bz };
   }
 
   uint32_t getNumCells() const 
@@ -249,8 +307,8 @@ public:
    * Same as a single foreach_cell inside foreach_patch with no temporaries
    * Patch policy is ignored here
    **/
-  template <typename View_t, typename Function>
-  void foreach_cell(const std::string& kernel_name, const CellArray_base<View_t>& iter_space, const Function& f) const
+  template <typename Function>
+  void foreach_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f) const
   {
     uint32_t bx = iter_space.bx;
     uint32_t by = iter_space.by;
@@ -283,8 +341,8 @@ public:
    * @param reducer is a Kokkos reducer (eg: Kokkos::Sum<double>) this is the last parameter used in Kokkos::parallel_reduce
    *                (it cannot be just a scalar to perform the default sum operation)
    **/
-  template <typename Function, typename View_t, typename... Reducer_t>
-  void reduce_cell(const std::string& kernel_name, const CellArray_base<View_t>& iter_space, const Function& f, const Reducer_t&... reducer) const
+  template <typename Function, typename... Reducer_t>
+  void reduce_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f, const Reducer_t&... reducer) const
   {
     uint32_t bx = iter_space.bx;
     uint32_t by = iter_space.by;
@@ -309,8 +367,8 @@ public:
   }
 
   /// Use Kokkos::Sum as default reducer for reduce_cell
-  template <typename Function, typename View_t, typename... Value_t>
-  void reduce_cell(const std::string& kernel_name, const CellArray_base<View_t>& iter_space, const Function& f, Value_t&... reducer) const
+  template <typename Function, typename... Value_t>
+  void reduce_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f, Value_t&... reducer) const
   {
     reduce_cell(kernel_name, iter_space, f, Kokkos::Sum<Value_t>(reducer)...);
   }

@@ -1,7 +1,7 @@
 #include "InitialConditions_analytical.h"
 #include "AnalyticalFormula_tools.h"
-#include "../cosmo/PhysicsConstants.h"
-#include "../cosmo/grafic.h"
+#include "../cosmology/PhysicsConstants.h"
+#include "../cosmology/grafic.h"
 
 namespace dyablo{
 
@@ -28,6 +28,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
   const std::string graficDir;
   grafic graficIC;
+  int bx;
 
 
   /**
@@ -48,24 +49,27 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     ymax(configMap.getValue<real_t>("mesh", "ymax", 1.0)),
     zmax(configMap.getValue<real_t>("mesh", "zmax", 1.0)),
     
-    cosmo_radius(configMap.getValue<real_t>("cosmo","radius", (xmin+xmax)/2.0/10)),
-    cosmo_center_x(configMap.getValue<real_t>("cosmo","center_x", (xmin+xmax)/2)),
-    cosmo_center_y(configMap.getValue<real_t>("cosmo","center_y", (ymin+ymax)/2)),
-    cosmo_center_z(configMap.getValue<real_t>("cosmo","center_z", (zmin+zmax)/2)),
+    cosmo_radius(configMap.getValue<real_t>("cosmology","radius", (xmin+xmax)/2.0/10)),
+    cosmo_center_x(configMap.getValue<real_t>("cosmology","center_x", (xmin+xmax)/2)),
+    cosmo_center_y(configMap.getValue<real_t>("cosmology","center_y", (ymin+ymax)/2)),
+    cosmo_center_z(configMap.getValue<real_t>("cosmology","center_z", (zmin+zmax)/2)),
 
-    graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/"))
+    graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/")),
+    bx(configMap.getValue<int>("amr", "bx", 1.0))
+
   {
     //Reading the grafic initial conditions
     std::string graficPath = graficDir + std::to_string(levelMin);
     std::cout << "GRAFIC : reading initial Conditions from " + graficPath <<std::endl;
     graficIC.readdata(graficPath);
-    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format  coucou
+    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
  
     // Print grafic header
     graficIC.printHeader();
 
     std::cout << "GRAFIC : setting up supercomoving units" << std::endl;
     graficIC.compute_supercomoving();
+
   }
 
 
@@ -88,7 +92,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
     // let's assign a temperature (Recfast Calibration for Planck(+18?)
     double cosmo_z = 1./cosmo_astart-1.;
-    float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0); //coucou
+    float cosmo_temp = 317.5 *(cosmo_z*cosmo_z)/ (151.0*151.0);
 
     // let's assign a very large temperature to prevent pressure issues in low dens regions
     //float cosmo_temp = 1e4;  // 1e4
@@ -126,10 +130,86 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
 
     return res; 
   }
+
+// KOKKOS_INLINE_FUNCTION
+//   particle_cosmo valuep( int iPart ) const
+
+//   {
+
+//     double omegab = graficIC.ob;
+//     double omegam = graficIC.hdr.om;
+//     double omegav = graficIC.hdr.ov;
+//     double cosmo_H0 = graficIC.hdr.H0 * 1e3 / (1e6*PARSEC); // Hubble constant (s-1)
+//     double astart = graficIC.hdr.astart;
+//     double dx = graficIC.hdr.dx;
+
+//          auto ddplus = [&](real_t a) {
+//             if (a <= 0.0)
+//               return 0.0;
+
+//             real_t eta = sqrt(omegam/a + omegav*a*a+1.0-omegam-omegav);
+//             return 2.5 / (eta*eta*eta);
+//           };
+
+//           auto dplus = [&](real_t a, real_t omegam, real_t omegav) {
+//             real_t eta = sqrt(omegam/a+omegav*a*a+1.0-omegam-omegav);
+
+//             // UGLY trapezoid rule integration
+//             const real_t Np = 1000;
+//             const real_t da = a/Np;
+//             real_t sum = 0.0;
+//             for (int i=0; i < Np; ++i) {
+//               sum += 0.5 * (ddplus(i*da) + ddplus((i+1)*da));
+//             }
+
+//             sum *= da;
+
+//             return eta/a*sum;
+//           };
+
+//           auto dladt = [&](real_t a, real_t omegam, real_t omegav) {
+//             real_t eta = sqrt(omegam/a+omegav*a*a+1.0-omegam-omegav);
+//             return a*eta;
+//           };
+
+//           auto fomega = [&](real_t a, real_t omegam, real_t omegav) {
+//             if (omegam >= 1.0 && omegav <= 0.0)
+//               return 1.0;
+
+//             real_t omegak = 1.0-omegam-omegav;
+//             real_t eta = sqrt(omegam/a+omegav*a*a+omegak);
+//             return (2.5/dplus(a, omegam, omegav) - 1.5*omegam/a-omegak)/(eta*eta);
+//           };
+
+
+//           real_t vfact = fomega(astart, omegam, omegav)*cosmo_H0*dladt(astart, omegam, omegav)/astart;
+
+
+//     particle_cosmo p;
+
+//     int iix = iPart % graficIC.hdr.nx;
+//     int iiy = (iPart / graficIC.hdr.nx) % graficIC.hdr.ny;
+//     int iiz = (iPart / (graficIC.hdr.nx*graficIC.hdr.ny));
+
+//     p.vx = graficIC.kvelx(iix,iiy,iiz) * 1e3 * astart/graficIC.cosmounits.vstar;
+//     p.vy = graficIC.kvely(iix,iiy,iiz) * 1e3 * astart/graficIC.cosmounits.vstar;
+//     p.vz = graficIC.kvelz(iix,iiy,iiz) * 1e3 * astart/graficIC.cosmounits.vstar;
+
+//     p.x = ( (iix + 0.5)*dx + graficIC.kvelx(iix,iiy,iiz)/vfact) / (graficIC.hdr.nx*dx);
+//     p.y = ( (iiy + 0.5)*dx + graficIC.kvely(iix,iiy,iiz)/vfact) / (graficIC.hdr.ny*dx);
+//     p.z = ( (iiz + 0.5)*dx + graficIC.kvelz(iix,iiy,iiz)/vfact) / (graficIC.hdr.nz*dx);
+//     p.mass= (1-omegab/omegam)/ (graficIC.hdr.nx*graficIC.hdr.ny*graficIC.hdr.nz);
+
+//   return p;
+
+//   }
+
 };
+
+
 } // namespace dyablo
 
 
 FACTORY_REGISTER(dyablo::InitialConditionsFactory, 
                  dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_cosmo>, 
-                 "cosmo");
+                 "cosmology");

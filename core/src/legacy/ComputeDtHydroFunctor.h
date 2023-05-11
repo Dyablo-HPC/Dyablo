@@ -18,6 +18,7 @@
 #include "utils_hydro.h"
 
 #include "utils_block.h"
+#include "legacy/LegacyDataArray.h"
 
 #ifdef __CUDA_ARCH__
 #include "math_constants.h"
@@ -69,7 +70,7 @@ public:
 			Params    params,
 			id2index_t     fm,
                         blockSize_t    blockSizes,
-			DataArrayBlock Udata) :
+			LegacyDataArray& Udata) :
     lmesh(lmesh), 
     params(params),
     fm(fm), blockSizes(blockSizes),
@@ -81,7 +82,7 @@ public:
                     Params    params,
 		    id2index_t     fm,
                     blockSize_t    blockSizes,
-                    DataArrayBlock Udata,
+                    LegacyDataArray& Udata,
 		    double        &invDt)
   {
     
@@ -138,9 +139,10 @@ public:
     real_t vx, vy, vz;
 
     // retrieve cell size from mesh
-    real_t dx = lmesh.getSize({iOct,false}) * Lx / blockSizes[IX];
-    real_t dy = lmesh.getSize({iOct,false}) * Ly / blockSizes[IY];
-    real_t dz = lmesh.getSize({iOct,false}) * Lz / blockSizes[IZ];
+    auto oct_size = lmesh.getSize({iOct,false});
+    real_t dx = oct_size[IX] * Lx / blockSizes[IX];
+    real_t dy = oct_size[IY] * Ly / blockSizes[IY];
+    real_t dz = oct_size[IZ] * Lz / blockSizes[IZ];
 
     uint32_t iCell = member.team_rank();
     while (iCell < nbCells) {
@@ -212,7 +214,7 @@ public:
   blockSize_t blockSizes;
 
   //! heavy data - conservative variables
-  DataArrayBlock Udata;
+  LegacyDataArray Udata;
   
 }; // ComputeDtHydroFunctor
 

@@ -26,6 +26,11 @@ using TmpView = Kokkos::View<real_t**>;
 using TmpViewHost = TmpView::HostMirror;
 
 namespace {
+
+enum VarIndex_test{
+  ID,IE,IP=IE,IU,IV,IW,IGX,IGY,IGZ
+};
+
 /**
  * Simple Kokkos functor filling a vector of state
  * from a data array and a list of positions using 
@@ -121,12 +126,6 @@ public:
 
     amr_mesh   = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{false,false,false}, 3, 5);
     fieldMgr   = FieldManager({ID,IP,IU,IV,IW});
-
-    amr_mesh->adaptGlobalRefine();
-    amr_mesh->adaptGlobalRefine();
-    amr_mesh->adaptGlobalRefine();
-    amr_mesh->updateConnectivity();
-    amr_mesh->loadBalance();
 
     uint32_t nbOcts = amr_mesh->getNumOctants();
 

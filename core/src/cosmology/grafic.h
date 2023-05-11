@@ -1,9 +1,56 @@
-#include "grafic.h"
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include "kokkos_shared.h"
+#include "cosmology/PhysicsConstants.h"
+
+using namespace std;
+
+
+// A Structure for the Grafic Header format
+struct hdrparam{
+  int32_t nx,ny,nz;
+  float dx;
+  float xo,yo,zo;
+  float astart;
+  float om,ov,H0;
+};
+
+
+// A Structure for Supercomoving Units
+struct supercomoving{
+    
+  double rstar; 
+  double rhostar;
+  double tstar; 
+  double vstar; 
+  double pstar; 
+};
+
+
+// The Grafic IC class
+class grafic{
+  
+ public:
+
+  hdrparam hdr;   // the header
+  float ob = OMEGAB; // ugly fix for omegab not being present in the grafic header...
+  supercomoving cosmounits;// supercomoving star units
+
+  int32_t levelx,levely,levelz;
+  
+  // IC cubes
+  using CosmoView = Kokkos::View<float***, Kokkos::LayoutLeft>;
+  CosmoView kdens;
+  CosmoView kvelx;
+  CosmoView kvely;
+  CosmoView kvelz;
+
 
 /**
  * Reading of the grafic header
 */
-void grafic::readHeader(std::string fileName){
+void readHeader(std::string fileName){
   int32_t tag;
   fstream gfile ;
   
@@ -24,12 +71,12 @@ void grafic::readHeader(std::string fileName){
 /**
  *  Compute supercomoving star units
 */
-void grafic::compute_supercomoving(){
+void compute_supercomoving(){
 
   // Some conversion factors to implement the supercomoving variables
   double cosmo_H0 = hdr.H0 * 1e3 / (1e6*PARSEC); // Hubble constant (s-1)
   double cosmo_rhoc = 3.* cosmo_H0 * cosmo_H0 / (8.*M_PI * NEWTON_G); // comoving critical density (kg/m3)
-  double cosmo_om=hdr.om;
+  double cosmo_om = hdr.om;
   //float cosmo_aexp=hdr.astart;
 
   // supercomoving units
@@ -45,7 +92,7 @@ void grafic::compute_supercomoving(){
 /**
  * Reading grafic file
 */
-void grafic::readFile(std::string fileName, CosmoView& kview){  
+void readFile(std::string fileName, CosmoView& kview){  
   fstream gfile;
 
   auto kview_host = create_mirror_view(kview);
@@ -77,7 +124,7 @@ void grafic::readFile(std::string fileName, CosmoView& kview){
 /**
  * Reading grafic files and filling data structures
  */
-void grafic::readdata(std::string inputDir){
+void readdata(std::string inputDir){
 
   // Initialize kokkos views
   readHeader(inputDir+ "/ic_deltab");
@@ -99,16 +146,9 @@ void grafic::readdata(std::string inputDir){
 
 
 /**
- * Setup cosmo times
-*/
-void grafic::setup_cosmotime(){
-  cosmotime.setup_friedmann(hdr.astart*0.95, 1.05, hdr.om, hdr.ov, 262144);
-}
-
-/**
  * Print header
 */
-void grafic::printHeader(){
+void printHeader(){
 
  std::cout << "GRAFIC : header " << std::endl 
            << "nx = " << hdr.nx << std::endl
@@ -132,7 +172,7 @@ void grafic::printHeader(){
 /**
  * Get the power of a given number
 */
-int grafic::getLevel(int n){
+int getLevel(int n){
     
     int level = 0;
 
@@ -147,3 +187,5 @@ int grafic::getLevel(int n){
 }
     return level;
 }
+
+};

@@ -28,6 +28,12 @@ option (DYABLO_USE_MPI_CUDA_AWARE_ENFORCED "Some MPI cuda-aware implementation a
 option (DYABLO_USE_INTERNAL_KOKKOS "Use internal Kokkos from external/kokkos" ON)
 option (Kokkos_ENABLE_CUDA   "enable Kokkos::Cuda backend" OFF)
 option (Kokkos_ENABLE_SYCL   "enable Kokkos::SyCL backend" OFF)
+option (DYABLO_USE_PABLO "Use AMRmesh_pablo for AMR (forces DYABLO_COMPILE_PABLO=ON)" OFF )
+if(DYABLO_USE_PABLO)
+  set (DYABLO_COMPILE_PABLO ON CACHE BOOL "Compile Bitpit and PABLO backends" FORCE )
+else()
+  option (DYABLO_COMPILE_PABLO "Compile Bitpit and PABLO backends" OFF)
+endif()
 set    (BITPIT_DIR "BITPIT package directory" CACHE PATH ""  )
 set    (Kokkos_DIR "Kokkos installation directory or internal source" CACHE PATH ""  )
 
@@ -40,6 +46,7 @@ option (DYABLO_USE_DOUBLE "build with double precision" ON)
 option (DYABLO_USE_FPE_DEBUG "build with floating point Nan tracing (signal handler)" OFF)
 option (Kokkos_ENABLE_OPENMP "enable Kokkos::OpenMP backend" ON)
 set (Kokkos_ENABLE_CUDA_LAMBDA ${Kokkos_ENABLE_CUDA} CACHE BOOL "Enable use of cuda lambdas" FORCE)
+set (Kokkos_ENABLE_CUDA_CONSTEXPR ${Kokkos_ENABLE_CUDA} CACHE BOOL "Enable use of cuda constexpr" FORCE)
 
 # Use CMAKE_DL_LIBS to find the dl library
 set( LIBDL_LIBRARY CACHE STRING "LIBDL library" "${CMAKE_DL_LIBS}" )
@@ -47,25 +54,28 @@ set( LIBDL_LIBRARY CACHE STRING "LIBDL library" "${CMAKE_DL_LIBS}" )
 #####################################################################
 # BitPit
 #####################################################################
-find_package(BITPIT REQUIRED)
-# create imported target for bitpit library
-if(NOT TARGET BITPIT::BITPIT)
-  get_filename_component(LIB_EXT "${BITPIT_LIBRARY}" EXT)
-  if(LIB_EXT STREQUAL ".a" OR LIB_EXT STREQUAL ".lib")
-    set(LIB_TYPE STATIC)
-  else()
-    set(LIB_TYPE SHARED)
+if( DYABLO_COMPILE_PABLO )
+  find_package(BITPIT REQUIRED)
+  # create imported target for bitpit library
+  if(NOT TARGET BITPIT::BITPIT)
+    get_filename_component(LIB_EXT "${BITPIT_LIBRARY}" EXT)
+    if(LIB_EXT STREQUAL ".a" OR LIB_EXT STREQUAL ".lib")
+      set(LIB_TYPE STATIC)
+    else()
+      set(LIB_TYPE SHARED)
+    endif()
+    add_library(BITPIT::BITPIT ${LIB_TYPE} IMPORTED GLOBAL)
+    set(_tmp_dep_libs "${BITPIT_LIBRARIES}")
+    list(REMOVE_DUPLICATES _tmp_dep_libs)
+    set_target_properties(BITPIT::BITPIT
+      PROPERTIES
+      IMPORTED_LOCATION "${BITPIT_LIBRARY}"
+      INTERFACE_INCLUDE_DIRECTORIES "${BITPIT_INCLUDE_DIRS}"
+      INTERFACE_LINK_LIBRARIES "${_tmp_dep_libs}")
   endif()
-  add_library(BITPIT::BITPIT ${LIB_TYPE} IMPORTED GLOBAL)
-  set(_tmp_dep_libs "${BITPIT_LIBRARIES}")
-  list(REMOVE_DUPLICATES _tmp_dep_libs)
-  set_target_properties(BITPIT::BITPIT
-    PROPERTIES
-    IMPORTED_LOCATION "${BITPIT_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${BITPIT_INCLUDE_DIRS}"
-    INTERFACE_LINK_LIBRARIES "${_tmp_dep_libs}")
+else()
+  add_library( BITPIT::BITPIT INTERFACE IMPORTED GLOBAL )
 endif()
-
 #####################################################################
 # Kokkos
 #####################################################################
@@ -191,6 +201,12 @@ if (DYABLO_USE_MPI)
 endif()
 if (DYABLO_USE_FPE_DEBUG)
   add_compile_options(-DDYABLO_USE_FPE_DEBUG)
+endif()
+if (DYABLO_COMPILE_PABLO)
+  add_compile_options(-DDYABLO_COMPILE_PABLO)
+endif()
+if (DYABLO_USE_PABLO)
+  add_compile_options(-DDYABLO_USE_PABLO)
 endif()
 
 ##

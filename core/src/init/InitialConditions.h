@@ -23,6 +23,13 @@ class AnalyticalFormula_OrszagTang;
 class AnalyticalFormula_MHD_blast;
 class AnalyticalFormula_MHD_rotor;
 class AnalyticalFormula_cosmo;
+
+// Particles
+class InitialConditions_Zeldovitch;
+class InitialConditions_cosmoPart;
+class InitialConditions_simple_particles;
+
+
 } // namespace dyablo
 
 
@@ -31,6 +38,10 @@ template<>
 bool dyablo::InitialConditionsFactory::init()
 {
   DECLARE_REGISTERED( dyablo::InitialConditions_restart );
+
+  DECLARE_REGISTERED( dyablo::InitialConditions_Zeldovitch );
+  DECLARE_REGISTERED( dyablo::InitialConditions_cosmoPart);
+  DECLARE_REGISTERED( dyablo::InitialConditions_simple_particles );
   
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_blast> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_implode> );
@@ -42,6 +53,7 @@ bool dyablo::InitialConditionsFactory::init()
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_blast> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_rotor> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_cosmo> );
+
   return true;
 }
 

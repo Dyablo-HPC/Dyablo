@@ -13,12 +13,15 @@ template<typename State> class HydroUpdate_hancock;
 template<typename State> class HydroUpdate_euler;
 template<typename State> class HydroUpdate_RK2;
 
+class HydroUpdate_none;
+
 } //namespace dyablo 
 
 
 template<>
 inline bool dyablo::HydroUpdateFactory::init()
 {
+  DECLARE_REGISTERED(dyablo::HydroUpdate_none);
   DECLARE_REGISTERED(dyablo::HydroUpdate_legacy);
   
   DECLARE_REGISTERED(dyablo::HydroUpdate_hancock_oneneighbor<dyablo::HydroState>);

@@ -20,8 +20,11 @@ public:
                 ForeachCell& foreach_cell,
                 Timers& timers );
   ~GravitySolver_cg();
-  void update_gravity_field( const ForeachCell::CellArray_global_ghosted& Uin,
-                             const ForeachCell::CellArray_global_ghosted& Uout, const double param=0);
+  void update_gravity_field( UserData& U, real_t t );
+
+  template<bool cosmo_run>
+  void update_gravity_field_aux( UserData& U, real_t t );
+
    struct Data;
 private:
   std::unique_ptr<Data> pdata;

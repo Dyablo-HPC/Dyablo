@@ -1,75 +1,215 @@
 #include "amr/AMRmesh_hashmap_new.h"
 
 #include <Kokkos_UnorderedMap.hpp>
+#include <Kokkos_StdAlgorithms.hpp>
 #include "morton_utils.h"
 #include "mpi/GhostCommunicator.h"
 #include "amr/LightOctree_hashmap.h"
+#include "UserData.h"
 
 namespace dyablo {
 
+using morton_t = uint64_t;
 using markers_t = Kokkos::View<int*, AMRmesh_hashmap_new::Storage_t::MemorySpace>;
+using level_t = AMRmesh_hashmap_new::level_t;
+using oct_index_t = AMRmesh_hashmap_new::oct_index_t;
+using logical_coord_t = AMRmesh_hashmap_new::logical_coord_t;
+
+namespace{
+AMRmesh_hashmap_new::GhostMap_t discover_ghosts(
+  const LightOctree_storage<>& storage_device,
+  const std::vector<morton_t>& morton_intervals_,
+  level_t level_max, 
+  const Kokkos::Array<bool,3>& periodic,
+  const MpiComm& mpi_comm);
+}
 
 struct AMRmesh_hashmap_new::PData{
   markers_t markers;
   int level_min, level_max;
-  bool distibuted_mesh = false; // true if load_balance have already been called at least once
-  std::map<int, std::vector<oct_index_t>> local_octants_to_send; // Ghosts to send to each other process
+  GhostMap_t ghostmap;
 };
 
 AMRmesh_hashmap_new::AMRmesh_hashmap_new( int dim, int balance_codim, 
                       const std::array<bool,3>& periodic, 
                       uint8_t level_min, uint8_t level_max,
                       const MpiComm& mpi_comm)
-: storage( dim, (mpi_comm.MPI_Comm_rank()==0)?1:0, 0 ),
-  periodic({periodic[IX], periodic[IY], periodic[IZ]}),
-  mpi_comm(mpi_comm),
-  total_num_octs(1), first_local_oct(0),
-  pdata(std::make_unique<PData>(PData{
-    markers_t( "AMRmesh_hashmap_new::markers", 1 ),
-    level_min, level_max
-  }))
+  : AMRmesh_hashmap_new( dim, balance_codim, periodic, level_min, level_max,  
+                          {1U << level_min, 1U << level_min, (dim==3)?(1U << level_min):1},
+                          mpi_comm)
 {}
+
+AMRmesh_hashmap_new::AMRmesh_hashmap_new( int dim, int balance_codim, 
+                      const std::array<bool,3>& periodic, 
+                      uint8_t level_min, uint8_t level_max,
+                      const Kokkos::Array<logical_coord_t,3>& coarse_grid_size,
+                      const MpiComm& mpi_comm )
+: periodic({periodic[IX], periodic[IY], periodic[IZ]}),
+  mpi_comm(mpi_comm),
+  total_num_octs(coarse_grid_size[IX]*coarse_grid_size[IY]*coarse_grid_size[IZ]),
+  first_local_oct(0),
+  pdata(std::make_unique<PData>(PData{
+    markers_t(),
+    level_min, level_max,
+    GhostMap_t{
+      Kokkos::View<uint32_t*>("AMRmesh_hashmap_new::ghostmap::send_sizes", mpi_comm.MPI_Comm_size()),
+      Kokkos::View<uint32_t*>("AMRmesh_hashmap_new::ghostmap::send_iOcts", 0)
+    }
+  }))
+{
+  assert( level_min <= level_max );
+  assert( coarse_grid_size[IX] <= (1U << level_min) );
+  assert( coarse_grid_size[IY] <= (1U << level_min) );
+  assert( coarse_grid_size[IZ] <= (dim==3)?(1U << level_min):1 );
+
+  if(  level_min > 0
+    && coarse_grid_size[IX] <= (1U << (level_min-1)) 
+    && coarse_grid_size[IY] <= (1U << (level_min-1)) 
+    && coarse_grid_size[IZ] <= ((dim==3)?(1U << (level_min-1)):0) )
+  {
+    std::cout << "WARNING : AMRmesh_hashmap_new coarse grid size = {" << coarse_grid_size[IX] << ", " << coarse_grid_size[IY] << ", " << coarse_grid_size[IZ] << "} is too small for level_min = " << (int)level_min << "." << std::endl;
+    std::cout << "WARNING : level_min could be decreased to " << std::ceil(std::log2( std::max({coarse_grid_size[IX], coarse_grid_size[IY], coarse_grid_size[IZ]}) )) << std::endl;
+    throw std::runtime_error("level_min too big for coarse grid size");
+  }
+  private_init(dim, coarse_grid_size);
+}
+
+void AMRmesh_hashmap_new::private_init(int dim, Kokkos::Array<logical_coord_t,3> coarse_grid_size)
+{
+  assert(dim == 3 || coarse_grid_size[IZ] == 1);
+
+  level_t level_min = this->pdata->level_min;
+
+  int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+  int mpi_size = this->mpi_comm.MPI_Comm_size();
+
+  uint32_t full_cube_width = (1U << level_min);
+  
+  // Compute local octant count and first global octant index
+  uint64_t first_local_oct = ((morton_t)mpi_rank * this->total_num_octs ) / (morton_t)mpi_size;
+  this->first_local_oct = first_local_oct;
+  uint64_t end_local_oct = ((morton_t)(mpi_rank+1) * this->total_num_octs ) / (morton_t)mpi_size;
+  uint32_t nbOcts_local = end_local_oct - first_local_oct ;
+
+  // Compute morton intervals
+  std::vector<morton_t> morton_intervals( mpi_size+1 ); // 2D or 3D morton depending on `dim`
+  if( coarse_grid_size[IX] == full_cube_width
+  &&  coarse_grid_size[IY] == full_cube_width
+  &&  ( coarse_grid_size[IZ] == full_cube_width || dim == 2 ) )
+  { // If full cube We have an analytical formula for morton_intervals
+    morton_t morton_max = this->total_num_octs;
+
+    for(int i=0; i<=mpi_size; i++)
+      morton_intervals[i] = ((morton_t)i * morton_max ) / (morton_t)mpi_size;    
+  }
+  else
+  { // If not full cube we have to perform expensive scan to find load balancing
+    morton_t morton_max = (dim == 3)? 
+      compute_morton_key(coarse_grid_size[IX]-1, coarse_grid_size[IY]-1, coarse_grid_size[IZ]-1)+1:
+      compute_morton_key(coarse_grid_size[IX]-1, coarse_grid_size[IY]-1)+1;      
+    Kokkos::View<morton_t> first_morton_index_device("first_morton_index");
+    Kokkos::parallel_scan( "AMRmesh_hashmap_new::init::morton_intervals", morton_max,
+      KOKKOS_LAMBDA( uint64_t morton, uint64_t& iOct_global, bool final )
+    {
+      logical_coord_t ix = morton_extract_coord<IX>(dim, morton);
+      logical_coord_t iy = morton_extract_coord<IY>(dim, morton);
+      logical_coord_t iz;
+      if (dim==3)
+        iz = morton_extract_coord<IZ>(dim,morton);
+      else 
+        iz = 0;
+
+      if( ix < coarse_grid_size[IX] && iy < coarse_grid_size[IY] && iz < coarse_grid_size[IZ] )
+      {
+        if(final && iOct_global == first_local_oct)
+          first_morton_index_device() = morton;
+
+        iOct_global ++;
+      }
+    });
+    auto first_morton_index_host = Kokkos::create_mirror_view( first_morton_index_device );
+    Kokkos::deep_copy(first_morton_index_host, first_morton_index_device);
+
+    mpi_comm.MPI_Allgather( &first_morton_index_host(), morton_intervals.data(), 1 );
+    morton_intervals[mpi_size] = morton_max;
+  }
+
+  uint64_t morton_begin = morton_intervals[mpi_rank];
+  uint64_t morton_end = morton_intervals[mpi_rank+1];
+
+  // Fill local octs
+  uint32_t nbOcts_added = 0;
+  LightOctree_storage<> storage_device(dim, nbOcts_local, 0, level_min, coarse_grid_size);
+  Kokkos::parallel_scan( "AMRmesh_hashmap_new::init", 
+    Kokkos::RangePolicy<>(morton_begin, morton_end),
+    KOKKOS_LAMBDA( uint64_t morton, uint32_t& iOct, bool final )
+  {
+    logical_coord_t ix = morton_extract_coord<IX>(dim, morton);
+    logical_coord_t iy = morton_extract_coord<IY>(dim, morton);
+    logical_coord_t iz;
+    if (dim==3)
+      iz = morton_extract_coord<IZ>(dim,morton);
+    else 
+      iz = 0;
+
+    if( ix < coarse_grid_size[IX] && iy < coarse_grid_size[IY] && iz < coarse_grid_size[IZ] )
+    {
+      if(final)
+        storage_device.set( {iOct, false}, ix, iy, iz, level_min );
+
+      iOct ++;
+    }
+  }, nbOcts_added);
+  assert( nbOcts_local == nbOcts_added );
+
+  // Exchange Ghosts
+
+  std::vector<morton_t> morton_intervals_3D( mpi_size+1 );
+  if( dim == 3 )
+    morton_intervals_3D = morton_intervals;
+  else
+  {
+    for(int i=0; i<=mpi_size; i++)
+    {
+      logical_coord_t ix = morton_extract_coord<IX>(2, morton_intervals[i]);
+      logical_coord_t iy = morton_extract_coord<IY>(2, morton_intervals[i]);
+      morton_intervals_3D[i] = compute_morton_key( ix, iy, 0 );
+    }
+  }
+  pdata->ghostmap = discover_ghosts( storage_device, morton_intervals_3D, this->pdata->level_min, this->periodic, this->mpi_comm );
+  GhostCommunicator_kokkos ghost_comm( pdata->ghostmap.send_sizes, pdata->ghostmap.send_iOcts, mpi_comm  );
+  oct_index_t nbGhosts = ghost_comm.getNumGhosts();
+  LightOctree_storage<> storage_device_ghosts(dim, 0, nbGhosts, level_min, coarse_grid_size );
+  ghost_comm.exchange_ghosts<0>( storage_device.oct_data, storage_device_ghosts.oct_data );
+
+  LightOctree_storage<> storage_device2( dim, nbOcts_local, nbGhosts, level_min, coarse_grid_size );
+  Kokkos::deep_copy( storage_device2.getLocalSubview(), storage_device.getLocalSubview() );
+  Kokkos::deep_copy( storage_device2.getGhostSubview(), storage_device_ghosts.getGhostSubview() );
+
+  this->storage = storage_device2;
+
+  pdata->markers = markers_t( "markers", storage.getNumOctants() );
+
+  std::cout << "AMRmesh initialized : " << this->getNumOctants() << " ( "  << this->getNumGhosts() << " ) " << std::endl;
+}
 
 AMRmesh_hashmap_new::~AMRmesh_hashmap_new()
 {}
 
+const AMRmesh_hashmap_new::GhostMap_t& AMRmesh_hashmap_new::getGhostMap() const
+{
+  return pdata->ghostmap;
+}
+
+int AMRmesh_hashmap_new::get_level_min() const
+{
+    return pdata->level_min;
+}
+
 void AMRmesh_hashmap_new::adaptGlobalRefine()
 {
-  assert(!pdata->distibuted_mesh); // No GlobalRefine after first load balancing
-
-  int ndim = getDim();
-  int nbSubocts = 4*(ndim-1);
-  oct_index_t old_nbOcts = getNumOctants();
-  oct_index_t new_nbOcts = old_nbOcts*nbSubocts;
-
-  Storage_t& old_storage = this->storage;
-  LightOctree_storage<> old_storage_device( old_storage );
-  LightOctree_storage<> new_storage_device( ndim, new_nbOcts, 0 );
-
-  Kokkos::parallel_for( "AMRmesh_hashmap_new::adaptGlobalRefine", 
-    old_nbOcts,
-    KOKKOS_LAMBDA( oct_index_t iOct_old )
-  {
-    auto logical_coord = old_storage_device.get_logical_coords( {iOct_old, false} );
-    level_t level_old = old_storage_device.getLevel( {iOct_old, false} );
-
-    for(int dz=0; dz<(ndim-1); dz++)
-      for(int dy=0; dy<2; dy++)
-        for(int dx=0; dx<2; dx++)
-        {
-          // Compute iOct_new for suboctant using morton order
-          oct_index_t iOct_new = iOct_old*nbSubocts + dx + 2*dy + 4*dz;
-          logical_coord_t ix = 2*logical_coord[IX] + dx;
-          logical_coord_t iy = 2*logical_coord[IY] + dy;
-          logical_coord_t iz = 2*logical_coord[IZ] + dz;
-          level_t level = level_old + 1;
-          new_storage_device.set( {iOct_new, false}, ix, iy, iz, level );
-        }
-  });
-
-  total_num_octs = total_num_octs*nbSubocts;
-  old_storage = new_storage_device;
-  pdata->markers = markers_t("AMRmesh_hashmap_new::markers", new_nbOcts);
+  Kokkos::Experimental::fill( Kokkos::OpenMP(), pdata->markers, 1 );
+  this->adapt(0);
 }
 
 void AMRmesh_hashmap_new::setMarker(uint32_t iOct, int marker)
@@ -77,17 +217,7 @@ void AMRmesh_hashmap_new::setMarker(uint32_t iOct, int marker)
   pdata->markers(iOct) = marker;
 }
 
-const std::map<int, std::vector<uint32_t>>& AMRmesh_hashmap_new::getBordersPerProc() const
-{
-  return pdata->local_octants_to_send;
-}
-
 namespace{
-
-using morton_t = uint64_t;
-using level_t = AMRmesh_hashmap_new::level_t;
-using oct_index_t = AMRmesh_hashmap_new::oct_index_t;
-using logical_coord_t = AMRmesh_hashmap_new::logical_coord_t;
 
 KOKKOS_INLINE_FUNCTION
 morton_t shift_level( const morton_t& m, int level_diff )
@@ -136,8 +266,8 @@ struct NeighborPair
   int rank_neighbor;
 };
 
-std::map<int, std::vector<oct_index_t>> discover_ghosts(
-  const AMRmesh_hashmap_new::Storage_t& octs_host,
+AMRmesh_hashmap_new::GhostMap_t discover_ghosts(
+  const LightOctree_storage<>& storage_device,
   const std::vector<morton_t>& morton_intervals_,
   level_t level_max, 
   const Kokkos::Array<bool,3>& periodic,
@@ -145,9 +275,7 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
 {
   int mpi_rank = mpi_comm.MPI_Comm_rank();
   int mpi_size = mpi_comm.MPI_Comm_size();
-  int ndim = octs_host.getNdim();
-
-  LightOctree_storage<> storage_device = octs_host;
+  int ndim = storage_device.getNdim();
 
   // Copy morton_intervals to device
   Kokkos::View<morton_t*> morton_intervals_device("discover_ghosts::morton_intervals", morton_intervals_.size());
@@ -221,20 +349,22 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
 
       assert(find_rank(compute_morton(pos, level)) == mpi_rank);
 
-      logical_coord_t max_i = storage_device.cell_count(level);
+      logical_coord_t max_ix = storage_device.cell_count(IX, level);
+      logical_coord_t max_iy = storage_device.cell_count(IY, level);
+      logical_coord_t max_iz = storage_device.cell_count(IZ, level);
       int dz_max = (ndim == 2)? 0:1;
       for( int dz=-dz_max; dz<=dz_max; dz++ )
       for( int dy=-1; dy<=1; dy++ )
       for( int dx=-1; dx<=1; dx++ )
       if(   (dx!=0 || dy!=0 || dz!=0)
-          && (periodic[IX] || ( 0<=pos[IX]+dx && pos[IX]+dx<max_i ))
-          && (periodic[IY] || ( 0<=pos[IY]+dy && pos[IY]+dy<max_i ))
-          && (periodic[IZ] || ( 0<=pos[IZ]+dz && pos[IZ]+dz<max_i )) )
+          && (periodic[IX] || ( 0<=pos[IX]+dx && pos[IX]+dx<max_ix ))
+          && (periodic[IY] || ( 0<=pos[IY]+dy && pos[IY]+dy<max_iy ))
+          && (periodic[IZ] || ( 0<=pos[IZ]+dz && pos[IZ]+dz<max_iz )) )
       {
         Kokkos::Array<logical_coord_t, 3> pos_n{
-          (pos[IX]+dx+max_i)%max_i, 
-          (pos[IY]+dy+max_i)%max_i, 
-          (pos[IZ]+dz+max_i)%max_i
+          (pos[IX]+dx+max_ix)%max_ix, 
+          (pos[IY]+dy+max_iy)%max_iy, 
+          (pos[IZ]+dz+max_iz)%max_iz
         };
         morton_t morton_n = compute_morton( pos_n, level );
         int neighbor_rank = find_rank( morton_n );
@@ -290,7 +420,7 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
   }
 
   // Copy content of neighborMap to result variable
-  std::map<int, std::vector<oct_index_t>> to_send;
+  AMRmesh_hashmap_new::GhostMap_t to_send{};
   {
     // Compute number of neighbors to send to each other rank
     Kokkos::View<oct_index_t*> to_send_count_device("discover_ghosts::to_send_count", mpi_size);
@@ -304,6 +434,8 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
       }
     });
 
+    to_send.send_sizes = to_send_count_device;
+
     // Compute offsets marking beginning of each process in a single contiguous list of neighbors
     Kokkos::View<oct_index_t*> to_send_offset_device("discover_ghosts::to_send_offset", mpi_size);
     oct_index_t to_send_count_total = 0; // Total number of neighbor octants
@@ -314,12 +446,6 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
         to_send_offset_device(rank) = offset_local;
       offset_local += to_send_count_device(rank);
     }, to_send_count_total);
-
-    // Copy sizes and offsets to host to allocate std::vectors
-    auto to_send_count_host = Kokkos::create_mirror_view( to_send_count_device );
-    auto to_send_offset_host = Kokkos::create_mirror( to_send_offset_device ); // Makes a copy
-    Kokkos::deep_copy(to_send_count_host, to_send_count_device);
-    Kokkos::deep_copy(to_send_offset_host, to_send_offset_device);
     
     // Fill to_send_device with neighbors to send to other ranks
     Kokkos::View<oct_index_t*> to_send_device("discover_ghosts::to_send", to_send_count_total);
@@ -334,19 +460,7 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
       }
     });
 
-    // Copy from Kokkos::View to std::vector for return
-    for(int rank=0; rank<mpi_size; rank++)
-    {
-      oct_index_t rank_size = to_send_count_host(rank);
-      oct_index_t view_offset = to_send_offset_host(rank);
-
-      auto to_send_subview_device = Kokkos::subview( to_send_device, std::make_pair(view_offset, view_offset+rank_size) );
-      auto to_send_host = Kokkos::create_mirror_view( to_send_subview_device );
-      Kokkos::deep_copy( to_send_host, to_send_subview_device );
-
-      to_send[ rank ] = std::vector<oct_index_t>(to_send_host.data(), to_send_host.data()+rank_size);
-    }
-    
+    to_send.send_iOcts = to_send_device;
   }
 
   return to_send;  
@@ -354,8 +468,7 @@ std::map<int, std::vector<oct_index_t>> discover_ghosts(
 
 } // namespace
 
-std::map<int, std::vector<AMRmesh_hashmap_new::oct_index_t>> 
-AMRmesh_hashmap_new::loadBalance(level_t level)
+AMRmesh_hashmap_new::GhostMap_t AMRmesh_hashmap_new::loadBalance(level_t level)
 {
     int ndim = storage.getNdim();
     int mpi_rank = this->getMpiComm().MPI_Comm_rank();
@@ -384,12 +497,24 @@ AMRmesh_hashmap_new::loadBalance(level_t level)
       mpi_comm.MPI_Allgatherv_inplace( new_morton_intervals.data(), nb_mortons );
       new_morton_intervals[0] = 0;
       new_morton_intervals[mpi_size] = std::numeric_limits<morton_t>::max();
-      for(int rank=0; rank<mpi_size; rank++)
       {
-          // Truncate suboctants to keep `level` levels of suboctants compact
-          new_morton_intervals[rank] = (new_morton_intervals[rank] >> (3*level)) << (3*level);
+        for(int rank=1; rank<mpi_size; rank++)
+        {
+            morton_t new_morton_begin_rank;
+            int adjusted_level = level+1;
+            do // Adapt `level` to avoid getting empty processes
+            {
+              adjusted_level --;
+              // Truncate suboctants to keep `adjusted_level` levels of suboctants compact
+              new_morton_begin_rank = (new_morton_intervals[rank] >> (3*adjusted_level)) << (3*adjusted_level);
+              // Ensure that no process is empty by adjusting `levels` so new_morton_intervals is strictly increasing
+            } while( adjusted_level>0 && new_morton_begin_rank <= new_morton_intervals[rank-1] );
+            if( adjusted_level != level )
+              std::cout << "WARNING : Could not ensure " << level << " levels coherency for rank " << rank << " (would be empty) used " << adjusted_level << " levels instead" << std::endl;
+            new_morton_intervals[rank] = new_morton_begin_rank;
+        }
       }
-      assert(new_morton_intervals[mpi_rank] <= new_morton_intervals[mpi_rank+1] );
+      assert(new_morton_intervals[mpi_rank] < new_morton_intervals[mpi_rank+1] ); // Process would be empty
     }
 
     std::cout << "Rank " << mpi_rank << ": new morton interval [" << new_morton_intervals[mpi_rank] << ", " << new_morton_intervals[mpi_rank+1] << "[" << std::endl;
@@ -436,60 +561,64 @@ AMRmesh_hashmap_new::loadBalance(level_t level)
     assert( new_oct_intervals[mpi_rank] <= new_oct_intervals[mpi_rank+1] );
 
     // List octants to exchange
-    std::map<int, std::vector<oct_index_t>> loadbalance_to_send;
-    for( int rank=0; rank<mpi_size; rank++ )
+    GhostMap_t res;
     {
-      // intersection between local and remote ranks
-      global_oct_index_t global_local_begin = this->getGlobalIdx(0);
-      global_oct_index_t global_local_end = this->getGlobalIdx(this->getNumOctants()) ;
-      global_oct_index_t global_intersect_begin = std::max( new_oct_intervals[rank],   global_local_begin );
-      global_oct_index_t global_intersect_end   = std::min( new_oct_intervals[rank+1], global_local_end  );
+      res.send_sizes = Kokkos::View<uint32_t*>( "Loadbalance::send_sizes", mpi_size );
+      res.send_iOcts = Kokkos::View<uint32_t*>( "Loadbalance::send_iOct", this->getNumOctants() );
 
-      if( global_intersect_begin < global_intersect_end )
+      // Fill send_iOcts with octant index (all ocatnts are sent)
+      Kokkos::parallel_for( "Loadbalance::create_send_iOct", this->getNumOctants(),
+        KOKKOS_LAMBDA( uint32_t iOct )
       {
-        oct_index_t to_send_begin = global_intersect_begin - global_local_begin;
-        oct_index_t to_send_end = global_intersect_end - global_local_begin;
-        assert( to_send_begin < this->getNumOctants() );
-        assert( to_send_end <= this->getNumOctants() );
-        std::vector<oct_index_t> to_send_rank(to_send_end-to_send_begin);
-        for(oct_index_t i=0; i<to_send_end-to_send_begin; i++)
-        {
-            to_send_rank[i] = i+to_send_begin;
-        }
-        loadbalance_to_send[rank] = to_send_rank;
+        res.send_iOcts(iOct) = iOct;
+      });
+
+      // Fill send_sizes with sizes determined according to new morton intervals
+      auto send_sizes_host = Kokkos::create_mirror_view(res.send_sizes);
+      for( int rank=0; rank<mpi_size; rank++ )
+      {
+        // intersection between local and remote ranks
+        global_oct_index_t global_local_begin = this->getGlobalIdx(0);
+        global_oct_index_t global_local_end = this->getGlobalIdx(this->getNumOctants()) ;
+        global_oct_index_t global_intersect_begin = std::max( new_oct_intervals[rank],   global_local_begin );
+        global_oct_index_t global_intersect_end   = std::min( new_oct_intervals[rank+1], global_local_end  );
+        
+        if( global_intersect_end > global_intersect_begin )
+          send_sizes_host( rank ) = global_intersect_end - global_intersect_begin;      
       }
+      Kokkos::deep_copy(res.send_sizes, send_sizes_host);
     }
 
     // Exchange octs that changed domain 
     oct_index_t new_nbOcts = new_oct_intervals[mpi_rank+1]-new_oct_intervals[mpi_rank];
-    LightOctree_storage<> new_storage_device(this->getDim(), new_nbOcts, 0);
+    LightOctree_storage<> new_storage_device(this->getDim(), new_nbOcts, 0, storage.level_min, storage.coarse_grid_size );
     {
       // Use storage on device to perform remaining operations
       LightOctree_storage<> old_storage_device = storage;
 
-      GhostCommunicator_kokkos loadbalance_communicator( loadbalance_to_send );
-      loadbalance_communicator.exchange_ghosts( old_storage_device.oct_data, new_storage_device.oct_data );
+      GhostCommunicator_kokkos loadbalance_communicator( res.send_sizes, res.send_iOcts );
+      loadbalance_communicator.exchange_ghosts<0>( old_storage_device.oct_data, new_storage_device.oct_data );
 
       assert( new_storage_device.oct_data.extent(0) == new_nbOcts );
     }
 
     // update misc metadata
     this->first_local_oct = new_oct_intervals[mpi_rank];
-    pdata->distibuted_mesh = true;   
+    pmesh_epoch++;
 
-    pdata->local_octants_to_send = discover_ghosts(new_storage_device, new_morton_intervals, level_max, this->periodic, mpi_comm);
+    pdata->ghostmap = discover_ghosts(new_storage_device, new_morton_intervals, level_max, this->periodic, mpi_comm);
 
     // Raw view for ghosts
-    GhostCommunicator_kokkos ghost_comm( pdata->local_octants_to_send  );
+    GhostCommunicator_kokkos ghost_comm( pdata->ghostmap.send_sizes,  pdata->ghostmap.send_iOcts );
     oct_index_t new_nbGhosts = ghost_comm.getNumGhosts();
-    LightOctree_storage<> new_storage_device_ghosts( ndim, 0, new_nbGhosts );   
-    ghost_comm.exchange_ghosts( new_storage_device.oct_data, new_storage_device_ghosts.oct_data );
+    LightOctree_storage<> new_storage_device_ghosts( ndim, 0, new_nbGhosts, storage.level_min, storage.coarse_grid_size );   
+    ghost_comm.exchange_ghosts<0>( new_storage_device.oct_data, new_storage_device_ghosts.oct_data );
     {
       int ndim = new_storage_device.getNdim();
 
       // We need to go through a temporary device storage because
       // subviews are non-contiguous and deep_copy is only supported in same memory space
-      LightOctree_storage<> storage_device(ndim, new_nbOcts, new_nbGhosts );
+      LightOctree_storage<> storage_device(ndim, new_nbOcts, new_nbGhosts, storage.level_min, storage.coarse_grid_size );
       Kokkos::deep_copy( storage_device.getLocalSubview(), new_storage_device.getLocalSubview() );
       Kokkos::deep_copy( storage_device.getGhostSubview(), new_storage_device_ghosts.getGhostSubview() );
 
@@ -516,16 +645,14 @@ AMRmesh_hashmap_new::loadBalance(level_t level)
 
     assert(this->getNumOctants() > 0); // Process cannot be empty
 
-    return loadbalance_to_send;
+    return res;
 }
 
-void AMRmesh_hashmap_new::loadBalance_userdata( level_t compact_levels, DataArrayBlock& userData )
+void AMRmesh_hashmap_new::loadBalance_userdata( level_t compact_levels, UserData& userData )
 {
-  auto octs_to_exchange = this->loadBalance(compact_levels);
-  GhostCommunicator_kokkos lb_comm(octs_to_exchange);  
-  DataArrayBlock userData_new( userData.label(), userData.extent(0), userData.extent(1), lb_comm.getNumGhosts() );
-  lb_comm.exchange_ghosts(userData, userData_new);
-  userData = userData_new;
+  auto ghostmap = this->loadBalance(compact_levels);
+  GhostCommunicator_kokkos lb_comm(ghostmap.send_sizes, ghostmap.send_iOcts);  
+  userData.exchange_loadbalance( lb_comm );
 }
 
 void AMRmesh_hashmap_new::adapt(bool dummy)
@@ -563,7 +690,7 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
   {
     // Copy CPU markers to markers_device
     Kokkos::deep_copy( markers_device_in, pdata->markers );
-    GhostCommunicator_kokkos ghost_comm( getBordersPerProc() );
+    GhostCommunicator_kokkos ghost_comm( *this );
     
     // Check for 2:1 balance and partially coarsened octants and modify marker to enforce these rules
     // return true if marker was modified, false otherwise
@@ -638,7 +765,7 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     {
       updated_markers_global = false;
       
-      ghost_comm.exchange_ghosts(markers_device_in, markers_ghosts_device);
+      ghost_comm.exchange_ghosts<0>(markers_device_in, markers_ghosts_device);
 
       oct_index_t updated_markers_local = 1;
       while( updated_markers_local != 0 )
@@ -698,7 +825,7 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     }, new_nbOcts);
 
     // Allocate new storage on device
-    LightOctree_storage<> new_storage_device( ndim, new_nbOcts, 0 );
+    LightOctree_storage<> new_storage_device( ndim, new_nbOcts, 0, storage.level_min, storage.coarse_grid_size  );
 
     // Write new octant data
     Kokkos::parallel_for( "adapt::apply", old_nbOcts,
@@ -780,19 +907,19 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
     }
   
     // Compute and exchange ghosts
-    pdata->local_octants_to_send = discover_ghosts( new_storage_device, morton_intervals, pdata->level_max, this->periodic, this->mpi_comm );
+    pdata->ghostmap = discover_ghosts( new_storage_device, morton_intervals, pdata->level_max, this->periodic, this->mpi_comm );
     {
       int ndim = new_storage_device.getNdim();
 
       // Raw view for ghosts
-      GhostCommunicator_kokkos ghost_comm( pdata->local_octants_to_send  );
+      GhostCommunicator_kokkos ghost_comm( pdata->ghostmap.send_sizes,  pdata->ghostmap.send_iOcts );
       oct_index_t new_nbGhosts = ghost_comm.getNumGhosts();
-      LightOctree_storage<> new_storage_device_ghosts( ndim, 0, new_nbGhosts );
-      ghost_comm.exchange_ghosts( new_storage_device.oct_data, new_storage_device_ghosts.oct_data );
+      LightOctree_storage<> new_storage_device_ghosts( ndim, 0, new_nbGhosts, storage.level_min, storage.coarse_grid_size  );
+      ghost_comm.exchange_ghosts<0>( new_storage_device.oct_data, new_storage_device_ghosts.oct_data );
 
       // We need to go through a temporary device storage because
       // subviews are non-contiguous and deep_copy is only supported in same memory space
-      LightOctree_storage<> newnew_storage_device(ndim, new_nbOcts, new_nbGhosts );
+      LightOctree_storage<> newnew_storage_device(ndim, new_nbOcts, new_nbGhosts, storage.level_min, storage.coarse_grid_size  );
       Kokkos::deep_copy( newnew_storage_device.getLocalSubview(), new_storage_device.getLocalSubview() );
       Kokkos::deep_copy( newnew_storage_device.getGhostSubview(), new_storage_device_ghosts.getGhostSubview() );
 
@@ -810,6 +937,8 @@ void AMRmesh_hashmap_new::adapt(bool dummy)
       }
     }     
   }
+
+  pmesh_epoch++;
 }
 
 

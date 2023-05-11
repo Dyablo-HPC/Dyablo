@@ -1,6 +1,7 @@
 #include "AMRmesh_hashmap.h"
 
 #include <numeric>
+#include <set>
 
 #include "mpi.h"
 
@@ -9,6 +10,8 @@
 //#include "utils/io/AMRMesh_output_vtk.h"
 
 #include "mpi/GhostCommunicator.h"
+
+#include "UserData.h"
 
 namespace dyablo{
 
@@ -24,6 +27,13 @@ AMRmesh_hashmap::AMRmesh_hashmap( int dim, int balance_codim, const std::array<b
     int nb_octs = ( this->getRank() == 0 ) ? 1 : 0;
     this->local_octs_coord = oct_view_t("local_octs_coord", NUM_OCTS_COORDS, nb_octs);
     this->ghost_octs_coord = oct_view_t("ghost_octs_coord", NUM_OCTS_COORDS, 0);
+
+    // Refine to level_min
+    for (uint8_t level=0; level<level_min; ++level)
+    {
+        this->adaptGlobalRefine(); 
+    } 
+    this->loadBalance();
 }
 
 void AMRmesh_hashmap::adaptGlobalRefine()
@@ -57,6 +67,7 @@ void AMRmesh_hashmap::adaptGlobalRefine()
 
     uint64_t nb_octs = this->getNumOctants();
     mpi_comm.MPI_Allreduce( &nb_octs, &total_octs_count, 1, MpiComm::MPI_Op_t::SUM );
+    pmesh_epoch++;
 }
 
 void AMRmesh_hashmap::setMarkersCapacity(uint32_t capa)
@@ -465,9 +476,9 @@ std::set< std::pair<int, uint32_t> > discover_ghosts(
         for( int dy=-1; dy<=1; dy++ )
         for( int dx=-1; dx<=1; dx++ )
         if(   (dx!=0 || dy!=0 || dz!=0)
-           && (periodic[IX] || ( 0<=ix+dx && ix+dx<max_i ))
-           && (periodic[IY] || ( 0<=iy+dy && iy+dy<max_i ))
-           && (periodic[IZ] || ( 0<=iz+dz && iz+dz<max_i )) )
+           && (periodic[IX] || ( /*0<=ix+dx &&*/ ix+dx<max_i ))
+           && (periodic[IY] || ( /*0<=iy+dy &&*/ iy+dy<max_i ))
+           && (periodic[IZ] || ( /*0<=iz+dz &&*/ iz+dz<max_i )) )
         {
             morton_t m_neighbor = get_morton_smaller((ix+dx+max_i)%max_i,(iy+dy+max_i)%max_i,(iz+dz+max_i)%max_i,level,level_max);
             // Find the first rank where morton_intervals[rank] >= m_neighbor
@@ -513,14 +524,13 @@ std::set< std::pair<int, uint32_t> > discover_ghosts(
 oct_view_t exchange_ghosts_octs(AMRmesh_hashmap& mesh, const oct_view_t& local_octs_coord)
 {
     // TODO : avoid deep_copies
-    std::shared_ptr<AMRmesh_hashmap> this_ptr(&mesh, [](AMRmesh_hashmap*){});
-    GhostCommunicator_kokkos comm_ghosts(this_ptr);
+    GhostCommunicator_kokkos comm_ghosts(mesh);
 
     oct_view_device_t local_octs_coord_device("local_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, local_octs_coord.extent(1));
     Kokkos::deep_copy(local_octs_coord_device, local_octs_coord);
     oct_view_device_t ghost_octs_coord_device("ghost_octs_coord_device", octs_coord_id::NUM_OCTS_COORDS, comm_ghosts.getNumGhosts());
 
-    comm_ghosts.exchange_ghosts(local_octs_coord_device, ghost_octs_coord_device);
+    comm_ghosts.exchange_ghosts<1>(local_octs_coord_device, ghost_octs_coord_device);
     
     oct_view_t ghost_octs_coord("ghost_octs_coord", ghost_octs_coord_device.layout());
     Kokkos::deep_copy(ghost_octs_coord, ghost_octs_coord_device);
@@ -531,8 +541,7 @@ oct_view_t exchange_ghosts_octs(AMRmesh_hashmap& mesh, const oct_view_t& local_o
 /// Modifies update distant octants markers in `markers`
 void exchange_markers(AMRmesh_hashmap& mesh, AMRmesh_hashmap::markers_device_t& markers)
 {
-    std::shared_ptr<AMRmesh_hashmap> this_ptr(&mesh, [](AMRmesh_hashmap*){});
-    GhostCommunicator_kokkos comm_ghosts(this_ptr);
+    GhostCommunicator_kokkos comm_ghosts(mesh);
 
     uint32_t nbOcts = mesh.getNumOctants();
     uint32_t nbGhosts = mesh.getNumGhosts();
@@ -553,7 +562,7 @@ void exchange_markers(AMRmesh_hashmap& mesh, AMRmesh_hashmap::markers_device_t& 
             }
         });
         Kokkos::realloc(ghost_markers, comm_ghosts.getNumGhosts() );
-        comm_ghosts.exchange_ghosts(local_markers, ghost_markers);
+        comm_ghosts.exchange_ghosts<0>(local_markers, ghost_markers);
 
         markers = markers_new;
     }   
@@ -685,6 +694,8 @@ void AMRmesh_hashmap::adapt(bool dummy)
         this->global_id_begin = std::accumulate(&sizes[0], &sizes[mpi_rank], 0);
     }
 
+    pmesh_epoch++;
+
     // {
     //     static int iter;        
     //     debug::output_vtk(std::string("after_adapt_iter")+std::to_string(iter), *this);
@@ -795,7 +806,7 @@ std::map<int, std::vector<uint32_t>> AMRmesh_hashmap::loadBalance(level_t level)
             oct_view_device_t local_octs_coord_old( "local_octs_coord_old", local_octs_coord.layout() );
             oct_view_device_t local_octs_coord_new( "local_octs_coord_new", octs_coord_id::NUM_OCTS_COORDS, loadbalance_communicator.getNumGhosts() );
             Kokkos::deep_copy(local_octs_coord_old , this->local_octs_coord );
-            loadbalance_communicator.exchange_ghosts(local_octs_coord_old, local_octs_coord_new);
+            loadbalance_communicator.exchange_ghosts<1>(local_octs_coord_old, local_octs_coord_new);
             Kokkos::realloc(this->local_octs_coord, local_octs_coord_new.layout());
             Kokkos::deep_copy( this->local_octs_coord, local_octs_coord_new );
         }
@@ -836,29 +847,16 @@ std::map<int, std::vector<uint32_t>> AMRmesh_hashmap::loadBalance(level_t level)
 
     assert(this->getNumOctants() > 0); // Process cannot be empty
 
+    pmesh_epoch++;
+
     return loadbalance_to_send;
 }
 
-namespace{
-template < typename View_t >
-void AMRmesh_hashmap_loadBalance( AMRmesh_hashmap& mesh, int compact_levels, View_t& userData )
+void AMRmesh_hashmap::loadBalance_userdata( int compact_levels, UserData& U )
 {
-    auto octs_to_exchange = mesh.loadBalance(compact_levels);
+    auto octs_to_exchange = loadBalance(compact_levels);
     GhostCommunicator_kokkos lb_comm(octs_to_exchange);
-    View_t userData_new( userData.label(), userData.extent(0), userData.extent(1), lb_comm.getNumGhosts() );
-    lb_comm.exchange_ghosts(userData, userData_new);
-    userData = userData_new;
-}
-} // namespace
-
-void AMRmesh_hashmap::loadBalance_userdata( int compact_levels, DataArrayBlock& userData )
-{
-    AMRmesh_hashmap_loadBalance(*this, compact_levels, userData);
-}
-
-void AMRmesh_hashmap::loadBalance_userdata( int compact_levels, DataArray& userData )
-{
-    AMRmesh_hashmap_loadBalance(*this, compact_levels, userData);
+    U.exchange_loadbalance(lb_comm);
 }
 
 const std::map<int, std::vector<uint32_t>>& AMRmesh_hashmap::getBordersPerProc() const

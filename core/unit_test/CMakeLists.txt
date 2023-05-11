@@ -39,7 +39,10 @@ function(dyablo_add_test UNIT_TEST_NAME TEST_MPI)
     target_link_libraries(${UNIT_TEST_NAME} PUBLIC mpiUtils)
   endif()
 
-  gtest_add_tests(${UNIT_TEST_NAME} "--gtest_output=xml:gtest_reports/" AUTO)
+  gtest_add_tests(TARGET ${UNIT_TEST_NAME} 
+                  EXTRA_ARGS "--gtest_output=xml:gtest_reports/" 
+                  TEST_LIST ${UNIT_TEST_NAME}_TEST_LIST )
+  set(${UNIT_TEST_NAME}_TEST_LIST ${${UNIT_TEST_NAME}_TEST_LIST} PARENT_SCOPE)
 
   # add_test(
   #   NAME ${UNIT_TEST_NAME}
@@ -67,12 +70,6 @@ endfunction(dyablo_add_test)
 dyablo_add_test(utest_morton_utils OFF
   shared/test_morton_utils.cpp
   main.cpp)
-
-  if(NOT Kokkos_ENABLE_CUDA)
-dyablo_add_test(utest_CopyInnerBlockCellData OFF
-  block_data/test_CopyInnerBlockCellData.cpp
-  main.cpp)
-  endif()
 
 # Import .ini files
 configure_file(
@@ -118,6 +115,11 @@ dyablo_add_test(utest_GravitySolver_cg ON
   gravity/test_GravitySolver_cg.cpp
   main.cpp)
 
+foreach( test "${utest_GravitySolver_cg_TEST_LIST}" )
+  set_tests_properties(${test} PROPERTIES TIMEOUT 100) 
+endforeach()
+set_tests_properties(utest_GravitySolver_cg_MPI PROPERTIES TIMEOUT 100) 
+
 dyablo_add_test(utest_HydroConservativity ON
   hydro/test_HydroConservativity.cpp
   main.cpp)
@@ -132,6 +134,10 @@ dyablo_add_test(utest_Kokkos_dyablo OFF
 
 dyablo_add_test(utest_BoundaryConditions ON
   boundary_conditions/utest_BoundaryConditions.cpp
+  main.cpp)
+
+dyablo_add_test(utest_Particles ON
+  particles/test_Particles.cpp
   main.cpp)
 
 configure_file(
@@ -151,4 +157,12 @@ target_link_libraries( utest_RegisteringFactory PUBLIC RegisteringFactory_impl_l
 
 dyablo_add_test(utest_MpiComm ON
   utils/test_MpiComm.cpp
+  main.cpp)
+
+dyablo_add_test(utest_Restart ON
+  test_restart.cpp
+  main.cpp)
+
+dyablo_add_test(utest_UserData ON
+  block_data/test_UserData.cpp
   main.cpp)

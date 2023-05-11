@@ -17,21 +17,21 @@ public:
       //timers(timers),
       mass_factor_min ( configMap.getValue<real_t>("amr", "epsilon_coarsen", 1) ),
       mass_factor_max ( configMap.getValue<real_t>("amr", "epsilon_refine", 8) ),
-      mass0 ( configMap.getValue<real_t>("cosmo", "mass0", 0.001) )
+      mass0 ( configMap.getValue<real_t>("cosmology", "mass0", 0.001) )
 
   {}
 
-  void mark_cells( const ForeachCell::CellArray_global_ghosted& Uin )
+  void mark_cells( const UserData& U )
   {
     int ndim = foreach_cell.getDim();
     if( ndim == 2 )
-      mark_cells_aux<2>( Uin );
+      mark_cells_aux<2>( U );
     else if( ndim == 3 )
-      mark_cells_aux<3>( Uin );
+      mark_cells_aux<3>( U );
   }
 
   template< int ndim >
-  void mark_cells_aux( const ForeachCell::CellArray_global_ghosted& Uin )
+  void mark_cells_aux( const UserData& U  )
   {
     using CellIndex = ForeachCell::CellIndex;
 
@@ -39,12 +39,15 @@ public:
     real_t mass_factor_max = this->mass_factor_max;
     real_t mass0 = this->mass0;
 
+    enum VarIndex_rho{ID};
+
+    UserData::FieldAccessor Uin( U, {{"rho", ID}} );
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
     uint32_t nbOcts = foreach_cell.get_amr_mesh().getNumOctants();
     Kokkos::View<real_t*> masses("Oct_mass", nbOcts);
-    foreach_cell.foreach_cell( "RefineCondition_generic::mark_cells", Uin,
-      CELL_LAMBDA( const CellIndex& iCell )
+    foreach_cell.foreach_cell( "RefineCondition_generic::mark_cells", Uin.getShape(),
+      KOKKOS_LAMBDA( const CellIndex& iCell )
     {
         auto cell_size = cells.getCellSize(iCell);
         real_t mass = Uin.at(iCell, ID)*cell_size[IX]*cell_size[IY]*cell_size[IZ];
@@ -72,11 +75,12 @@ public:
       // -1 means coarsen
       //  0 means don't modify
       // +1 means refine
-      int criterion = -1;
-      if (mass > mass_factor_min*mass0)
-        criterion = criterion < 0 ? 0 : criterion;
+      
+      int criterion = 0;
+      if (mass < mass_factor_min*mass0)
+        criterion = -1;
       if (mass > mass_factor_max*mass0)
-        criterion = criterion < 1 ? 1 : criterion;
+        criterion = 1;
 
       // Don't coarsen/refine out of [level_min, level_max]
       if( level >= level_max && criterion==1 )

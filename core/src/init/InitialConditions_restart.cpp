@@ -3,6 +3,7 @@
 
 #include "foreach_cell/ForeachCell.h"
 #include "userdata_utils.h"
+#include "UserData.h"
 
 #include <hdf5.h>
 #include <hdf5_hl.h>
@@ -15,10 +16,11 @@ template<typename T>
 hid_t get_hdf5_type()
 {
   static_assert( !std::is_same_v<T,T>, "get_hdf5_type not defined for this type" );
+  return 0;
 }
-template<> hid_t get_hdf5_type<double>()    { return H5T_NATIVE_DOUBLE; }
-template<> hid_t get_hdf5_type<uint32_t>()  { return H5T_NATIVE_UINT32; }
-template<> hid_t get_hdf5_type<int32_t>()   { return H5T_NATIVE_INT32; }
+template<> [[maybe_unused]] hid_t get_hdf5_type<double>()    { return H5T_NATIVE_DOUBLE; }
+template<> [[maybe_unused]] hid_t get_hdf5_type<uint32_t>()  { return H5T_NATIVE_UINT32; }
+template<> [[maybe_unused]] hid_t get_hdf5_type<int32_t>()   { return H5T_NATIVE_INT32; }
 
 
 class restart_file{
@@ -34,6 +36,25 @@ public:
 #endif
     m_hdf5_file = H5Fopen(filename.c_str(), H5F_ACC_RDONLY, plist);
     H5Pclose(plist);
+  }
+
+  std::vector<std::string> list_fields( std::string hdf5_path )
+  {
+    std::vector<std::string> res;
+    auto op_func = [](hid_t loc_id, const char *name, const H5L_info_t *info, void *operator_data)
+    {
+      std::vector<std::string>* res = static_cast<std::vector<std::string>*> (operator_data);
+      res->push_back(name);
+      return 0;
+    };
+
+    hid_t group_id = m_hdf5_file;
+    if( hdf5_path!="" )
+        group_id = H5Gopen(m_hdf5_file, hdf5_path.c_str(), H5P_DEFAULT);
+    H5Literate(group_id, H5_INDEX_NAME, H5_ITER_NATIVE, NULL, op_func, &res);
+    if(group_id != m_hdf5_file)
+      H5Gclose( group_id );
+    return res;
   }
 
   template< typename T, int iOct_pos=T::rank-1  >
@@ -159,7 +180,7 @@ public:
     filename( configMap.getValue<std::string>( "restart", "filename", "restart.h5" ) )
   {}
 
-  void init( ForeachCell::CellArray_global_ghosted& U, const FieldManager& fieldMgr )
+  void init( UserData& U )
   {
     ForeachCell& foreach_cell = data.foreach_cell;
     AMRmesh& pmesh     = foreach_cell.get_amr_mesh();
@@ -177,7 +198,9 @@ public:
 
         uint32_t nbCells_local = lmesh_data.extent(0);
         uint32_t nbCells_ghost = 0;
-        LightOctree_storage<> lmesh_storage( ndim, nbCells_local, nbCells_ghost );
+
+        // TODO : find a better way to retrieve coarse_grid_size
+        LightOctree_storage<> lmesh_storage( ndim, nbCells_local, nbCells_ghost, level_min, pmesh.get_coarse_grid_size() ); 
 
         Kokkos::deep_copy( lmesh_storage.getLocalSubview(), lmesh_data );
 
@@ -186,13 +209,6 @@ public:
         LightOctree_hashmap input_lmesh( std::move(lmesh_storage), level_min, level_max, periodic );
 
         std::cout << "Restart mesh : " << input_lmesh.getNumOctants() << " octs." << std::endl;
-        
-        // Refine to level_min
-        for (uint8_t level=0; level<level_min; ++level)
-        {
-            pmesh.adaptGlobalRefine(); 
-        } 
-        pmesh.loadBalance();
 
         // Refine until level_max using analytical markers
         for (uint8_t level=level_min; level<level_max; ++level)
@@ -207,11 +223,11 @@ public:
               KOKKOS_LAMBDA( uint32_t iOct_new )
             {
                 LightOctree::pos_t pos = lmesh.getCenter({iOct_new, false});
-                real_t oct_size = lmesh.getSize({iOct_new, false});
-                pos[IX] += oct_size*0.01; // Add epsilon to avoid hitting boundary
-                pos[IY] += oct_size*0.01;
+                auto oct_size = lmesh.getSize({iOct_new, false});
+                pos[IX] += oct_size[IX]*0.01; // Add epsilon to avoid hitting boundary
+                pos[IY] += oct_size[IY]*0.01;
                 if(ndim==3)
-                  pos[IZ] += oct_size*0.01;
+                  pos[IZ] += oct_size[IZ]*0.01;
 
                 LightOctree::OctantIndex iOct_input = input_lmesh.getiOctFromPos( pos );
                 int level_input = input_lmesh.getLevel(iOct_input);
@@ -241,10 +257,30 @@ public:
 
     // Reallocate and fill U
     {
-        // TODO wrap reallocation in U.reallocate(pmesh)?
-        U  = foreach_cell.allocate_ghosted_array( "U" , fieldMgr );
+      auto fields = restart_file.list_fields("fields/");
+      
+      for( std::string field : fields )
+      {
+        U.new_fields({field});
+        restart_file.read_view( std::string("fields/") + field, U.getField(field).U);
+      }      
+    }
 
-        restart_file.read_view( "U", U.U );        
+    {     
+      for( std::string particle_array : restart_file.list_fields("particles/") )
+      {
+        U.new_ParticleArray(particle_array, 1000);
+        const auto& P_pos = U.getParticleArray(particle_array);
+        restart_file.read_view( std::string("particles/")+particle_array+"/pos/x", Kokkos::subview( P_pos.particle_position, Kokkos::ALL(), (int)IX ) );
+        restart_file.read_view( std::string("particles/")+particle_array+"/pos/y", Kokkos::subview( P_pos.particle_position, Kokkos::ALL(), (int)IY ) );
+        restart_file.read_view( std::string("particles/")+particle_array+"/pos/z", Kokkos::subview( P_pos.particle_position, Kokkos::ALL(), (int)IZ ) );
+
+        for( std::string attr : restart_file.list_fields(std::string("particles/")+particle_array+"/attributes"))
+        {
+          U.new_ParticleAttribute( particle_array, attr );
+          restart_file.read_view( std::string("particles/")+particle_array+"/attributes/"+attr, U.getParticleAttribute(particle_array, attr).particle_data );
+        }
+      }      
     }
   }  
 };

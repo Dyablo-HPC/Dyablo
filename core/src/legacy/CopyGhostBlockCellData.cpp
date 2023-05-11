@@ -1,4 +1,5 @@
 #include "legacy/CopyGhostBlockCellData.h"
+#include "legacy/LegacyDataArray.h"
 
 namespace dyablo
 {
@@ -6,15 +7,14 @@ namespace dyablo
 CopyGhostBlockCellDataFunctor::CopyGhostBlockCellDataFunctor(
     LightOctree lmesh, Params params, id2index_t fm,
     blockSize_t blockSizes, uint32_t ghostWidth, uint32_t nbOctsPerGroup,
-    DataArrayBlock U, DataArrayBlock U_ghost, DataArrayBlock Ugroup,
+    LegacyDataArray U, DataArrayBlock Ugroup,
     uint32_t iGroup, InterfaceFlags interface_flags) :
   fm(fm),
-  fm_state(FieldManager( std::set{ID,IP,IU,IV,IW,IGX,IGY,IGZ} ).get_id2index()),
+  fm_state(FieldManager( {ID,IP,IU,IV,IW,IGX,IGY,IGZ} ).get_id2index()),
   blockSizes(blockSizes),
   ghostWidth(ghostWidth),
   nbOctsPerGroup(nbOctsPerGroup),
   U(U),
-  U_ghost(U_ghost),
   Ugroup(Ugroup),
   iGroup(iGroup),
   interface_flags(interface_flags),
@@ -250,15 +250,15 @@ KOKKOS_INLINE_FUNCTION CellData get_cell_data_same_size( const Functor& f, const
     uint32_t iOct_neigh = neigh.iOct;
     if (neigh.isGhost)
     {
-        res[f.fm_state[ID]] = f.U_ghost(index_in_neighbor, f.fm[ID], iOct_neigh);
-        res[f.fm_state[IP]] = f.U_ghost(index_in_neighbor, f.fm[IP], iOct_neigh);
-        res[f.fm_state[IU]] = f.U_ghost(index_in_neighbor, f.fm[IU], iOct_neigh);
-        res[f.fm_state[IV]] = f.U_ghost(index_in_neighbor, f.fm[IV], iOct_neigh);
-        if( ndim == 3 ) res[f.fm_state[IW]] = f.U_ghost(index_in_neighbor, f.fm[IW], iOct_neigh);        
+        res[f.fm_state[ID]] = f.U.ghost_val(index_in_neighbor, f.fm[ID], iOct_neigh);
+        res[f.fm_state[IP]] = f.U.ghost_val(index_in_neighbor, f.fm[IP], iOct_neigh);
+        res[f.fm_state[IU]] = f.U.ghost_val(index_in_neighbor, f.fm[IU], iOct_neigh);
+        res[f.fm_state[IV]] = f.U.ghost_val(index_in_neighbor, f.fm[IV], iOct_neigh);
+        if( ndim == 3 ) res[f.fm_state[IW]] = f.U.ghost_val(index_in_neighbor, f.fm[IW], iOct_neigh);        
         if (f.copy_gravity) { 
-          res[f.fm_state[IGX]] = f.U_ghost(index_in_neighbor, f.fm[IGX], iOct_neigh);
-          res[f.fm_state[IGY]] = f.U_ghost(index_in_neighbor, f.fm[IGY], iOct_neigh);
-          if ( ndim == 3) res[f.fm_state[IGZ]] = f.U_ghost(index_in_neighbor, f.fm[IGZ], iOct_neigh);
+          res[f.fm_state[IGX]] = f.U.ghost_val(index_in_neighbor, f.fm[IGX], iOct_neigh);
+          res[f.fm_state[IGY]] = f.U.ghost_val(index_in_neighbor, f.fm[IGY], iOct_neigh);
+          if ( ndim == 3) res[f.fm_state[IGZ]] = f.U.ghost_val(index_in_neighbor, f.fm[IGZ], iOct_neigh);
     } 
     } 
     else
@@ -369,13 +369,13 @@ KOKKOS_INLINE_FUNCTION CellData get_cell_data_smaller( const Functor& f, const L
         real_t npx = np[IX];
         real_t npy = np[IY];
         real_t npz = np[IZ];
-        real_t neighbor_size = f.lmesh.getSize( neighs[i] );
+        auto neighbor_size = f.lmesh.getSize( neighs[i] );
 
         LightOctree::pos_t neighbor_min = {npx,npy,npz};
 
-        if(   ( neighbor_min[IX] < cell_physical_pos[IX] &&  cell_physical_pos[IX] < neighbor_min[IX] + neighbor_size )
-          and ( neighbor_min[IY] < cell_physical_pos[IY] &&  cell_physical_pos[IY] < neighbor_min[IY] + neighbor_size )
-          and ( (ndim==2) || (neighbor_min[IZ] < cell_physical_pos[IZ] &&  cell_physical_pos[IZ] < neighbor_min[IZ] + neighbor_size )) )
+        if(   ( neighbor_min[IX] < cell_physical_pos[IX] &&  cell_physical_pos[IX] < neighbor_min[IX] + neighbor_size[IX] )
+          and ( neighbor_min[IY] < cell_physical_pos[IY] &&  cell_physical_pos[IY] < neighbor_min[IY] + neighbor_size[IY] )
+          and ( (ndim==2) || (neighbor_min[IZ] < cell_physical_pos[IZ] &&  cell_physical_pos[IZ] < neighbor_min[IZ] + neighbor_size[IZ] )) )
         {
             suboctant = i;
             break;
@@ -530,11 +530,11 @@ KOKKOS_INLINE_FUNCTION CellData get_cell_data( const Functor& f, uint32_t iOct_l
 
     LightOctree::offset_t neighbor = {(int8_t)neighbor_[IX],(int8_t)neighbor_[IY],(int8_t)neighbor_[IZ]};
     LightOctree::pos_t oct_origin = f.lmesh.getCorner({iOct_global, false});
-    real_t oct_size = f.lmesh.getSize({iOct_global, false});
+    auto oct_size = f.lmesh.getSize({iOct_global, false});
     real_t cell_size[3] = {
-        oct_size/f.blockSizes[IX],
-        oct_size/f.blockSizes[IY],
-        oct_size/f.blockSizes[IZ]
+        oct_size[IX]/f.blockSizes[IX],
+        oct_size[IY]/f.blockSizes[IY],
+        oct_size[IZ]/f.blockSizes[IZ]
     };
     real_t cellPos[3] = {
         oct_origin[IX] + pos_in_local[IX] * cell_size[IX] + cell_size[IX]/2,
@@ -658,11 +658,11 @@ KOKKOS_INLINE_FUNCTION void fill_boundary_faces( const Functor& f, uint32_t iOct
         uint32_t iOct_global = iOct_local + f.iGroup * f.nbOctsPerGroup;
 
         LightOctree::pos_t oct_origin = f.lmesh.getCorner({iOct_global, false});
-        real_t oct_size = f.lmesh.getSize({iOct_global, false});
+        auto oct_size = f.lmesh.getSize({iOct_global, false});
         real_t cell_size[3] = {
-            oct_size/f.blockSizes[IX],
-            oct_size/f.blockSizes[IY],
-            oct_size/f.blockSizes[IZ]
+            oct_size[IX]/f.blockSizes[IX],
+            oct_size[IY]/f.blockSizes[IY],
+            oct_size[IZ]/f.blockSizes[IZ]
         };
         real_t cellPos[3] = {
             oct_origin[IX] + p.pos_in_local[IX] * cell_size[IX] + cell_size[IX]/2,
@@ -780,7 +780,7 @@ KOKKOS_INLINE_FUNCTION void CopyGhostBlockCellDataFunctor::operator()(team_polic
 void CopyGhostBlockCellDataFunctor::apply(
     LightOctree lmesh, Params params,
     id2index_t fm, blockSize_t blockSizes, uint32_t ghostWidth,
-    uint32_t nbOctsPerGroup, DataArrayBlock U, DataArrayBlock U_ghost,
+    uint32_t nbOctsPerGroup,  LegacyDataArray U,
     DataArrayBlock Ugroup, uint32_t iGroup, InterfaceFlags interface_flags)
 {
   CopyGhostBlockCellDataFunctor functor(lmesh,
@@ -790,7 +790,6 @@ void CopyGhostBlockCellDataFunctor::apply(
                                         ghostWidth,
                                         nbOctsPerGroup,
                                         U,
-                                        U_ghost,
                                         Ugroup,
                                         iGroup,
                                         interface_flags);

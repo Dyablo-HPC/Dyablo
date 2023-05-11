@@ -6,6 +6,8 @@
 
 namespace dyablo {
 
+class UserData;
+
 class AMRmesh_hashmap_new
 {
 public:
@@ -22,7 +24,15 @@ public:
                       uint8_t level_min, uint8_t level_max,
                       const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world());
 
+  AMRmesh_hashmap_new( int dim, int balance_codim, 
+                      const std::array<bool,3>& periodic, 
+                      uint8_t level_min, uint8_t level_max,
+                      const Kokkos::Array<logical_coord_t,3>& coarse_grid_size ,
+                      const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world());
+
   ~AMRmesh_hashmap_new();
+
+  void private_init(int dim, Kokkos::Array<logical_coord_t,3> coarse_grid_size);
 
   const Storage_t& getStorage() const
   {
@@ -41,6 +51,9 @@ public:
   { 
     return periodic[i/2]; 
   }
+
+  int get_level_min() const;
+  
   int get_max_supported_level()
   {
     return 20; // Maybe more? (But never tested)
@@ -82,11 +95,17 @@ public:
     return {p[IX], p[IY], p[IZ]};
   }
 
-  real_t getSize( uint32_t idx ) const
-  { return storage.getSize( {idx, false} ); }
+  array_t<real_t, 3> getSize( uint32_t idx ) const
+   { 
+    auto p = storage.getSize( {idx, false} );
+    return {p[IX], p[IY], p[IZ]};
+  }
 
-  real_t getSizeGhost( uint32_t idx ) const
-  { return storage.getSize( {idx, true} ); }
+  array_t<real_t, 3> getSizeGhost( uint32_t idx ) const
+   { 
+    auto p = storage.getSize( {idx, true} );
+    return {p[IX], p[IY], p[IZ]};
+  }
 
   level_t getLevel( uint32_t idx ) const
   { return storage.getLevel( {idx, false} ); }
@@ -94,16 +113,22 @@ public:
   level_t getLevelGhost( uint32_t idx ) const
   { return storage.getLevel( {idx, true} ); }
 
+  struct GhostMap_t
+  {
+      Kokkos::View< uint32_t* > send_sizes; // Number of octants to send to each process (of size nb_proc)
+      Kokkos::View< uint32_t* > send_iOcts; // Octants to send (of size sum(send_sizes(i)) )
+  };
+
   // Output is not used in AMRmesh_impl
-  std::map<int, std::vector<uint32_t>> loadBalance( level_t compact_levels );
-  void loadBalance_userdata( level_t compact_levels, DataArrayBlock& userData );
+  GhostMap_t loadBalance( level_t compact_levels );
+  void loadBalance_userdata( level_t compact_levels, UserData& userData );
 
   void setMarker(uint32_t iOct, int marker);
   void adapt(bool dummy);
   
   void adaptGlobalRefine();
 
-  const std::map<int, std::vector<uint32_t>>& getBordersPerProc() const;
+  const GhostMap_t& getGhostMap() const;
 
   bool check21Balance()
   {
@@ -127,6 +152,8 @@ private :
   // Pimpl idiom
   struct PData;
   std::unique_ptr<PData> pdata;  
+protected:
+  int pmesh_epoch = 1;
 };
 
 }// namespace dyablo
