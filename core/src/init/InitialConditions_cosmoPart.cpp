@@ -43,7 +43,7 @@ public:
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
     smallp(smallc * smallc / gamma0),
     graficDir(configMap.getValue<std::string>("grafic", "inputDir", "data/IC/")),
-      bx(configMap.getValue<int>("amr", "bx", 1.0))
+    bx(configMap.getValue<int>("amr", "bx", 1.0))
 
   {
     if (ndim == 2)
@@ -101,20 +101,15 @@ public:
       ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
 
       const UserData::FieldAccessor Uout = U.getAccessor(State_t::getFieldsInfo());
-    printf("coucou1\n");
 
       foreach_cell.foreach_cell( "InitialConditions_cosmoPart::fill_U", U.getShape(),
           KOKKOS_LAMBDA(const ForeachCell::CellIndex &iCell_U) {
-    printf("coucou2\n");
 
             ForeachCell::CellMetaData::pos_t c = cellmetadata.getCellCenter(iCell_U);
-    printf("coucou3\n");
-   // printf(c);
 
             double x = c[IX];
             double y = c[IY];
             double z = c[IZ];
-    printf("coucou4\n");
 
             // let's assign a very large temperature to prevent pressure issues
             // in low dens regions
