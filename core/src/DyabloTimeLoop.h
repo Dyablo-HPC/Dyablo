@@ -63,10 +63,9 @@ public:
     U(configMap, m_foreach_cell),
     m_loadbalance_coherent_levels( configMap.getValue<int>("amr", "loadbalance_coherent_levels", 3) )
   {
-
+ 
     int ndim = configMap.getValue<int>("mesh", "ndim", 3);
     
-
     std::string gravity_solver_id = configMap.getValue<std::string>("gravity", "solver", "none");
     if( gravity_solver_id == "none" )
     {
@@ -143,6 +142,7 @@ public:
     );
 
     if (m_cosmo_run) {
+
       // Initialize cosmo stuff/module
       cosmo_manager = std::make_unique<CosmoManager>(configMap);
 
@@ -152,9 +152,8 @@ public:
       m_output_expslice_count = m_a / m_output_expslice;
       m_checkpoint_expslice_count = m_a / m_checkpoint_expslice;
 
-       // Mean mass for a raw cell
-       double ob=1;
-      double mass0 = (ob/cosmo_manager->omega_m)/(1<<3*m_levelMin);
+      // Mean mass for a raw cell
+      double mass0 = (cosmo_manager->omega_b/cosmo_manager->omega_m)/(1<<3*m_levelMin);
       configMap.getValue<real_t>("cosmo", "mass0", mass0);
     }
 
@@ -530,7 +529,7 @@ private:
   ForeachCell m_foreach_cell;
   UserData U;
   int m_loadbalance_coherent_levels;
-
+  
   using CellArray = ForeachCell::CellArray_global_ghosted;
 
   std::unique_ptr<Compute_dt> compute_dt;

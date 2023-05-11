@@ -163,7 +163,6 @@ public:
           });
     }
 
-    printf("coucou3\n");
     H0 = graficIC.hdr.H0;
 
     // Setting up particles

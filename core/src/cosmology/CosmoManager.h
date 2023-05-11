@@ -7,6 +7,7 @@
 #include "utils/monitoring/Timers.h"
 #include "foreach_cell/ForeachCell.h"
 #include "UserData.h"
+#include "cosmology/grafic.h"
 
 namespace dyablo {
 
@@ -82,8 +83,20 @@ public:
       a_start(configMap.getValue<real_t>("cosmology",  "aStart",  1.0e-2)),
       a_end(configMap.getValue<real_t>("cosmology", "aEnd", 1.00)),
       da(configMap.getValue<real_t>("cosmology", "da", 1.02)),
+      levelMin(configMap.getValue<int>("amr", "level_min", 5)),
+      bx(configMap.getValue<int>("amr", "bx", 1.0)),
+      graficDir(configMap.getValue<std::string>("grafic", "inputDir", "data/IC/")),
+
       save_expansion_table(configMap.getValue<bool>("cosmology", "save_expansion_table", false)),
       lookup_size(configMap.getValue<size_t>("cosmology", "lookup_size", 1024)) {
+
+      // Reset astart and end time according to grafic file
+      int l = int(log2(bx*pow(2, levelMin)));
+      std::string graficPath = graficDir + std::to_string(l);
+      graficIC.readHeader(graficPath + "/ic_deltab");
+      a_start = graficIC.hdr.astart;
+      H0 = graficIC.hdr.H0;
+      omega_b = graficIC.ob;
 
     computeFLM();
   }
@@ -143,12 +156,17 @@ public:
   real_t omega_m, omega_v; //!< Energy budget
   real_t a_start, a_end;   //!< Expansion factor at the start and at the end of the simulation
   real_t da;               //!< By how much do we need to multiplpy a for the next step
+  int levelMin;
+  int bx;
+  const std::string graficDir;
 
   bool save_expansion_table;
 
   size_t lookup_size;
   std::vector<real_t> lookup_a;
   std::vector<real_t> lookup_t;
+  grafic graficIC;
+  real_t omega_b;
 };
 
 }
