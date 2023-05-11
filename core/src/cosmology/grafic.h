@@ -5,6 +5,7 @@
 #include "cosmology/PhysicsConstants.h"
 
 using namespace std;
+using CosmoView = Kokkos::View<float***, Kokkos::LayoutLeft>;
 
 
 // A Structure for the Grafic Header format
@@ -40,7 +41,6 @@ class grafic{
   int32_t levelx,levely,levelz;
   
   // IC cubes
-  using CosmoView = Kokkos::View<float***, Kokkos::LayoutLeft>;
   CosmoView kdens;
   CosmoView kvelx;
   CosmoView kvely;

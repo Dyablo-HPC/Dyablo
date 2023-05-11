@@ -82,7 +82,17 @@ public:
     double omegab  = graficIC.ob;
     double astart  = graficIC.hdr.astart;
     double cosmo_z = 1. / astart - 1.;
-    double dx      = graficIC.hdr.dx;
+    float dx      = graficIC.hdr.dx;
+    int nx = graficIC.hdr.nx;
+    int ny = graficIC.hdr.ny;
+    int nz = graficIC.hdr.nz;
+    double vstar = graficIC.cosmounits.vstar;
+    double pstar = graficIC.cosmounits.pstar;
+    real_t smallp = this->smallp;
+    CosmoView kdens = graficIC.kdens;
+    CosmoView kvelx = graficIC.kvelx;
+    CosmoView kvely = graficIC.kvely;
+    CosmoView kvelz = graficIC.kvelz;
 
     // let's assign a temperature (Recfast Calibration for Planck(+18?)
     float temp = 317.5 * (cosmo_z * cosmo_z) / (151.0 * 151.0);
@@ -114,30 +124,28 @@ public:
             // let's assign a very large temperature to prevent pressure issues
             // in low dens regions
             // float cosmo_temp = 1e4;  // 1e4
-            int ix = x * graficIC.hdr.nx;
-            int iy = y * graficIC.hdr.ny;
-            int iz = z * graficIC.hdr.nz;
+            int ix = x * nx;
+            int iy = y * ny;
+            int iz = z * nz;
 
             // Extract and convert data from the grafic cube
-            float cosmo_density = graficIC.kdens(ix, iy, iz);
-            float cosmo_velx    = graficIC.kvelx(ix, iy, iz);
-            float cosmo_vely    = graficIC.kvely(ix, iy, iz);
-            float cosmo_velz    = graficIC.kvelz(ix, iy, iz);
+            float cosmo_density = kdens(ix, iy, iz);
+            float cosmo_velx    = kvelx(ix, iy, iz);
+            float cosmo_vely    = kvely(ix, iy, iz);
+            float cosmo_velz    = kvelz(ix, iy, iz);
 
             // Physical baryon density in kg/m3
             float cosmo_rhob = (cosmo_density + 1.0) * omegab * rhoc / (astart * astart * astart);
 
             // Physical pressure
-            double cosmo_pressure =
-                (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - YHE) / PROTON_MASS * (1. + yHE)) * KBOLTZ * temp;
+            double cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - YHE) / PROTON_MASS * (1. + yHE)) * KBOLTZ * temp;
 
-            real_t u  = cosmo_velx * 1e3 * astart / graficIC.cosmounits.vstar;
-            real_t v  = cosmo_vely * 1e3 * astart / graficIC.cosmounits.vstar;
-            real_t w  = cosmo_velz * 1e3 * astart / graficIC.cosmounits.vstar;
+            real_t u  = cosmo_velx * 1e3 * astart / vstar;
+            real_t v  = cosmo_vely * 1e3 * astart / vstar;
+            real_t w  = cosmo_velz * 1e3 * astart / vstar;
             real_t u2 = u * u + v * v + w * w;
 
-            real_t p = fmax(cosmo_pressure / graficIC.cosmounits.pstar *
-                                (astart * astart * astart * astart * astart), smallp);
+            real_t p = fmax(cosmo_pressure / pstar * (astart * astart * astart * astart * astart), smallp);
 
             ConsHydroState res;
             //State_t res;
@@ -156,13 +164,14 @@ public:
     }
 
     printf("coucou3\n");
+    H0 = graficIC.hdr.H0;
 
     // Setting up particles
 
     int rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
 
       enum VarIndex_particle{
-        IVX, IVY, IVZ, IQX, IQY, IQZ, IM
+        IVX, IVY, IVZ, IM
       };
 
     if (rank == 0)
@@ -227,27 +236,26 @@ public:
               return (2.5 / dplus(a, omegam, omegav) - 1.5 * omegam / a - omegak) / (eta * eta);
             };
 
-            real_t vfact = fomega(astart, omegam, omegav) * graficIC.hdr.H0 *
-                           dladt(astart, omegam, omegav) / astart;
+            real_t vfact = fomega(astart, omegam, omegav) * H0 * dladt(astart, omegam, omegav) / astart;
 
-            int iix = iPart % graficIC.hdr.nx;
-            int iiy = (iPart / graficIC.hdr.nx) % graficIC.hdr.ny;
-            int iiz = (iPart / (graficIC.hdr.nx * graficIC.hdr.ny));
+            int iix = iPart % nx;
+            int iiy = (iPart / nx) % ny;
+            int iiz = (iPart / (nx * ny));
 
-            double x = ((iix + 0.5) * dx + graficIC.kvelx(iix, iiy, iiz) / vfact) / (graficIC.hdr.nx * dx);
+            double x = ((iix + 0.5) * dx + kvelx(iix, iiy, iiz) / vfact) / (nx * dx);
             x += ((x < 0.) - (x > 1.)) * 1.;
             P.pos(iPart, IX) = x;
-            double y = ((iiy + 0.5) * dx + graficIC.kvely(iix, iiy, iiz) / vfact) / (graficIC.hdr.ny * dx);
+            double y = ((iiy + 0.5) * dx + kvely(iix, iiy, iiz) / vfact) / (ny * dx);
             y += ((y < 0.) - (y > 1.)) * 1.;
             P.pos(iPart, IY) = y;
-            double z =((iiz + 0.5) * dx + graficIC.kvelz(iix, iiy, iiz) / vfact) / (graficIC.hdr.nz * dx);
+            double z =((iiz + 0.5) * dx + kvelz(iix, iiy, iiz) / vfact) / (nz * dx);
             z += ((z < 0.) - (z > 1.)) * 1.;
             P.pos(iPart, IZ) = z;
 
-            Pdata.at(iPart, IVX) = graficIC.kvelx(iix, iiy, iiz) * 1e3 * astart / graficIC.cosmounits.vstar;
-            Pdata.at(iPart, IVY) = graficIC.kvely(iix, iiy, iiz) * 1e3 * astart / graficIC.cosmounits.vstar;
-            Pdata.at(iPart, IVZ) = graficIC.kvelz(iix, iiy, iiz) * 1e3 * astart / graficIC.cosmounits.vstar;
-            Pdata.at(iPart, IM) = (1-omegab/ omegam) / (graficIC.hdr.nx * graficIC.hdr.ny * graficIC.hdr.nz);
+            Pdata.at(iPart, IVX) = kvelx(iix, iiy, iiz) * 1e3 * astart / vstar;
+            Pdata.at(iPart, IVY) = kvely(iix, iiy, iiz) * 1e3 * astart / vstar;
+            Pdata.at(iPart, IVZ) = kvelz(iix, iiy, iiz) * 1e3 * astart / vstar;
+            Pdata.at(iPart, IM) = (1-omegab/ omegam) / (nx * ny * nz);
 
       //                   std::cout <<  P.pos(iPart, IX) << " " <<  P.pos(iPart, IY) << " "
       //       <<  P.pos(iPart, IZ) << " " << iiz << " " << iPart << " " <<
