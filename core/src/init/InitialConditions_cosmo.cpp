@@ -25,6 +25,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   const real_t cosmo_center_x;
   const real_t cosmo_center_y;
   const real_t cosmo_center_z;
+  const real_t cosmo_ob;
 
   const std::string graficDir;
   grafic graficIC;
@@ -53,6 +54,7 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     cosmo_center_x(configMap.getValue<real_t>("cosmology","center_x", (xmin+xmax)/2)),
     cosmo_center_y(configMap.getValue<real_t>("cosmology","center_y", (ymin+ymax)/2)),
     cosmo_center_z(configMap.getValue<real_t>("cosmology","center_z", (zmin+zmax)/2)),
+    cosmo_ob(configMap.getValue<real_t>("cosmology", "omegab", 1.0)),
 
     graficDir(configMap.getValue<std::string>("grafic","inputDir", "data/IC/")),
     bx(configMap.getValue<int>("amr", "bx", 1.0))
@@ -62,7 +64,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
     std::string graficPath = graficDir + std::to_string(levelMin);
     std::cout << "GRAFIC : reading initial Conditions from " + graficPath <<std::endl;
     graficIC.readdata(graficPath);
-    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
  
     // Print grafic header
     graficIC.printHeader();
@@ -84,7 +85,6 @@ struct AnalyticalFormula_cosmo : public AnalyticalFormula_base{
   ConsHydroState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
   {
     // Getting some info from the grafic header
-    double cosmo_ob = graficIC.ob;
     double cosmo_om = graficIC.hdr.om;
     double cosmo_H0 = graficIC.hdr.H0 * 1e3 / (1e6*PARSEC); // Hubble constant (s-1)
     double cosmo_rhoc = 3.* cosmo_H0 * cosmo_H0 / (8.*M_PI * NEWTON_G); // comoving critical density (kg/m3)

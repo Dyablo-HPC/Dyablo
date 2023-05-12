@@ -11,7 +11,7 @@
 #define SOLAR_MASS (1.989e30) //kg
 #define KPLANCK (6.62617e-34)   //J/s
 #define ELECTRONVOLT (1.602176565e-19) //J
-#define OMEGAB (0.9999) // 0.049 for PLANCK
+#define OMEGAB (1.0) // 0.049 for PLANCK
 #define YHE (0.24) // Helium Mass fraction
 #define yHE (YHE/(1.-YHE)/4.002) // Helium number fraction
 // ========================================================

@@ -35,7 +35,6 @@ class grafic{
  public:
 
   hdrparam hdr;   // the header
-  float ob = OMEGAB; // ugly fix for omegab not being present in the grafic header...
   supercomoving cosmounits;// supercomoving star units
 
   int32_t levelx,levely,levelz;

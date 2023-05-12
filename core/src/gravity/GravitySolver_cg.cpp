@@ -70,7 +70,7 @@ using CellIndex = typename ForeachCell::CellIndex;
 enum VarIndex_CG
 {
   ID, IGX, IGY, IGZ,
-  CG_IP, CG_IR, CG_PHI, IGPHI
+  CG_IP, CG_IR, CG_PHI, IGPHI, IDP
 };
 
 template< typename Array_t >
@@ -149,7 +149,7 @@ KOKKOS_INLINE_FUNCTION
 real_t b(const UserData::FieldAccessor& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t gravity_constant, ForeachCell::CellMetaData::pos_t size)
 {
   if (cosmo_run)
-    return -6.0*gravity_constant*(Uin.at(iCell_Uin, ID)/rho_mean-1.0)*size[IX]*size[IY]*size[IZ];
+    return -6.0*gravity_constant*((Uin.at(iCell_Uin, ID)+Uin.at(iCell_Uin, IDP))/rho_mean-1.0)*size[IX]*size[IY]*size[IZ];
   else
     return -gravity_constant*(Uin.at(iCell_Uin, ID)-rho_mean)*size[IX]*size[IY]*size[IZ];
 }
@@ -187,7 +187,7 @@ void GravitySolver_cg::update_gravity_field_aux( UserData& U, real_t t )
 
   real_t eps = pdata->CG_eps;
 
-  UserData::FieldAccessor Uin = U.getAccessor( {{"rho", ID}, {"gphi", IGPHI}} );
+  UserData::FieldAccessor Uin = U.getAccessor( {{"rho", ID}, {"gphi", IGPHI}, {"rho_g", IDP}} );
 
   ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
@@ -203,7 +203,7 @@ void GravitySolver_cg::update_gravity_field_aux( UserData& U, real_t t )
     KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_rhomean)
   {
     ForeachCell::CellMetaData::pos_t size = cells.getCellSize(iCell_CGdata);
-    real_t rhoi = Uin.at(iCell_CGdata, ID);
+    real_t rhoi = Uin.at(iCell_CGdata, ID) + Uin.at(iCell_CGdata, IDP) ;
     update_rhomean += rhoi*size[IX]*size[IY]*size[IZ];
   }, Kokkos::Sum<real_t>(rho_mean) );
   real_t Vtot = (xmax-xmin)*(ymax-ymin)*(zmax-zmin);

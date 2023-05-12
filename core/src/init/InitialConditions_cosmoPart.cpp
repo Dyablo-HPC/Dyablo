@@ -24,6 +24,7 @@ class InitialConditions_cosmoPart : public InitialConditions {
   const real_t smallr;
   const real_t smallc;
   const real_t smallp;
+  const real_t omegab;
   const std::string graficDir;
   grafic graficIC;
   int bx;
@@ -42,9 +43,9 @@ public:
     smallr(configMap.getValue<real_t>("hydro", "smallr", 1e-10)),
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
     smallp(smallc * smallc / gamma0),
+    omegab(configMap.getValue<real_t>("cosmology", "omegab", 1.0)),
     graficDir(configMap.getValue<std::string>("grafic", "inputDir", "data/IC/")),
     bx(configMap.getValue<int>("amr", "bx", 1.0))
-
   {
     if (ndim == 2)
       throw std::runtime_error(
@@ -56,7 +57,6 @@ public:
     std::string graficPath = graficDir + std::to_string(l);
     std::cout << "GRAFIC : reading initial Conditions from " + graficPath << std::endl;
     graficIC.readdata(graficPath);
-    graficIC.ob = OMEGAB; // ugly fix for the lack of omegab in grafic legacy format
 
     // Print grafic header
     graficIC.printHeader();
@@ -79,7 +79,7 @@ public:
     double rhoc = 3. * H0 * H0 / (8. * M_PI * NEWTON_G); // comoving critical density (kg/m3)
     double omegam  = graficIC.hdr.om;
     double omegav  = graficIC.hdr.ov;
-    double omegab  = graficIC.ob;
+    double omegab  = this->omegab;
     double astart  = graficIC.hdr.astart;
     double cosmo_z = 1. / astart - 1.;
     float dx      = graficIC.hdr.dx;

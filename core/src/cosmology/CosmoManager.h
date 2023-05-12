@@ -86,7 +86,7 @@ public:
       levelMin(configMap.getValue<int>("amr", "level_min", 5)),
       bx(configMap.getValue<int>("amr", "bx", 1.0)),
       graficDir(configMap.getValue<std::string>("grafic", "inputDir", "data/IC/")),
-
+      omega_b(configMap.getValue<real_t>("cosmology", "omegab", 1.0)),
       save_expansion_table(configMap.getValue<bool>("cosmology", "save_expansion_table", false)),
       lookup_size(configMap.getValue<size_t>("cosmology", "lookup_size", 1024)) {
 
@@ -96,7 +96,6 @@ public:
       graficIC.readHeader(graficPath + "/ic_deltab");
       a_start = graficIC.hdr.astart;
       H0 = graficIC.hdr.H0;
-      omega_b = graficIC.ob;
 
     computeFLM();
   }
@@ -159,6 +158,7 @@ public:
   int levelMin;
   int bx;
   const std::string graficDir;
+  real_t omega_b;
 
   bool save_expansion_table;
 
@@ -166,7 +166,6 @@ public:
   std::vector<real_t> lookup_a;
   std::vector<real_t> lookup_t;
   grafic graficIC;
-  real_t omega_b;
 };
 
 }

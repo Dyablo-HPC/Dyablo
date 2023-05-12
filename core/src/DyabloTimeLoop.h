@@ -399,15 +399,11 @@ public:
     {
       U.new_fields({"rho_g"});
       particle_update_density->update( U, dt );
-      
-      // Backup rho without projected particles
-      U.move_field("rho_bak", "rho");
-      U.move_field("rho", "rho_g");
 
       gravity_solver->update_gravity_field(U, m_t);
 
       // Restore rho before projection
-      U.move_field("rho", "rho_bak");
+      U.move_field("rho_bak", "rho_g");
     }
     
     // Move particles
