@@ -253,7 +253,9 @@ public:
     {
       std::cout << "Final " 
                 << (m_cosmo_run ? "expansion factor" : "time")
-                << " is " << (m_cosmo_run ? cosmo_manager->timeToExpansion(m_t) : m_t) << std::endl;
+                << " is " << (m_cosmo_run ? cosmo_manager->timeToExpansion(m_t) : m_t);
+      if(m_cosmo_run) std::cout << " z=" << 1/(cosmo_manager->timeToExpansion(m_t))-1;
+      std::cout << std::endl;
       timers.print();
 
       // Todo : count cell updates
