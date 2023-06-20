@@ -267,6 +267,10 @@ public:
     else
     {
       U.new_ParticleArray("particles",0);
+      U.new_ParticleAttribute("particles", "vx");
+      U.new_ParticleAttribute("particles", "vy");
+      U.new_ParticleAttribute("particles", "vz");
+      U.new_ParticleAttribute("particles", "mass");
     }
 
     U.distributeParticles("particles");
