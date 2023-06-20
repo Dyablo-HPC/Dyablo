@@ -264,6 +264,10 @@ public:
 
           });
     }
+    else
+    {
+      U.new_ParticleArray("particles",0);
+    }
 
     U.distributeParticles("particles");
   }
