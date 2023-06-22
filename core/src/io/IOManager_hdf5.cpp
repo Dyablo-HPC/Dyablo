@@ -573,7 +573,7 @@ R"xml(
     {
       if(  U.has_ParticleAttribute(particle_array, var_name) )
       {
-        hdf5_writer.collective_write( var_name, U.getParticleAttribute(particle_array, var_name).particle_data );
+        hdf5_writer.collective_write( var_name, Kokkos::subview( U.getParticleAttribute(particle_array, var_name).particle_data , Kokkos::ALL(), 1) );
       }
     }   
  }
