@@ -50,6 +50,36 @@ public:
 
     UserData::FieldAccessor Uin = U.getAccessor( ConsState::getFieldsInfo() );
 
+
+    real_t inv_dt2;
+    foreach_cell.reduce_cell( "compute_dt", U.getShape(),
+    KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell, real_t& inv_dt_update )
+    {
+      auto cell_size = cells.getCellSize(iCell);
+      real_t dx = cell_size[IX];
+      real_t dy = cell_size[IY];
+      real_t dz = cell_size[IZ];
+      
+      ConsState uLoc;
+      if (ndim == 2)
+        getConservativeState<2>(Uin, iCell, uLoc);
+      else
+        getConservativeState<3>(Uin, iCell, uLoc);
+      
+      PrimState qLoc = consToPrim<3>(uLoc, gamma0);
+      const real_t cs = sqrt(qLoc.p * gamma0 / qLoc.rho);
+
+      real_t vx = cs + sqrt(qLoc.u*qLoc.u);
+      real_t vy = cs + sqrt(qLoc.v*qLoc.v);
+      real_t vz = (ndim==2)? 0 : cs + sqrt(qLoc.w*qLoc.w);
+
+      inv_dt_update = FMAX( inv_dt_update, vx/dx);
+      inv_dt_update = FMAX( inv_dt_update, vy/dy);
+      inv_dt_update = FMAX( inv_dt_update, vz/dz);
+
+    }, Kokkos::Max<real_t>(inv_dt2) );
+
+    
     real_t inv_dt;
     const ForeachParticle::ParticleArray& Ppos = U.getParticleArray( "particles" );
     UserData::ParticleAccessor Pdata = U.getParticleAccessor( "particles", {{"vx", IVX},{"vy", IVY},{"vz", IVZ}} );
@@ -70,12 +100,13 @@ public:
       real_t vx = small_v + Pdata.at( iPart, IVX );
       real_t vy = small_v + Pdata.at( iPart, IVY );
       real_t vz = small_v + Pdata.at( iPart, IVZ );
-
-      inv_dt_update = FMAX( inv_dt_update, sqrt(vx*vx+vy*vy+vz*vz)/sqrt(dx*dx+dy*dy+dz*dz));
+      real_t v= sqrt(vx*vx+vy*vy+vz*vz);
+      real_t dmin=FMIN(FMIN(dx,dy),dz);
+      inv_dt_update = FMAX( inv_dt_update, v/dmin);
 
     }, Kokkos::Max<real_t>(inv_dt) );
 
-    real_t dt = cfl / inv_dt;
+    real_t dt = cfl / FMAX(inv_dt,inv_dt2);
     assert(dt>0);
     return dt;
   }
