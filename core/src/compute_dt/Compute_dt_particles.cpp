@@ -54,7 +54,7 @@ public:
     const ForeachParticle::ParticleArray& Ppos = U.getParticleArray( "particles" );
     UserData::ParticleAccessor Pdata = U.getParticleAccessor( "particles", {{"vx", IVX},{"vy", IVY},{"vz", IVZ}} );
 
-    constexpr real_t small_v = 1.0e-6;
+    constexpr real_t small_v = 1.0e-10;
     foreach_particle.reduce_particle( "compute_dt", Ppos,
     KOKKOS_LAMBDA( const ForeachParticle::ParticleIndex& iPart, real_t& inv_dt_update )
     {
@@ -71,7 +71,8 @@ public:
       real_t vy = small_v + Pdata.at( iPart, IVY );
       real_t vz = small_v + Pdata.at( iPart, IVZ );
 
-      inv_dt_update = FMAX( inv_dt_update, vx/dx + vy/dy + vz/dz );
+      inv_dt_update = FMAX( inv_dt_update, sqrt(vx*vx+vy*vy+vz*vz)/sqrt(dx*dx+dy*dy+dz*dz));
+
     }, Kokkos::Max<real_t>(inv_dt) );
 
     real_t dt = cfl / inv_dt;
