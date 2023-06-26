@@ -55,6 +55,7 @@ public:
     m_t( configMap.getValue<real_t>("run", "tStart", 0.0) ), 
     m_cosmo_run( configMap.getValue<bool>("cosmology", "active", false) ),
     m_levelMin(configMap.getValue<int>("amr","level_min", 5)),
+    bx(configMap.getValue<int>("amr", "bx", 1.0)),
     m_output_timeslice_count( m_t / m_output_timeslice),
     m_checkpoint_timeslice_count( m_t / m_checkpoint_timeslice ),
     m_communicator( GlobalMpiSession::get_comm_world() ),
@@ -83,6 +84,24 @@ public:
       m_gravity_type = configMap.getValue<GravityType>("gravity", "gravity_type", GRAVITY_NONE);
     }
     GravityType gravity_type = m_gravity_type;
+
+    if (m_cosmo_run) {
+
+      // Initialize cosmo stuff/module
+      cosmo_manager = std::make_unique<CosmoManager>(configMap);
+
+      // Adapt the timeslices/checkpoint slices to expansion factor
+      m_t = cosmo_manager->expansionToTime(cosmo_manager->a_start);
+      const real_t m_a = cosmo_manager->a_start;
+      m_output_expslice_count = m_a / m_output_expslice;
+      m_checkpoint_expslice_count = m_a / m_checkpoint_expslice;
+
+      // Mean mass for a raw cell
+      int l = int(log2(4*pow(2, m_levelMin)));
+      double mass0 = (cosmo_manager->omega_b/cosmo_manager->omega_m)/(1<<3*l);
+      double m = configMap.getValue<real_t>("cosmology", "mass0", mass0);
+      std::cout << "COSMO mass0=" << mass0 << " " << m << std::endl;
+    }
 
     std::string godunov_updater_id = configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock");
     this->has_mhd = godunov_updater_id.find("MHD") != std::string::npos;
@@ -140,22 +159,6 @@ public:
       m_foreach_cell,
       timers
     );
-
-    if (m_cosmo_run) {
-
-      // Initialize cosmo stuff/module
-      cosmo_manager = std::make_unique<CosmoManager>(configMap);
-
-      // Adapt the timeslices/checkpoint slices to expansion factor
-      m_t = cosmo_manager->expansionToTime(cosmo_manager->a_start);
-      const real_t m_a = cosmo_manager->a_start;
-      m_output_expslice_count = m_a / m_output_expslice;
-      m_checkpoint_expslice_count = m_a / m_checkpoint_expslice;
-
-      // Mean mass for a raw cell
-      double mass0 = (cosmo_manager->omega_b/cosmo_manager->omega_m)/(1<<3*m_levelMin);
-      configMap.getValue<real_t>("cosmo", "mass0", mass0);
-    }
 
     // Get initial conditions id
     std::string init_id = configMap.getValue<std::string>("hydro", "problem", "unknown");
@@ -350,8 +353,9 @@ public:
       real_t dt_cosmo = (m_cosmo_run ? cosmo_manager->compute_cosmo_dt(m_a) : std::numeric_limits<real_t>::max());
       dt_local = std::min(dt_local, dt_cosmo);
 
-      std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" 
-          << dt_cosmo << " aexp=" << cosmo_manager->timeToExpansion(m_t) << " z=" << 1/(cosmo_manager->timeToExpansion(m_t))-1  <<std::endl;
+      if (m_cosmo_run)
+        std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" 
+          << dt_cosmo << " aexp=" << cosmo_manager->timeToExpansion(m_t) << " z=" << 1/(cosmo_manager->timeToExpansion(m_t))-1 << std::endl;
 
       m_communicator.MPI_Allreduce(&dt_local, &dt, 1, MpiComm::MPI_Op_t::MIN);
 
@@ -516,6 +520,7 @@ private:
   // Cosmo runs
   bool m_cosmo_run; //! Are we doing a cosmo run ?
   int m_levelMin;
+  int bx;
 
   int m_output_timeslice_count; //! Number of timeslices already written
   int m_checkpoint_timeslice_count; //! Number of timeslices already written

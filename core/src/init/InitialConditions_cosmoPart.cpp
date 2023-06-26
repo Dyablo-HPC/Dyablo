@@ -20,7 +20,7 @@ class InitialConditions_cosmoPart : public InitialConditions {
 
   const int levelMin;
   int ndim;
-  real_t ymin, ymax, zmin, zmax, gamma0;
+  real_t xmin, xmax, ymin, ymax, zmin, zmax, gamma0;
   const real_t smallr;
   const real_t smallc;
   const real_t smallp;
@@ -35,6 +35,8 @@ public:
     data({foreach_cell,ForeachParticle(foreach_cell.get_amr_mesh(), configMap)}),
     levelMin(configMap.getValue<int>("amr", "level_min", 5)),
     ndim(configMap.getValue<int>("mesh", "ndim", 3)),
+    xmin(configMap.getValue<real_t>("mesh", "xmin", 0.0)),
+    xmax(configMap.getValue<real_t>("mesh", "xmax", 1.0)),
     ymin(configMap.getValue<real_t>("mesh", "ymin", 0.0)),
     ymax(configMap.getValue<real_t>("mesh", "ymax", 1.0)),
     zmin(configMap.getValue<real_t>("mesh", "zmin", 0.0)),
@@ -82,13 +84,20 @@ public:
     double omegab  = this->omegab;
     double astart  = graficIC.hdr.astart;
     double cosmo_z = 1. / astart - 1.;
-    float dx      = graficIC.hdr.dx;
+    float dx       = graficIC.hdr.dx;
     int nx = graficIC.hdr.nx;
     int ny = graficIC.hdr.ny;
     int nz = graficIC.hdr.nz;
     double vstar = graficIC.cosmounits.vstar;
     double pstar = graficIC.cosmounits.pstar;
+    real_t xmin = this->xmin;
+    real_t xmax = this->xmax;
+    real_t ymin = this->ymin;
+    real_t ymax = this->ymax;
+    real_t zmin = this->zmin;
+    real_t zmax = this->zmax;
     real_t smallp = this->smallp;
+
     CosmoView kdens = graficIC.kdens;
     CosmoView kvelx = graficIC.kvelx;
     CosmoView kvely = graficIC.kvely;
@@ -242,19 +251,21 @@ public:
             int iiz = (iPart / (nx * ny));
 
             double x = ((iix + 0.5) * dx + kvelx(iix, iiy, iiz) / vfact) / (nx * dx);
-            x += ((x < 0.) - (x > 1.)) * 1.;
+            x += ((x < xmin) - (x > xmax)) * 1.;
             P.pos(iPart, IX) = x;
+
             double y = ((iiy + 0.5) * dx + kvely(iix, iiy, iiz) / vfact) / (ny * dx);
-            y += ((y < 0.) - (y > 1.)) * 1.;
+            y += ((y < ymin) - (y > ymax)) * 1.;
             P.pos(iPart, IY) = y;
+
             double z =((iiz + 0.5) * dx + kvelz(iix, iiy, iiz) / vfact) / (nz * dx);
-            z += ((z < 0.) - (z > 1.)) * 1.;
+            z += ((z < zmin) - (z > zmax)) * 1.;
             P.pos(iPart, IZ) = z;
 
             Pdata.at(iPart, IVX) = kvelx(iix, iiy, iiz) * 1e3 * astart / vstar;
             Pdata.at(iPart, IVY) = kvely(iix, iiy, iiz) * 1e3 * astart / vstar;
             Pdata.at(iPart, IVZ) = kvelz(iix, iiy, iiz) * 1e3 * astart / vstar;
-            Pdata.at(iPart, IM) = (1-omegab/ omegam) / (nx * ny * nz);
+            Pdata.at(iPart, IM) = (1.0-omegab/ omegam) / (nx * ny * nz);
 
       //                   std::cout <<  P.pos(iPart, IX) << " " <<  P.pos(iPart, IY) << " "
       //       <<  P.pos(iPart, IZ) << " " << iiz << " " << iPart << " " <<
@@ -264,6 +275,16 @@ public:
 
           });
     }
+    else
+    {
+      U.new_ParticleArray("particles",0);
+      U.new_ParticleAttribute("particles", "vx");
+      U.new_ParticleAttribute("particles", "vy");
+      U.new_ParticleAttribute("particles", "vz");
+      U.new_ParticleAttribute("particles", "mass");
+
+    }
+
 
     U.distributeParticles("particles");
   }

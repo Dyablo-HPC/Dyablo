@@ -39,9 +39,10 @@ public:
     real_t mass_factor_max = this->mass_factor_max;
     real_t mass0 = this->mass0;
 
-    enum VarIndex_rho{ID};
+    enum VarIndex_rho{ID, IDP};
 
-    UserData::FieldAccessor Uin( U, {{"rho", ID}} );
+    auto Uin = U.getAccessor( {{"rho", ID}, {"rho_bak", IDP}} );
+
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
     uint32_t nbOcts = foreach_cell.get_amr_mesh().getNumOctants();
@@ -50,14 +51,13 @@ public:
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
         auto cell_size = cells.getCellSize(iCell);
-        real_t mass = Uin.at(iCell, ID)*cell_size[IX]*cell_size[IY]*cell_size[IZ];
-            
+        real_t mass = (Uin.at(iCell, ID) + Uin.at(iCell, IDP))*cell_size[IX]*cell_size[IY]*cell_size[IZ];
+           
            //if(mass>8*mass0)
-         // std::cout << Uin.at(iCell, ID) << " " << cell_size[IX] << " " << mass << " " << mass_factor_max << std::endl;
-
+         // std::cout << Uin.at(iCell, ID) << " " << Uin.at(iCell, IDP) << " " << cell_size[IX] << " " << mass << " " << mass_factor_max << std::endl;
+         
       Kokkos::atomic_fetch_max( &masses( iCell.getOct() ), mass );
     });
-
 
     AMRmesh& pmesh = foreach_cell.get_amr_mesh();
     int level_min = pmesh.get_level_min();
@@ -74,13 +74,15 @@ public:
 
       // -1 means coarsen
       //  0 means don't modify
-      // +1 means refine
-      
+      // +1 means refine      
       int criterion = 0;
       if (mass < mass_factor_min*mass0)
         criterion = -1;
       if (mass > mass_factor_max*mass0)
         criterion = 1;
+
+          //    std::cout << mass << " " << mass0 << " " << mass_factor_min 
+           //   << " " << mass_factor_max << " " << criterion << std::endl;
 
       // Don't coarsen/refine out of [level_min, level_max]
       if( level >= level_max && criterion==1 )
@@ -98,6 +100,18 @@ public:
         nb_markers ++;
       }
     }, nb_markers);
+
+
+    //double max=0;
+    //Kokkos::parallel_reduce( "toto", nbOcts, KOKKOS_LAMBDA( uint32_t i, double& max )
+    //{
+    //  real_t mass = masses(i);
+    //  if(mass>max)
+     //   max=mass;
+    //}, Kokkos::Max<double>(max));
+
+    //printf(" max=%f\n", max);
+
 
     auto markers_iOct_host = Kokkos::create_mirror_view(markers_iOct);
     auto markers_marker_host = Kokkos::create_mirror_view(markers_marker);
