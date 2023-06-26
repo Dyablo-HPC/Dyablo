@@ -356,7 +356,7 @@ public:
       int rank = m_communicator.MPI_Comm_rank();
       if( rank == 0 )
         {
-	  std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" 
+	     std::cout << "COSMO : iter=" << m_iter <<" t=" << m_t << " dtlocal=" << dt_local << " dtcosmo=" 
 		    << dt_cosmo << " aexp=" << cosmo_manager->timeToExpansion(m_t) << " z=" << 1/(cosmo_manager->timeToExpansion(m_t))-1  <<std::endl;
 	}
 
