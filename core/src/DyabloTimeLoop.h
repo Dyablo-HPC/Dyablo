@@ -98,9 +98,10 @@ public:
 
       // Mean mass for a raw cell
       int l = int(log2(4*pow(2, m_levelMin)));
-      double mass0 = (cosmo_manager->omega_b/cosmo_manager->omega_m)/(1<<3*l);
+      double mass0 = 1.0/(1<<3*l);  // 1/2^(3*l)
+      // Store mass0 in the configMap to access it from RefineCondition
       double m = configMap.getValue<real_t>("cosmology", "mass0", mass0);
-      std::cout << "COSMO mass0=" << mass0 << " " << m << std::endl;
+      std::cout << "COSMO mass0=" << mass0 << std::endl;
     }
 
     std::string godunov_updater_id = configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock");
