@@ -47,18 +47,17 @@ public:
 
     uint32_t nbOcts = foreach_cell.get_amr_mesh().getNumOctants();
     Kokkos::View<real_t*> masses("Oct_mass", nbOcts);
-    foreach_cell.foreach_cell( "RefineCondition_generic::mark_cells", Uin.getShape(),
-      KOKKOS_LAMBDA( const CellIndex& iCell )
+
+    foreach_cell.foreach_cell( "RefineCondition_generic::mark_cells", Uin.getShape(), KOKKOS_LAMBDA( const CellIndex& iCell )
     {
         auto cell_size = cells.getCellSize(iCell);
         real_t mass = (Uin.at(iCell, ID) + Uin.at(iCell, IDP))*cell_size[IX]*cell_size[IY]*cell_size[IZ];
            
-           //if(mass>8*mass0)
-         // std::cout << Uin.at(iCell, ID) << " " << Uin.at(iCell, IDP) << " " << cell_size[IX] << " " << mass << " " << mass_factor_max << std::endl;
-         
+         // printf("%d %f %f %f\n", iCell.getOct(), Uin.at(iCell, ID), Uin.at(iCell, IDP), mass );
+
       Kokkos::atomic_fetch_max( &masses( iCell.getOct() ), mass );
     });
-
+    
     AMRmesh& pmesh = foreach_cell.get_amr_mesh();
     int level_min = pmesh.get_level_min();
     int level_max = pmesh.get_level_max();
@@ -66,8 +65,8 @@ public:
     Kokkos::View<uint32_t*> markers_iOct("markers_iOct", nbOcts);
     Kokkos::View<int*> markers_marker("markers_marker", nbOcts);
     uint32_t nb_markers = 0;
-    Kokkos::parallel_scan( "MarkOctantsHydroFunctor::compress_markers", nbOcts,
-      KOKKOS_LAMBDA( uint32_t iOct, uint32_t& nb_markers, bool final )
+    Kokkos::parallel_scan( "MarkOctantsHydroFunctor::compress_markers", nbOcts, 
+      KOKKOS_LAMBDA( uint32_t iOct, uint32_t& nb_markers, bool final)
     {
       uint8_t level = lmesh.getLevel({iOct,false});
       real_t mass = masses(iOct);
@@ -100,18 +99,6 @@ public:
         nb_markers ++;
       }
     }, nb_markers);
-
-
-    //double max=0;
-    //Kokkos::parallel_reduce( "toto", nbOcts, KOKKOS_LAMBDA( uint32_t i, double& max )
-    //{
-    //  real_t mass = masses(i);
-    //  if(mass>max)
-     //   max=mass;
-    //}, Kokkos::Max<double>(max));
-
-    //printf(" max=%f\n", max);
-
 
     auto markers_iOct_host = Kokkos::create_mirror_view(markers_iOct);
     auto markers_marker_host = Kokkos::create_mirror_view(markers_marker);
