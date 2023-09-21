@@ -13,7 +13,7 @@ using PatchArray = ForeachCell::CellArray_patch;
 using CellIndex = ForeachCell::CellIndex;
 using FieldArray = UserData::FieldAccessor;
 
-enum VarIndex_gravity {IGX, IGY, IGZ};
+enum VarIndex_gravity {IGX, IGY, IGZ, IDR, IUR, IVR, IWR};
 
 /**
  * @brief Applies corrector step for gravity
@@ -76,6 +76,68 @@ void apply_gravity_correction( const FieldArray& Uin,
   Uout.at(iCell_Uin, State::Ie_tot) += (ekin_new - ekin_old);
 }
 
+ template<int ndim, typename State>
+ KOKKOS_INLINE_FUNCTION
+   void apply_rad_source( const FieldArray& Uin,
+                          const CellIndex& iCell_Uin,
+                          const FieldArray& Uout,
+                          real_t dt,
+                          real_t rho_crit,
+                          real_t krad
+ ){
+  
+   // Gaz density
+   real_t rho = Uout.at(iCell_Uin, State::Irho);
+
+   // Factor
+   real_t fact = std::exp(-krad*rho*dt);
+
+   if(rho>rho_crit){
+     Uout.at(iCell_Uin, State::IDR) = 1.0;
+     Uout.at(iCell_Uin, State::IUR) = 0.0;
+     Uout.at(iCell_Uin, State::IVR) = 0.0;
+     if (ndim == 3)
+       Uout.at(iCell_Uin, State::IWR) = 0.0;
+   }
+   else{
+      Uout.at(iCell_Uin, State::IDR) = Uout.at(iCell_Uin, State::IDR)*fact;
+      Uout.at(iCell_Uin, State::IUR) = Uout.at(iCell_Uin, State::IUR)*fact;
+      Uout.at(iCell_Uin, State::IVR) = Uout.at(iCell_Uin, State::IVR)*fact;
+     if (ndim == 3)
+       Uout.at(iCell_Uin, State::IWR) = Uout.at(iCell_Uin, State::IWR)*fact;
+   }
+}
+
+template<int ndim, typename State>
+KOKKOS_INLINE_FUNCTION
+  void apply_rad_source_bunny( const FieldArray& Uin,
+                               const CellIndex& iCell_Uin,
+                               const FieldArray& Uout, 
+			                         real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz
+){
+
+  real_t x1=0.25,y1=0.25,z1=0.5;
+  real_t r1=(x-x1)*(x-x1)+(y-y1)*(y-y1)+(z-z1)*(z-z1);
+  real_t x2=0.25,y2=0.75,z2=0.5;
+  real_t r2=(x-x2)*(x-x2)+(y-y2)*(y-y2)+(z-z2)*(z-z2);
+  
+  if(r1<(0.05*0.05)){
+    real_t rhoNew= 1.0;
+    Uout.at(iCell_Uin,IDR)=rhoNew;
+    Uout.at(iCell_Uin,IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
+    Uout.at(iCell_Uin,IVR)=rhoNew*0.1/SQRT(2.);//SQRT(2.0);
+    Uout.at(iCell_Uin,IWR)=0.;
+  }
+
+  if(r2<(0.05*0.05)){
+    real_t rhoNew= 1.0;
+    Uout.at(iCell_Uin,IDR)=rhoNew;
+    Uout.at(iCell_Uin,IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
+    Uout.at(iCell_Uin,IVR)=-rhoNew*0.1/SQRT(2.);//SQRT(2.0);
+    Uout.at(iCell_Uin,IWR)=0.;
+  }
+}
+
 }// namespace
 }// namespace dyablo
 
@@ -102,6 +164,10 @@ public:
     timers(timers),
     params(configMap),
     bc_manager(configMap),
+    has_rhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("RHD") != std::string::npos ),
+    rho_crit(configMap.getValue<real_t>("rad", "rho_crit", 0.3)),
+    krad(configMap.getValue<real_t>("rad", "krad", 1.0)),
+    rhd_type(configMap.getValue<RHDType>("rad", "rhd_type", REGULAR)),
     gravity_type(configMap.getValue<GravityType>("gravity", "gravity_type", GRAVITY_NONE)),
     well_balanced(configMap.getValue<bool>("hydro", "well_balanced", false))
   {
@@ -126,23 +192,25 @@ public:
    */
   void update( UserData& U, ScalarSimulationData& scalar_data) 
   {
-    real_t dt = scalar_data.get<real_t>("dt");
     uint32_t ndim = foreach_cell.getDim();
     if (ndim == 2)
-      update_aux<2>(U, dt);
+      update_aux<2>(U, scalar_data);
     else if (ndim == 3)
-      update_aux<3>(U, dt);  
+      update_aux<3>(U, scalar_data);  
     else
       DYABLO_ASSERT_HOST_RELEASE(false, "invalid ndim = " << ndim);
   }
 
   template< 
     int ndim >
-  void update_aux( UserData& U, real_t dt) 
+  void update_aux( UserData& U, ScalarSimulationData& scalar_data) 
   {
+
+    real_t dt = scalar_data.get<real_t>("dt");
 
     const RiemannParams& params = this->params; 
     const GravityType gravity_type = this->gravity_type;
+    const RHDType rhd_type = this->rhd_type;
 
     auto bc_manager = this->bc_manager;
 
@@ -150,6 +218,9 @@ public:
     bool gravity_use_field = gravity_type&GRAVITY_FIELD;
     [[maybe_unused]] bool gravity_use_scalar = gravity_type==GRAVITY_CST_SCALAR;
     real_t gx = this->gx, gy = this->gy, gz = this->gz;
+    bool has_rhd = this->has_rhd;
+    real_t rho_crit = this->rho_crit;
+    real_t krad = this->krad;
 
     GravityInfo ginfo {gx, gy, gz, 
                        has_gravity && gravity_use_scalar,
@@ -208,6 +279,8 @@ public:
       patch.foreach_cell( Uout.getShape(), CELL_LAMBDA(const CellIndex& iCell_Uout)
       {
         auto size = cellmetadata.getCellSize(iCell_Uout);
+        auto cen = cellmetadata.getCellCenter(iCell_Uout);
+
         ConsState u0{};
         getConservativeState<ndim>(Uin,  iCell_Uout, u0);
         setConservativeState<ndim>(Uout, iCell_Uout, u0);
@@ -220,6 +293,14 @@ public:
         // Applying correction step for gravity
         if (has_gravity && !ginfo.apply_gravity_in_step)
           apply_gravity_correction<ndim, ConsState>(Uin, Uin_g, iCell_Uout, dt, gravity_use_field, gx, gy, gz, Uout);
+
+        // Beams For Rhd
+        if(has_rhd){
+          if(rhd_type==BUNNY)
+            apply_rad_source_bunny<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], size[IX], size[IY], size[IZ]);
+          else
+            apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, dt, rho_crit, krad);
+        }
       });
     });
 
@@ -236,6 +317,9 @@ private:
   RiemannParams params;
 
   BoundaryConditions bc_manager;
+  bool has_rhd;
+  real_t rho_crit, krad;
+  RHDType rhd_type;
   GravityType gravity_type;
   real_t gx, gy, gz;
   bool well_balanced;
@@ -254,3 +338,8 @@ FACTORY_REGISTER( dyablo::HydroUpdateFactory,
 FACTORY_REGISTER( dyablo::HydroUpdateFactory, 
                   dyablo::HydroUpdate_euler<dyablo::GLMMHDState>, 
                   "GLMMHDUpdate_euler")
+
+FACTORY_REGISTER( dyablo::HydroUpdateFactory, 
+                  dyablo::HydroUpdate_euler<dyablo::RHDState>, 
+                  "RHDUpdate_euler")
+

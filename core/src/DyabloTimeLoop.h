@@ -306,7 +306,7 @@ public:
     std::string godunov_updater_id = configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock");
     this->has_mhd = godunov_updater_id.find("MHD") != std::string::npos;
     this->is_glm  = godunov_updater_id.find("GLM") != std::string::npos;
-    
+    this->has_rhd = godunov_updater_id.find("RHD") != std::string::npos;
 
     {
       int hydro_ghost_count;      
@@ -716,6 +716,8 @@ public:
         if (this->is_glm)
           U.new_fields({"psi_next"});
       }
+      if( this->has_rhd )
+        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
 
       godunov_updater->update( U, m_scalar_data );
 
@@ -738,6 +740,13 @@ public:
         U.move_field( "Bz", "Bz_next" );
         if (this->is_glm)
           U.move_field( "psi", "psi_next" );
+      }
+      if( this->has_rhd )
+      {
+        U.move_field( "e_rad", "e_rad_next" ); 
+        U.move_field( "fx_rad", "fx_rad_next" ); 
+        U.move_field( "fy_rad", "fy_rad_next" ); 
+        U.move_field( "fz_rad", "fz_rad_next" );
       }
     }
 
@@ -831,7 +840,7 @@ private:
   std::vector<std::unique_ptr<Compute_dt>> compute_dt;
   std::unique_ptr<RefineCondition> refine_condition;
   std::unique_ptr<HydroUpdate> godunov_updater;
-  bool has_mhd, is_glm; // TODO : remove this
+  bool has_mhd, is_glm, has_rhd; // TODO : remove this
   int ghost_count; // TODO : remove this
   std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density;
   std::unique_ptr<MapUserData> mapUserData;

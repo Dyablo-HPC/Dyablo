@@ -166,19 +166,23 @@ public:
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad"});
     fill_field( "ic_deltab", "rho" );
     fill_field( "ic_velbx", "rho_vx" );
     fill_field( "ic_velby", "rho_vy" );
     fill_field( "ic_velbz", "rho_vz" );
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR};
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
         {"e_tot", IE},
         {"rho_vx", IU},
         {"rho_vy", IV},
-        {"rho_vz", IW}
+        {"rho_vz", IW},
+        {"e_rad",  IDR},
+        {"fx_rad", IUR},
+        {"fy_rad", IVR},
+        {"fz_rad", IWR}
     });
 
     using namespace Units;
@@ -232,11 +236,19 @@ public:
       real_t p = fmax( cosmo_pressure/pstar * (astart * astart * astart * astart * astart), smallp );
       real_t e_tot = rho*u2/2.0 + p/(gamma0-1.0);
 
+      // Hydro
       Uinout.at( iCell, ID ) = rho;
       Uinout.at( iCell, IE ) = e_tot;
       Uinout.at( iCell, IU ) = rho_u;
       Uinout.at( iCell, IV ) = rho_v;
       Uinout.at( iCell, IW ) = rho_w;
+
+      // RHD
+      Uinout.at( iCell, IDR ) = 7e-3;
+      Uinout.at( iCell, IUR ) = 0.0;
+      Uinout.at( iCell, IVR ) = 0.0;
+      Uinout.at( iCell, IWR ) = 0.0;
+
     });
 
 

@@ -16,7 +16,8 @@ enum RiemannSolverType {
   RIEMANN_HLL,         /*!< HLL hydro and MHD Riemann solver */
   RIEMANN_HLLC,       /*!< HLLC hydro-only Riemann solver */
   RIEMANN_FIVE_WAVES, /*!< MHD only solver */
-  RIEMANN_HLLD        /*!< HLLD MHD-only Riemann solver */
+  RIEMANN_HLLD,        /*!< HLLD MHD-only Riemann solver */
+  RIEMANN_RHD     /*!< RHD only solver */
 };
 
 } // namespace dyablo
@@ -27,7 +28,8 @@ inline named_enum<dyablo::RiemannSolverType>::init_list named_enum<dyablo::Riema
   return{
     {dyablo::RiemannSolverType::RIEMANN_HLLC,       "hllc"},
     {dyablo::RiemannSolverType::RIEMANN_HLLD,       "hlld"},
-    {dyablo::RiemannSolverType::RIEMANN_FIVE_WAVES, "five_waves"}
+    {dyablo::RiemannSolverType::RIEMANN_FIVE_WAVES, "five_waves"},
+    {dyablo::RiemannSolverType::RIEMANN_RHD,  "M1"}
   };
 }
 
@@ -541,6 +543,196 @@ void riemann_hlld( const PrimMHDState&  qleft,
   flux = computeFlux(q, e_tot);
 }
 
+KOKKOS_INLINE_FUNCTION
+void riemann_rhd(const PrimRHDState& qleft, 
+                 const PrimRHDState& qright, 
+                 ConsRHDState& flux ,
+                 const RiemannParams& params,
+                 real_t &p_out
+                 ) 
+{
+
+// Hydro part copied from hllc
+  real_t gamma0 = params.gamma0;
+  real_t smallr = params.smallr;
+  real_t smallp = params.smallp;
+  real_t smallc = params.smallc;
+  
+  const real_t entho = ONE_F / (gamma0 - ONE_F);
+  
+  // Left variables
+  real_t rl = fmax(qleft.rho, smallr);
+  real_t pl = fmax(qleft.p, rl*smallp);
+  real_t ulh =      qleft.u;
+  real_t vlh =      qleft.v;
+  real_t wlh =      qleft.w;
+    
+  real_t ecinl = HALF_F*rl*(ulh*ulh+vlh*vlh+wlh*wlh);
+  real_t etotl = pl*entho+ecinl;
+  real_t ptotl = pl;
+
+  // Right variables
+  real_t rr = fmax(qright.rho, smallr);
+  real_t pr = fmax(qright.p, rr*smallp);
+  real_t urh =      qright.u;
+  real_t vrh =      qright.v;
+  real_t wrh =      qright.w;
+
+  real_t ecinr = HALF_F*rr*(urh*urh+vrh*vrh+wrh*wrh);
+  real_t etotr = pr*entho+ecinr;
+  real_t ptotr = pr;
+    
+  // Find the largest eigenvalues in the normal direction to the interface
+  real_t cfastl = SQRT(fmax(gamma0*pl/rl,smallc*smallc));
+  real_t cfastr = SQRT(fmax(gamma0*pr/rr,smallc*smallc));
+
+  // Compute HLL wave speed
+  real_t SL = fmin(ulh,urh) - fmax(cfastl,cfastr);
+  real_t SR = fmax(ulh,urh) + fmax(cfastl,cfastr);
+
+  // Compute lagrangian sound speed
+  real_t rcl = rl*(ulh-SL);
+  real_t rcr = rr*(SR-urh);
+    
+  // Compute acoustic star state
+  real_t ustar    = (rcr*urh   +rcl*ulh   +  (ptotl-ptotr))/(rcr+rcl);
+  real_t ptotstar = (rcr*ptotl+rcl*ptotr+rcl*rcr*(ulh-urh))/(rcr+rcl);
+
+  // Left star region variables
+  real_t rstarl    = rl*(SL-ulh)/(SL-ustar);
+  real_t etotstarl = ((SL-ulh)*etotl-ptotl*ulh+ptotstar*ustar)/(SL-ustar);
+    
+  // Right star region variables
+  real_t rstarr    = rr*(SR-urh)/(SR-ustar);
+  real_t etotstarr = ((SR-urh)*etotr-ptotr*urh+ptotstar*ustar)/(SR-ustar);
+    
+  // Sample the solution at x/t=0
+  real_t ro, uo, ptoto, etoto;
+  if (SL > ZERO_F) {
+    ro=rl;
+    uo=ulh;
+    ptoto=ptotl;
+    etoto=etotl;
+    p_out=pl;
+  } else if (ustar > ZERO_F) {
+    ro=rstarl;
+    uo=ustar;
+    ptoto=ptotstar;
+    etoto=etotstarl;
+    p_out=ptotstar;
+  } else if (SR > ZERO_F) {
+    ro=rstarr;
+    uo=ustar;
+    ptoto=ptotstar;
+    etoto=etotstarr;
+    p_out=ptotstar;
+  } else {
+    ro=rr;
+    uo=urh;
+    ptoto=ptotr;
+    etoto=etotr;
+    p_out=pr;
+  }
+
+  // RHD part
+
+  // Maximum wave speed
+  real_t cmax = 1e-1;
+
+  // Conservative variables
+  ConsRHDState uleft, uright;
+
+  real_t dl = FMAX(qleft.e_rad,smallr);
+  real_t ul = qleft.fx_rad;
+  real_t vl = qleft.fy_rad;
+  real_t wl = qleft.fz_rad;
+
+  real_t dr = FMAX(qright.e_rad,smallr);
+  real_t ur = qright.fx_rad;
+  real_t vr = qright.fy_rad;
+  real_t wr = qright.fz_rad;
+
+  // Mass density
+  uleft.e_rad = dl;//qleft .e_rad;
+  uright.e_rad = dr;//qright.e_rad;
+
+  // Normal momentum
+  uleft.fx_rad = ul;//qleft .fx_rad;
+  uright.fx_rad = ur;//qright.fx_rad;
+
+  // Transverse momentum
+  uleft.fy_rad = vl;//qleft .fy_rad;
+  uright.fy_rad = vr;//qright.fy_rad;
+
+  uleft.fz_rad = wl;//qleft .fz_rad;
+  uright.fz_rad = wr;//qright.fz_rad;
+
+  //===============================
+  // Compute left and right fluxes
+  //===============================
+  ConsRHDState fleft, fright;
+  // photon number density
+  fleft.e_rad = uleft.fx_rad;
+  fright.e_rad = uright.fx_rad;
+
+
+  auto Eddington = [&](real_t fx, real_t fy, real_t fz, real_t ee, real_t c, int i, int j) {
+		    real_t c2e = ee * c * c; // 2 flop
+		    real_t ff = 0.;
+		    real_t arg, chi, res = 0.;
+		    real_t n[3];
+		    n[0] = 0.;
+		    n[1] = 0.;
+		    n[2] = 0.;
+		    if(ee > 0)
+		    {
+          ff = SQRT(fx * fx + fy * fy + fz * fz); // 6 flop
+          
+          if(ff > 0)
+            {
+              n[0] = fx / ff;
+              n[1] = fy / ff;
+              n[2] = fz / ff;
+            }
+            ff = ff / (c * ee); // 2flop
+		    }
+		    arg = FMAX(4. - 3.*ff * ff, 0.); // 4 flop
+		    chi = FMAX((3. + 4.*ff * ff) / (5. + 2.*SQRT(arg)),1./3.); // 7 flops
+		    if(i == j) res = (1. - chi) / 2.*c2e; // 1 flops on average
+		    arg = (3.*chi - 1.) / 2.*c2e;
+		    res += arg * n[i] * n[j];
+		    return res;
+		  };
+  
+  // Normal momentum
+  fleft.fx_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,0,0);
+  fright.fx_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,0,0);
+
+  // Transverse momentum
+  fleft.fy_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,1,0);
+  fright.fy_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,1,0);
+
+  fleft.fz_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,2,0);
+  fright.fz_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,2,0);
+
+  //==============================
+  // Compute Lax-Friedrich fluxes
+  //==============================
+  flux = HALF_F * ( fleft + fright - cmax*(uright - uleft) );
+
+  // Compute the Godunov hydro flux
+  flux.rho   = ro*uo;
+  flux.rho_u = ro*uo*uo+ptoto;
+  flux.e_tot = (etoto+ptoto)*uo;
+  if (flux.rho > ZERO_F) {
+    flux.rho_v = flux.rho*qleft.v;
+    flux.rho_w = flux.rho*qleft.w;
+  } else {
+    flux.rho_v = flux.rho*qright.v;
+    flux.rho_w = flux.rho*qright.w;
+  }
+}
+
 
 /**
  * Wrapper function calling the actual riemann solver.
@@ -626,6 +818,23 @@ ConsMHDState riemann_hydro( const PrimMHDState& qleft,
   return flux;
 
 } // riemann_hydro
+
+/**
+ * Another Wrapper function calling the actual riemann solver.
+ */
+KOKKOS_INLINE_FUNCTION
+ConsRHDState riemann_hydro( const PrimRHDState& qleft,
+                            const PrimRHDState& qright,
+                            const RiemannParams& params,
+                            real_t &p_out,
+                            real_t dt)
+{
+  ConsRHDState flux{};
+  riemann_rhd(qleft, qright, flux, params, p_out);
+  return flux;
+
+} // riemann_hydro
+
 
 /**
  * @brief Riemann scheme with GLM correction for div.B

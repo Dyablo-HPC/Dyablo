@@ -26,6 +26,7 @@ inline bool dyablo::HydroUpdateFactory::init()
   DECLARE_REGISTERED(dyablo::HydroUpdate_hancock<dyablo::HydroState>);
   DECLARE_REGISTERED(dyablo::HydroUpdate_hancock<dyablo::MHDState>);
   DECLARE_REGISTERED(dyablo::HydroUpdate_euler<dyablo::HydroState>);
+  DECLARE_REGISTERED(dyablo::HydroUpdate_euler<dyablo::RHDState>);
   DECLARE_REGISTERED(dyablo::HydroUpdate_euler<dyablo::MHDState>);
   DECLARE_REGISTERED(dyablo::HydroUpdate_euler<dyablo::GLMMHDState>);
   DECLARE_REGISTERED(dyablo::HydroUpdate_RK2<dyablo::HydroState>);

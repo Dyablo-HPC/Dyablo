@@ -43,6 +43,7 @@ enum GravityType {
   GRAVITY_CST_FIELD  = GRAVITY_CONSTANT | GRAVITY_FIELD
 };
 
+
 template<>
 inline named_enum<GravityType>::init_list named_enum<GravityType>::names()
 {
@@ -79,5 +80,21 @@ inline named_enum<DiffusivityMode>::init_list named_enum<DiffusivityMode>::names
   return {
     {DiffusivityMode::DM_CONSTANT, "constant"},
     {DiffusivityMode::DM_ANALYTICAL, "analytical"},
+  };
+}
+
+enum RHDType {
+  REGULAR,
+  BUNNY,
+  ONESOURCE
+};
+
+template<>
+inline named_enum<RHDType>::init_list named_enum<RHDType>::names() 
+{
+  return {
+    {RHDType::REGULAR, "regular"},
+    {RHDType::BUNNY, "bunny"},
+    {RHDType::ONESOURCE, "onesource"}
   };
 }
