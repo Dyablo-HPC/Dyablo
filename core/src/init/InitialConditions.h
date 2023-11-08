@@ -13,6 +13,7 @@ class InitialConditions_restart;
 
 // Hydrodynamics
 class AnalyticalFormula_blast;
+class AnalyticalFormula_RHD_blast;
 class AnalyticalFormula_implode;
 class AnalyticalFormula_riemann2d;
 class AnalyticalFormula_KelvinHelmholtz;
@@ -56,6 +57,8 @@ bool dyablo::InitialConditionsFactory::init()
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_blast> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_MHD_rotor> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_sod> );
+
+  DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_RHD_blast> );
 
   DECLARE_REGISTERED( dyablo::InitialConditions_grafic_fields );
 

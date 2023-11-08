@@ -15,9 +15,11 @@ public:
                         Timers& timers )
   : foreach_cell(foreach_cell),
     gamma0( configMap.getValue<real_t>("hydro","gamma0", 1.4) ),
+    clight( configMap.getValue<real_t>("rad", "clight", 0.1) ),
     smallr( configMap.getValue<real_t>("hydro","smallr", 1e-10) ),
     smallc( configMap.getValue<real_t>("hydro","smallc", 1e-10) ),
-    has_mhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("MHD") != std::string::npos )
+    has_mhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("MHD") != std::string::npos ),
+    has_rhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("RHD") != std::string::npos )
   {
     real_t default_cfl = 0.5;
     if (configMap.hasValue("hydro", "cfl")) {
@@ -32,6 +34,8 @@ public:
     real_t dt_local;
     if( has_mhd )
       dt_local = compute_dt_aux<MHDState>(U);
+    else if (has_rhd)
+      dt_local = compute_dt_aux<RHDState>(U);
     else
       dt_local = compute_dt_aux<HydroState>(U);
 
@@ -52,6 +56,8 @@ public:
 
     int ndim = foreach_cell.getDim();
     real_t gamma0 = this->gamma0;
+    bool has_rhd = this->has_rhd;
+    real_t clight = this->clight;
 
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
@@ -108,6 +114,10 @@ public:
         }
      }
 
+     if (has_rhd) {
+	      inv_dt_update = FMAX( inv_dt_update, clight/dx+ clight/dy + clight/dz );
+      }
+
     }, Kokkos::Max<real_t>(inv_dt) );
 
     real_t dt = cfl / inv_dt;
@@ -119,8 +129,9 @@ private:
   ForeachCell& foreach_cell;
 
   real_t cfl;
-  real_t gamma0, smallr, smallc;  
+  real_t gamma0, clight, smallr, smallc;  
   bool has_mhd;
+  bool has_rhd;
 };
 
 

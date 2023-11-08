@@ -17,7 +17,8 @@ enum RiemannSolverType {
   RIEMANN_LLF,    /*!< LLF Local Lax-Friedrich */
   RIEMANN_HLL,    /*!< HLL hydro and MHD Riemann solver */
   RIEMANN_HLLC,   /*!< HLLC hydro-only Riemann solver */
-  RIEMANN_MHD     /*!< MHD only solver */
+  RIEMANN_MHD,     /*!< MHD only solver */
+  RIEMANN_RHD     /*!< RHD only solver */
   //RIEMANN_HLLD    /*!< HLLD MHD-only Riemann solver */
 };
 
@@ -31,7 +32,8 @@ inline named_enum<dyablo::RiemannSolverType>::init_list named_enum<dyablo::Riema
     {dyablo::RiemannSolverType::RIEMANN_LLF, "llf"},
     {dyablo::RiemannSolverType::RIEMANN_HLL, "hll"},
     {dyablo::RiemannSolverType::RIEMANN_HLLC, "hllc"},
-    {dyablo::RiemannSolverType::RIEMANN_MHD,  "five_waves"}
+    {dyablo::RiemannSolverType::RIEMANN_MHD,  "five_waves"},
+    {dyablo::RiemannSolverType::RIEMANN_RHD,  "M1"}
   };
 }
 
@@ -166,6 +168,103 @@ void riemann_hllc(const PrimHydroState& qleft,
 } // riemann_hllc
 
 KOKKOS_INLINE_FUNCTION
+void riemann_rhd(const PrimRHDState& qleft, 
+                 const PrimRHDState& qright, 
+                 const RiemannParams& params,
+                 ConsRHDState& flux) 
+ {
+
+  // Maximum wave speed
+  real_t cmax = 1e-1;
+
+  // Conservative variables
+  ConsRHDState uleft, uright;
+  real_t smallr = params.smallr;
+  
+  real_t dl = FMAX(qleft.e_rad,smallr);
+  real_t ul = qleft.fx_rad;
+  real_t vl = qleft.fy_rad;
+  real_t wl = qleft.fz_rad;
+
+  real_t dr = FMAX(qright.e_rad,smallr);
+  real_t ur = qright.fx_rad;
+  real_t vr = qright.fy_rad;
+  real_t wr = qright.fz_rad;
+
+  // mass density
+  uleft.e_rad = dl;//qleft .e_rad;
+  uright.e_rad = dr;//qright.e_rad;
+
+  // normal momentum
+  uleft.fx_rad = ul;//qleft .fx_rad;
+  uright.fx_rad = ur;//qright.fx_rad;
+
+  // transverse momentum
+  uleft.fy_rad = vl;//qleft .fy_rad;
+  uright.fy_rad = vr;//qright.fy_rad;
+
+  uleft.fz_rad = wl;//qleft .fz_rad;
+  uright.fz_rad = wr;//qright.fz_rad;
+
+  //===============================
+  // Compute left and right fluxes
+  //===============================
+  ConsRHDState fleft, fright;
+  // Photon number density
+  fleft.e_rad = uleft.fx_rad;
+  fright.e_rad = uright.fx_rad;
+
+  auto Eddington= [&](real_t fx, real_t fy, real_t fz, real_t ee, real_t c, int i, int j) {
+		    real_t c2e = ee * c * c; // 2 flop
+		    real_t ff = 0.;
+		    real_t arg, chi, res = 0.;
+		    real_t n[3];
+		    n[0] = 0.;
+		    n[1] = 0.;
+		    n[2] = 0.;
+
+		    if(ee > 0) {
+          ff = SQRT(fx * fx + fy * fy + fz * fz); // 6 flop
+          
+          if(ff > 0) {
+              n[0] = fx / ff;
+              n[1] = fy / ff;
+              n[2] = fz / ff;
+          }
+          ff = ff / (c * ee); // 2flop
+		    }
+		    arg = FMAX(4. - 3.*ff * ff, 0.); // 4 flop
+		    chi = FMAX((3. + 4.*ff * ff) / (5. + 2.*SQRT(arg)),1./3.); // 7 flops
+		    if(i == j) res = (1. - chi) / 2.*c2e; // 1 flops on average
+		    arg = (3.*chi - 1.) / 2.*c2e;
+		    res += arg * n[i] * n[j];
+		    return res;
+		  };
+  
+  // Normal momentum
+  fleft.fx_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,0,0);
+  fright.fx_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,0,0);
+
+  // Transverse momentum
+  fleft.fy_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,1,0);
+  fright.fy_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,1,0);
+
+  fleft.fz_rad = Eddington(uleft.fx_rad,uleft.fy_rad,uleft.fz_rad,uleft.e_rad,cmax,2,0);
+  fright.fz_rad= Eddington(uright.fx_rad,uright.fy_rad,uright.fz_rad,uright.e_rad,cmax,2,0);
+
+  //==============================
+  // Compute Lax-Friedrich fluxes
+  //==============================
+  flux= HALF_F * ( fleft + fright - cmax*(uright - uleft) );
+  flux.rho   = 0.;
+  flux.rho_u = 0.;
+  flux.rho_v = 0.;
+  flux.rho_w = 0.;
+  flux.e_tot = 0.; // hydro freeze
+}
+
+
+KOKKOS_INLINE_FUNCTION
 void riemann_mhd(const PrimMHDState& qleft, 
                  const PrimMHDState& qright, 
                        ConsMHDState& flux, 
@@ -298,6 +397,21 @@ ConsMHDState riemann_hydro( const PrimMHDState& qleft,
   return flux;
 
 } // riemann_hydro
+
+/**
+ * Another Wrapper function calling the actual riemann solver.
+ */
+KOKKOS_INLINE_FUNCTION
+ConsRHDState riemann_hydro( const PrimRHDState& qleft,
+                            const PrimRHDState& qright,
+                            const RiemannParams& params)
+{
+  ConsRHDState flux{};
+  riemann_rhd(qleft, qright, params, flux);
+  return flux;
+
+} // riemann_hydro
+
 
 } // namespace dyablo
 
