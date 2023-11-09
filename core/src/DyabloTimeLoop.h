@@ -301,7 +301,6 @@ public:
     this->has_mhd = godunov_updater_id.find("MHD") != std::string::npos;
     this->is_glm  = godunov_updater_id.find("GLM") != std::string::npos;
     this->has_rhd = godunov_updater_id.find("RHD") != std::string::npos;
-    printf("%d", this->has_rhd);
 
     this->godunov_updater = HydroUpdateFactory::make_instance( godunov_updater_id,
       configMap,
