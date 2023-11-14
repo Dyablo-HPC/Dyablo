@@ -254,14 +254,13 @@ public:
       
         // Applying correction step for gravity
         if (has_gravity && !ginfo.apply_gravity_in_step)
-          apply_gravity_correction<ndim, ConsHydroState>(Uin, Uin_g, iCell_Uout, dt, gravity_use_field, gx, gy, gz, Uout);
+          apply_gravity_correction<ndim, ConsState>(Uin, Uin_g, iCell_Uout, dt, gravity_use_field, gx, gy, gz, Uout);
 
         // Beams For Rhd
         if(has_rhd){
           auto cen = cellmetadata.getCellCenter(iCell_Uout);
           apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, cen[IX], cen[IY], cen[IZ], size [IX], size[IY], size[IZ], Uout);
         }
-
       });
     });
 

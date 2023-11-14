@@ -1,10 +1,14 @@
 #include "InitialConditions_analytical.h"
 
 #include "AnalyticalFormula_tools.h"
+#include "states/State_forward.h"
 
 namespace dyablo{
 
+template <typename State>
 struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
+    using PrimState = typename State::PrimState;
+    using ConsState = typename State::ConsState;
 
      // Blast problem parameters
     const int ndim;
@@ -62,7 +66,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
     }
 
     KOKKOS_INLINE_FUNCTION
-    ConsRHDState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
+    ConsState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
     {
         // Quadrant size
         real_t qsx = 1.0 / this->blast_nx;
@@ -82,7 +86,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
         real_t r2 = (x-qcx)*(x-qcx) + (y-qcy)*(y-qcy);
         if( this->ndim == 3 ) r2 += (z-qcz)*(z-qcz);
         
-        ConsRHDState res{};
+        ConsState res{};
         res.e_rad = 7e-3; // dummy value
         res.fx_rad = 0.0;
         res.fy_rad = 0.0;
@@ -104,5 +108,5 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 } // namespace dyablo
 
 FACTORY_REGISTER(dyablo::InitialConditionsFactory, 
-                 dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_RHD_blast>, 
+                 dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_RHD_blast<dyablo::RHDState>>, 
                  "RHD_blast");
