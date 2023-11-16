@@ -79,33 +79,19 @@ template<int ndim, typename State>
 KOKKOS_INLINE_FUNCTION
   void apply_rad_source( const FieldArray& Uin,
                          const CellIndex& iCell_Uin,
-			                   real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz,
-                         const FieldArray& Uout ){
+                         const FieldArray& Uout,
+                         real_t rho_crit ){
   
-  
-  real_t x1=0.25,y1=0.25,z1=0.5;
-  real_t r1=(x-x1)*(x-x1)+(y-y1)*(y-y1)+(z-z1)*(z-z1);
-  real_t x2=0.25,y2=0.75,z2=0.5;
-  real_t r2=(x-x2)*(x-x2)+(y-y2)*(y-y2)+(z-z2)*(z-z2);
-  //real_t rhoOld = Uin.at(iCell_Uin, ID);
-  //printf("%e %e %e %e %e\n",x,y,z,r1,r2);
-  
-  if(r1<(0.05*0.05)){
-    real_t rhoNew= 1.0;
-    //printf("IN R1 %e %e %e\n",x,y,z);
-    Uout.at(iCell_Uin, State::IDR)=rhoNew;
-    Uout.at(iCell_Uin, State::IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
-    Uout.at(iCell_Uin, State::IVR)=rhoNew*0.1/SQRT(2.);//SQRT(2.0);
-    Uout.at(iCell_Uin, State::IWR)=0.;
+  real_t rho = Uout.at(iCell_Uin, State::Irho);
+  if(rho>rho_crit){
+    real_t rhoNew = 1.0;
+    Uout.at(iCell_Uin, State::IDR) = rhoNew;
+    Uout.at(iCell_Uin, State::IUR) = 0.0;
+    Uout.at(iCell_Uin, State::IVR) = 0.0;
+    Uout.at(iCell_Uin, State::IWR) = 0.0;
   }
+  
 
-  if(r2<(0.05*0.05)){
-    real_t rhoNew= 1.0;
-    Uout.at(iCell_Uin, State::IDR)=rhoNew;
-    Uout.at(iCell_Uin, State::IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
-    Uout.at(iCell_Uin, State::IVR)=-rhoNew*0.1/SQRT(2.);//SQRT(2.0);
-    Uout.at(iCell_Uin, State::IWR)=0.;
-  }
 }
 }// namespace
 }// namespace dyablo
@@ -135,6 +121,7 @@ public:
     params(configMap),
     bc_manager(configMap),
     has_rhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("RHD") != std::string::npos ),
+    rho_crit(configMap.getValue<real_t>("rad", "rho_crit", 0.3)),
     gravity_type(configMap.getValue<GravityType>("gravity", "gravity_type", GRAVITY_NONE)),
     well_balanced(configMap.getValue<bool>("hydro", "well_balanced", false))
   {
@@ -184,6 +171,7 @@ public:
     [[maybe_unused]] bool gravity_use_scalar = gravity_type==GRAVITY_CST_SCALAR;
     real_t gx = this->gx, gy = this->gy, gz = this->gz;
     bool has_rhd = this->has_rhd;
+    real_t rho_crit = this->rho_crit;
 
     GravityInfo ginfo {gx, gy, gz, 
                        has_gravity && gravity_use_scalar,
@@ -258,8 +246,7 @@ public:
 
         // Beams For Rhd
         if(has_rhd){
-          auto cen = cellmetadata.getCellCenter(iCell_Uout);
-          apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, cen[IX], cen[IY], cen[IZ], size [IX], size[IY], size[IZ], Uout);
+          apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, rho_crit);
         }
       });
     });
@@ -278,6 +265,7 @@ private:
 
   BoundaryConditions bc_manager;
   bool has_rhd;
+  real_t rho_crit;
   GravityType gravity_type;
   real_t gx, gy, gz;
   bool well_balanced;
