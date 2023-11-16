@@ -546,17 +546,102 @@ void riemann_hlld( const PrimMHDState&  qleft,
 KOKKOS_INLINE_FUNCTION
 void riemann_rhd(const PrimRHDState& qleft, 
                  const PrimRHDState& qright, 
+                 ConsRHDState& flux ,
                  const RiemannParams& params,
-                 ConsRHDState& flux ) 
+                 real_t &p_out
+                 ) 
 {
+
+// Hydro part copied from hllc
+  real_t gamma0 = params.gamma0;
+  real_t smallr = params.smallr;
+  real_t smallp = params.smallp;
+  real_t smallc = params.smallc;
+  
+  const real_t entho = ONE_F / (gamma0 - ONE_F);
+  
+  // Left variables
+  real_t rl = fmax(qleft.rho, smallr);
+  real_t pl = fmax(qleft.p, rl*smallp);
+  real_t ulh =      qleft.u;
+  real_t vlh =      qleft.v;
+  real_t wlh =      qleft.w;
+    
+  real_t ecinl = HALF_F*rl*(ulh*ulh+vlh*vlh+wlh*wlh);
+  real_t etotl = pl*entho+ecinl;
+  real_t ptotl = pl;
+
+  // Right variables
+  real_t rr = fmax(qright.rho, smallr);
+  real_t pr = fmax(qright.p, rr*smallp);
+  real_t urh =      qright.u;
+  real_t vrh =      qright.v;
+  real_t wrh =      qright.w;
+
+  real_t ecinr = HALF_F*rr*(urh*urh+vrh*vrh+wrh*wrh);
+  real_t etotr = pr*entho+ecinr;
+  real_t ptotr = pr;
+    
+  // Find the largest eigenvalues in the normal direction to the interface
+  real_t cfastl = SQRT(fmax(gamma0*pl/rl,smallc*smallc));
+  real_t cfastr = SQRT(fmax(gamma0*pr/rr,smallc*smallc));
+
+  // Compute HLL wave speed
+  real_t SL = fmin(ulh,urh) - fmax(cfastl,cfastr);
+  real_t SR = fmax(ulh,urh) + fmax(cfastl,cfastr);
+
+  // Compute lagrangian sound speed
+  real_t rcl = rl*(ulh-SL);
+  real_t rcr = rr*(SR-urh);
+    
+  // Compute acoustic star state
+  real_t ustar    = (rcr*urh   +rcl*ulh   +  (ptotl-ptotr))/(rcr+rcl);
+  real_t ptotstar = (rcr*ptotl+rcl*ptotr+rcl*rcr*(ulh-urh))/(rcr+rcl);
+
+  // Left star region variables
+  real_t rstarl    = rl*(SL-ulh)/(SL-ustar);
+  real_t etotstarl = ((SL-ulh)*etotl-ptotl*ulh+ptotstar*ustar)/(SL-ustar);
+    
+  // Right star region variables
+  real_t rstarr    = rr*(SR-urh)/(SR-ustar);
+  real_t etotstarr = ((SR-urh)*etotr-ptotr*urh+ptotstar*ustar)/(SR-ustar);
+    
+  // Sample the solution at x/t=0
+  real_t ro, uo, ptoto, etoto;
+  if (SL > ZERO_F) {
+    ro=rl;
+    uo=ulh;
+    ptoto=ptotl;
+    etoto=etotl;
+    p_out=pl;
+  } else if (ustar > ZERO_F) {
+    ro=rstarl;
+    uo=ustar;
+    ptoto=ptotstar;
+    etoto=etotstarl;
+    p_out=ptotstar;
+  } else if (SR > ZERO_F) {
+    ro=rstarr;
+    uo=ustar;
+    ptoto=ptotstar;
+    etoto=etotstarr;
+    p_out=ptotstar;
+  } else {
+    ro=rr;
+    uo=urh;
+    ptoto=ptotr;
+    etoto=etotr;
+    p_out=pr;
+  }
+
+  // RHD part
 
   // Maximum wave speed
   real_t cmax = 1e-1;
 
   // Conservative variables
   ConsRHDState uleft, uright;
-  real_t smallr = params.smallr;
-  
+
   real_t dl = FMAX(qleft.e_rad,smallr);
   real_t ul = qleft.fx_rad;
   real_t vl = qleft.fy_rad;
@@ -633,12 +718,19 @@ void riemann_rhd(const PrimRHDState& qleft,
   //==============================
   // Compute Lax-Friedrich fluxes
   //==============================
-  flux= HALF_F * ( fleft + fright - cmax*(uright - uleft) );
-  flux.rho   = 0.;
-  flux.rho_u = 0.;
-  flux.rho_v = 0.;
-  flux.rho_w = 0.;
-  flux.e_tot = 0.; // hydro freeze
+  flux = HALF_F * ( fleft + fright - cmax*(uright - uleft) );
+
+  // Compute the Godunov hydro flux
+  flux.rho   = ro*uo;
+  flux.rho_u = ro*uo*uo+ptoto;
+  flux.e_tot = (etoto+ptoto)*uo;
+  if (flux.rho > ZERO_F) {
+    flux.rho_v = flux.rho*qleft.v;
+    flux.rho_w = flux.rho*qleft.w;
+  } else {
+    flux.rho_v = flux.rho*qright.v;
+    flux.rho_w = flux.rho*qright.w;
+  }
 }
 
 
@@ -738,7 +830,7 @@ ConsRHDState riemann_hydro( const PrimRHDState& qleft,
                             real_t dt)
 {
   ConsRHDState flux{};
-  riemann_rhd(qleft, qright, params, flux);
+  riemann_rhd(qleft, qright, flux, params, p_out);
   return flux;
 
 } // riemann_hydro
