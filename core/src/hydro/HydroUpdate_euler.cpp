@@ -113,7 +113,7 @@ KOKKOS_INLINE_FUNCTION
   void apply_rad_source_bunny( const FieldArray& Uin,
                                const CellIndex& iCell_Uin,
                                const FieldArray& Uout, 
-			                         real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz
+			                         real_t x, real_t y, real_t z
 ){
 
   real_t x1=0.25,y1=0.25,z1=0.5;
@@ -123,18 +123,42 @@ KOKKOS_INLINE_FUNCTION
   
   if(r1<(0.05*0.05)){
     real_t rhoNew= 1.0;
-    Uout.at(iCell_Uin,IDR)=rhoNew;
-    Uout.at(iCell_Uin,IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
-    Uout.at(iCell_Uin,IVR)=rhoNew*0.1/SQRT(2.);//SQRT(2.0);
-    Uout.at(iCell_Uin,IWR)=0.;
+    Uout.at(iCell_Uin,State::IDR)=rhoNew;
+    Uout.at(iCell_Uin,State::IUR)=rhoNew*0.1/SQRT(2.);
+    Uout.at(iCell_Uin,State::IVR)=rhoNew*0.1/SQRT(2.);
+    if (ndim == 3)
+      Uout.at(iCell_Uin,State::IWR)=0.;
   }
 
   if(r2<(0.05*0.05)){
     real_t rhoNew= 1.0;
-    Uout.at(iCell_Uin,IDR)=rhoNew;
-    Uout.at(iCell_Uin,IUR)=rhoNew*0.1/SQRT(2.);///SQRT(2.0);
-    Uout.at(iCell_Uin,IVR)=-rhoNew*0.1/SQRT(2.);//SQRT(2.0);
-    Uout.at(iCell_Uin,IWR)=0.;
+    Uout.at(iCell_Uin,State::IDR)=rhoNew;
+    Uout.at(iCell_Uin,State::IUR)=rhoNew*0.1/SQRT(2.);
+    Uout.at(iCell_Uin,State::IVR)=-rhoNew*0.1/SQRT(2.);
+    if (ndim == 3)
+      Uout.at(iCell_Uin,State::IWR)=0.;
+  }
+}
+
+
+template<int ndim, typename State>
+KOKKOS_INLINE_FUNCTION
+  void apply_rad_source_single( const FieldArray& Uin,
+                               const CellIndex& iCell_Uin,
+                               const FieldArray& Uout, 
+			                         real_t x, real_t y, real_t z
+){
+
+  real_t x1=0.5,y1=0.5,z1=0.5;
+  real_t r1=(x-x1)*(x-x1)+(y-y1)*(y-y1)+(z-z1)*(z-z1);
+  
+  if(r1<(0.05*0.05)){
+    real_t rhoNew = 1.0;
+    Uout.at(iCell_Uin, State::IDR) = rhoNew;
+    Uout.at(iCell_Uin, State::IUR) = 0.0;
+    Uout.at(iCell_Uin, State::IVR) = 0.0;
+    if (ndim == 3)
+      Uout.at(iCell_Uin, State::IWR) = 0.0;
   }
 }
 
@@ -279,7 +303,6 @@ public:
       patch.foreach_cell( Uout.getShape(), CELL_LAMBDA(const CellIndex& iCell_Uout)
       {
         auto size = cellmetadata.getCellSize(iCell_Uout);
-        auto cen = cellmetadata.getCellCenter(iCell_Uout);
 
         ConsState u0{};
         getConservativeState<ndim>(Uin,  iCell_Uout, u0);
@@ -296,8 +319,13 @@ public:
 
         // Beams For Rhd
         if(has_rhd){
+
+          auto cen = cellmetadata.getCellCenter(iCell_Uout);
+
           if(rhd_type==BUNNY)
-            apply_rad_source_bunny<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], size[IX], size[IY], size[IZ]);
+            apply_rad_source_bunny<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
+          else if(rhd_type==ONESOURCE)
+            apply_rad_source_single<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
           else
             apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, dt, rho_crit, krad);
         }
