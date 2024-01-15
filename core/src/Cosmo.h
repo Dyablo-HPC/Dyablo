@@ -90,6 +90,7 @@ private:
 public:
   CosmoManager(ConfigMap &configMap)
     : cosmo_run(configMap.getValue<bool>("cosmology", "active", false)),
+      cosmo_proxy(configMap.getValue<bool>("run", "cosmo_proxy", false)),
       omega_m(configMap.getValue<real_t>("cosmology",  "omega_m", 0.3)),
       omega_v(configMap.getValue<real_t>("cosmology",  "omega_v", 0.7)),
       a_start(configMap.getValue<real_t>("cosmology",  "aStart",  1.0e-2)),
@@ -153,6 +154,7 @@ public:
 
   // Members
   bool cosmo_run;          //!< Is the current run a cosmo run
+  bool cosmo_proxy;         // for runs that use the same parameters as a cosmo run
   real_t omega_m, omega_v; //!< Energy budget
   real_t a_start, a_end;   //!< Expansion factor at the start and at the end of the simulation
   real_t da;               //!< By how much do we need to multiplpy a for the next step

@@ -2,6 +2,7 @@
 
 #include "AnalyticalFormula_tools.h"
 #include "states/State_forward.h"
+#include "utils/units/Units.h"
 
 namespace dyablo{
 
@@ -12,38 +13,18 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 
      // Blast problem parameters
     const int ndim;
-    const real_t blast_radius;
-    const real_t blast_center_x;
-    const real_t blast_center_y;
-    const real_t blast_center_z;
-    const real_t blast_density_in;
-    const real_t blast_density_out;
-    const real_t blast_pressure_in;
-    const real_t blast_pressure_out;
-    const int blast_nx;
-    const int blast_ny;
-    const int blast_nz;
     const real_t error_max;
     const real_t xmin, xmax;
     const real_t ymin, ymax;
     const real_t zmin, zmax;    
     const real_t gamma0, smallr, smallc, smallp;
+    const real_t clight_fraction;
+    const int levelMin, bx;
+    RHDType rhd_type;
+    real_t rhostar, pstar; 
     
     AnalyticalFormula_RHD_blast( ConfigMap& configMap ) :
         ndim( configMap.getValue<int>("mesh", "ndim", 3) ),
-        // Length are scaled by quadrant width (0.5,0.5,0.5 is center of quadrant when blast_n* != 1)
-        blast_radius ( configMap.getValue<real_t>("blast","radius", 0.1) ),
-        blast_center_x ( configMap.getValue<real_t>("blast","center_x", 0.5) ),
-        blast_center_y ( configMap.getValue<real_t>("blast","center_y", 0.5) ),
-        blast_center_z ( configMap.getValue<real_t>("blast","center_z", 0.5) ),
-        blast_density_in ( configMap.getValue<real_t>("blast","density_in", 1.0) ),
-        blast_density_out ( configMap.getValue<real_t>("blast","density_out", 1.0) ),
-        blast_pressure_in ( configMap.getValue<real_t>("blast","pressure_in", 10.0) ),
-        blast_pressure_out ( configMap.getValue<real_t>("blast","pressure_out", 0.1) ),
-        // Number of quadrants in each direction
-        blast_nx ( configMap.getValue<int>("blast", "blast_nx", 1) ),
-        blast_ny ( configMap.getValue<int>("blast", "blast_ny", 1) ),
-        blast_nz ( configMap.getValue<int>("blast", "blast_nz", 1) ),  
         error_max(configMap.getValue<real_t>("amr", "error_max", 0.8)),      
         xmin( configMap.getValue<real_t>("mesh", "xmin", 0.0) ), xmax( configMap.getValue<real_t>("mesh", "xmax", 1.0) ),
         ymin( configMap.getValue<real_t>("mesh", "ymin", 0.0) ), ymax( configMap.getValue<real_t>("mesh", "ymax", 1.0) ),
@@ -51,8 +32,37 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
         gamma0 ( configMap.getValue<real_t>("hydro","gamma0", 1.4) ),
         smallr ( configMap.getValue<real_t>("hydro","smallr", 1e-10) ),
         smallc ( configMap.getValue<real_t>("hydro","smallc", 1e-10) ),
-        smallp ( smallc*smallc / gamma0 )
-    {}
+        smallp ( smallc*smallc / gamma0 ),
+        clight_fraction(configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1)),
+        levelMin(configMap.getValue<real_t>("amr", "level_min", 6)),
+        bx(configMap.getValue<real_t>("amr", "bx", 4)),
+        rhd_type(configMap.getValue<RHDType>("rad", "rhd_type", CHEM))
+
+    {
+
+        using namespace Units;
+
+        real_t omegam = 0.0;
+        real_t rstar = 6.6 * (Kilo * parsec) ; // box size in m 
+        real_t dx = rstar/ (pow(2, levelMin) * bx); // Cell size (m)
+        real_t tstar = 1.0 * Mega * 365.0*24.0*3600.0; // sec
+        real_t vstar = rstar/tstar; //m/s
+        rhostar = 1e3 * PROTON_MASS; // 1000 atomes/m3
+        pstar = rhostar * vstar * vstar;
+        real_t ctilde = clight_fraction * SPEEDOFLIGHT / vstar;
+
+        configMap.getValue<real_t>( "cosmology", "omegam", omegam );
+        configMap.getValue<real_t>( "cosmology", "dx", dx );
+        configMap.getValue<real_t>( "cosmology", "vstar", vstar );
+        configMap.getValue<real_t>( "cosmology", "rhostar", rhostar );
+        configMap.getValue<real_t>( "cosmology", "tstar", tstar );
+        configMap.getValue<real_t>( "cosmology", "astart", 1.0 );
+
+        if(rhd_type==CHEM)
+            configMap.getValue<real_t>( "cosmology", "ctilde", ctilde);
+        else
+            configMap.getValue<real_t>( "cosmology", "ctilde", 0.1);
+    }
 
     KOKKOS_INLINE_FUNCTION
     bool need_refine( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
@@ -67,41 +77,65 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 
     KOKKOS_INLINE_FUNCTION
     ConsState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
-    {
-        // Quadrant size
-        real_t qsx = 1.0 / this->blast_nx;
-        real_t qsy = 1.0 / this->blast_ny;
-        real_t qsz = (this->ndim == 3 ? 1.0 / this->blast_nz : 1.0);
-        real_t qs = FMIN(qsx, FMIN( qsy, qsz ) );
-        real_t radius = this->blast_radius*qs;
-        // Quadrant logical position
-        int qix = (int)(x / qsx);
-        int qiy = (int)(y / qsy);
-        int qiz = (int)(z / qsz);
-        // Quadrant physical center
-        real_t qcx = (qix+0.5)*qsx;
-        real_t qcy = (qiy+0.5)*qsy;
-        real_t qcz = (qiz+0.5)*qsz;
+    {        
+        using namespace Units;
 
-        real_t r2 = (x-qcx)*(x-qcx) + (y-qcy)*(y-qcy);
-        if( this->ndim == 3 ) r2 += (z-qcz)*(z-qcz);
-        
         ConsState res{};
-        res.e_rad = 7e-3; // dummy value
-        res.fx_rad = 0.0;
-        res.fy_rad = 0.0;
-        res.fz_rad = 0.0;
 
-        if (r2 < radius*radius) {
-            res.rho = blast_density_in;
-            res.e_tot = blast_pressure_in/(gamma0-1.0);;
-        } else {
-            res.rho = blast_density_out;
-            res.e_tot = blast_pressure_out/(gamma0-1.0);
+        if(rhd_type==BUNNY){
+
+            // Quadrant size
+            real_t qsx = 1.0;
+            real_t qsy = 1.0;
+            real_t qsz = 1.0;
+            real_t qs = FMIN(qsx, FMIN( qsy, qsz ) );
+            real_t radius = 0.05*qs;
+            // Quadrant logical position
+            int qix = (int)(x / qsx);
+            int qiy = (int)(y / qsy);
+            int qiz = (int)(z / qsz);
+            // Quadrant physical center
+            real_t qcx = (qix+0.5)*qsx;
+            real_t qcy = (qiy+0.5)*qsy;
+            real_t qcz = (qiz+0.5)*qsz;
+
+            real_t r2 = (x-qcx)*(x-qcx) + (y-qcy)*(y-qcy);
+            if( this->ndim == 3 ) r2 += (z-qcz)*(z-qcz);
+            
+            res.e_rad = 7e-3; // dummy value
+            res.fx_rad = 0.0;
+            res.fy_rad = 0.0;
+            res.fz_rad = 0.0;
+
+            if (r2 < radius*radius) {
+                res.rho = 13.0;
+                res.e_tot = 17.0/(gamma0-1.0);
+            } else {
+                res.rho = 13.0;
+                res.e_tot = 17.0/(gamma0-1.0);
+            }
         }
 
+        // Stromgren
+        else{
 
+            res.e_rad = 0.0;  //1e-18; // dummy value
+            res.fx_rad = 0.0;
+            res.fy_rad = 0.0;
+            res.fz_rad = 0.0;
+            res.rho_u = 0.0;
+            res.rho_v = 0.0;
+            res.rho_w = 0.0;
+            res.rho = 1e3 * PROTON_MASS / rhostar;
+
+            real_t temp = 1e4 * Kelvin;
+            real_t p_0 = (gamma0 - 1.0) * 1.5 * 1e3 * KBOLTZ * temp / pstar;
+            res.e_tot = p_0/(gamma0-1.0);
+            res.xe = 1.2e-3;
+        }
+        
         return res;
+
     } 
 };
 

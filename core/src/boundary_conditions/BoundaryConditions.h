@@ -82,28 +82,44 @@ public:
 
     // X dir
     if (offset[IX] > 0) {
-      if (bc_min[IX] == BC_REFLECTING)
+      if (bc_min[IX] == BC_REFLECTING){
         res.rho_u = -ref.rho_u;
+         if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+            res.fx_rad = -ref.fx_rad;
+         }
+      }
       else if (bc_min[IX] == BC_USER)
         res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IX);
     }
     else if (offset[IX] < 0) {
-      if (bc_max[IX] == BC_REFLECTING)
+      if (bc_max[IX] == BC_REFLECTING){
         res.rho_u = -ref.rho_u;
+        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+          res.fx_rad = -ref.fx_rad;
+         }
+      }
       else if (bc_max[IX] == BC_USER)
         res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IX);
     }
 
     // Y dir
     if (offset[IY] > 0) {
-      if (bc_min[IY] == BC_REFLECTING)
+      if (bc_min[IY] == BC_REFLECTING){
         res.rho_v = -ref.rho_v;
+        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+          res.fy_rad = -ref.fy_rad;
+         }
+      }
       else if (bc_min[IY] == BC_USER)
         res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IY);
     }
     else if (offset[IY] < 0) {
-      if (bc_max[IY] == BC_REFLECTING)
+      if (bc_max[IY] == BC_REFLECTING){
         res.rho_v = -ref.rho_v;
+        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+          res.fy_rad = -ref.fy_rad;
+         }
+    }
       else if (bc_max[IY] == BC_USER)
         res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IY);
     }
@@ -111,14 +127,22 @@ public:
     // Z dir
     if (ndim == 3) {
       if (offset[IZ] > 0) {
-        if (bc_min[IZ] == BC_REFLECTING)
+        if (bc_min[IZ] == BC_REFLECTING){
           res.rho_w = -ref.rho_w;
+          if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+            res.fz_rad = -ref.fz_rad;
+          }
+        }
         else if (bc_min[IZ] == BC_USER)
           res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IZ);
       }
       else if (offset[IZ] < 0) {
-        if (bc_max[IZ] == BC_REFLECTING)
+        if (bc_max[IZ] == BC_REFLECTING){
           res.rho_w = -ref.rho_w;
+          if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+            res.fz_rad = -ref.fz_rad;
+          }
+        }
         else if (bc_max[IZ] == BC_USER)
           res = getUserdefBoundaryValue<ndim, State>(Uin, iCell_boundary, metadata, offset, IZ);
       } 

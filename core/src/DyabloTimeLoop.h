@@ -276,10 +276,17 @@ public:
   
     this->cosmo_manager = std::make_unique<CosmoManager>( configMap );
     real_t t0_default = 0;
-    if( cosmo_manager->cosmo_run )
+    if(cosmo_manager->cosmo_run || cosmo_manager->cosmo_proxy)
     {
       t0_default = cosmo_manager->expansionToTime( cosmo_manager->a_start );
       m_scalar_data.set("aexp", cosmo_manager->a_start);
+      m_scalar_data.set("tstar", configMap.getValue<real_t>("cosmology", "tstar", 1.5e18));
+      m_scalar_data.set("vstar", configMap.getValue<real_t>("cosmology", "vstar", 1e5));
+      m_scalar_data.set("rhostar", configMap.getValue<real_t>("cosmology", "rhostar", 2.8e-27));
+      m_scalar_data.set("omegam", configMap.getValue<real_t>("cosmology", "omegam", 0.302));
+      m_scalar_data.set("dx", configMap.getValue<real_t>("cosmology", "dx", 1.0));
+      m_scalar_data.set("clight_fraction", configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1));
+      m_scalar_data.set("ctilde", configMap.getValue<real_t>("cosmology", "ctilde", 0.1));
     }
 
     this->m_scalar_data.set("iter", m_iter_start);
@@ -321,6 +328,8 @@ public:
     }
     
 
+    if( this->has_rhd )
+      m_rhd_type = configMap.getValue<RHDType>("rad", "rhd_type", CHEM);
 
     this->godunov_updater = HydroUpdateFactory::make_instance( godunov_updater_id,
       configMap,
@@ -594,12 +603,21 @@ public:
       timers.get("checkpoint").stop();
     }
 
-    if( cosmo_manager->cosmo_run )
+    if( cosmo_manager->cosmo_run || cosmo_manager->cosmo_proxy)
     {
+      real_t aexpOld = m_scalar_data.get<real_t>("aexp");
+      real_t cOld = m_scalar_data.get<real_t>("ctilde");
+
       real_t time = m_scalar_data.get<real_t>("time");
-      real_t aexp = cosmo_manager->timeToExpansion(time);
+      real_t aexp = cosmo_manager->cosmo_proxy ? 1.0 : cosmo_manager->timeToExpansion(time);
       m_scalar_data.set("aexp", aexp);
       m_scalar_data.set("z", 1.0/(aexp)-1.0);
+
+      if(this->m_rhd_type==BUNNY)
+          m_scalar_data.set("ctilde", 0.1);
+      else
+        m_scalar_data.set("ctilde", cOld*aexp/aexpOld);
+
     }
 
     // Compute new dt
@@ -717,7 +735,7 @@ public:
           U.new_fields({"psi_next"});
       }
       if( this->has_rhd )
-        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
+        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next"});
 
       godunov_updater->update( U, m_scalar_data );
 
@@ -747,6 +765,7 @@ public:
         U.move_field( "fx_rad", "fx_rad_next" ); 
         U.move_field( "fy_rad", "fy_rad_next" ); 
         U.move_field( "fz_rad", "fz_rad_next" );
+        U.move_field( "xe", "xe_next" );
       }
     }
 
@@ -823,7 +842,8 @@ private:
   bool m_enable_checkpoint; //! Enable checkpoint output and output at least at beginning and end of simulation
   
   GravityType m_gravity_type;
-  
+  RHDType m_rhd_type;
+
   int m_iter_start; //! First iteration (for restart)
 
   ScalarSimulationData m_scalar_data;  

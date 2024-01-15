@@ -96,6 +96,7 @@ struct RiemannParams
 
   bool three_waves;
   real_t ch, cr;
+  real_t ctilde;
 };  
 
 /** 
@@ -637,17 +638,17 @@ void riemann_rhd(const PrimRHDState& qleft,
   // RHD part
 
   // Maximum wave speed
-  real_t cmax = 1e-1;
+  real_t cmax = params.ctilde;
 
   // Conservative variables
   ConsRHDState uleft, uright;
 
-  real_t dl = FMAX(qleft.e_rad,smallr);
+  real_t dl = qleft.e_rad;
   real_t ul = qleft.fx_rad;
   real_t vl = qleft.fy_rad;
   real_t wl = qleft.fz_rad;
 
-  real_t dr = FMAX(qright.e_rad,smallr);
+  real_t dr = qright.e_rad;
   real_t ur = qright.fx_rad;
   real_t vr = qright.fy_rad;
   real_t wr = qright.fz_rad;
@@ -727,9 +728,11 @@ void riemann_rhd(const PrimRHDState& qleft,
   if (flux.rho > ZERO_F) {
     flux.rho_v = flux.rho*qleft.v;
     flux.rho_w = flux.rho*qleft.w;
+    flux.xe    = flux.rho*qleft.xe; // xe is treated as a passive scalar
   } else {
     flux.rho_v = flux.rho*qright.v;
     flux.rho_w = flux.rho*qright.w;
+    flux.xe    = flux.rho*qright.xe; // xe is treated as a passive scalar
   }
 }
 
