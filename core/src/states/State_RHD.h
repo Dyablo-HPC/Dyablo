@@ -21,7 +21,8 @@ struct ConsRHDState {
     IDR, 
     IUR,
     IVR,
-    IWR
+    IWR,
+    IXE
   };  
 
   static std::vector<UserData::FieldAccessor::FieldInfo> getFieldsInfo()
@@ -34,7 +35,8 @@ struct ConsRHDState {
               {"e_rad",  VarIndex::IDR},
               {"fx_rad", VarIndex::IUR},
               {"fy_rad", VarIndex::IVR},
-              {"fz_rad", VarIndex::IWR}
+              {"fz_rad", VarIndex::IWR},
+              {"xe", VarIndex::IXE}
     };
   }
 
@@ -49,7 +51,8 @@ struct ConsRHDState {
       VarIndex::IDR, 
       VarIndex::IUR, 
       VarIndex::IVR,
-      VarIndex::IWR
+      VarIndex::IWR,
+      VarIndex::IXE
     } );
   }
 
@@ -62,9 +65,10 @@ struct ConsRHDState {
   real_t fx_rad = 0;
   real_t fy_rad = 0;
   real_t fz_rad = 0;
+  real_t xe=0;
 };
 
-DECLARE_STATE_TYPE( ConsRHDState, 9 );
+DECLARE_STATE_TYPE( ConsRHDState, 10 );
 DECLARE_STATE_GET( ConsRHDState, 0, rho );
 DECLARE_STATE_GET( ConsRHDState, 1, e_tot );
 DECLARE_STATE_GET( ConsRHDState, 2, rho_u );
@@ -74,6 +78,7 @@ DECLARE_STATE_GET( ConsRHDState, 5, e_rad );
 DECLARE_STATE_GET( ConsRHDState, 6, fx_rad );
 DECLARE_STATE_GET( ConsRHDState, 7, fy_rad );
 DECLARE_STATE_GET( ConsRHDState, 8, fz_rad );
+DECLARE_STATE_GET( ConsRHDState, 9, xe );
 
 /**
  * @brief Structure holding primitive magneto-hydrodynamics variables
@@ -91,7 +96,8 @@ enum VarIndex : dyablo::VarIndex
     IDR, 
     IUR,
     IVR,
-    IWR
+    IWR,
+    IXE
   }; 
 
   static std::vector<UserData::FieldAccessor::FieldInfo> getFieldsInfo()
@@ -104,7 +110,8 @@ enum VarIndex : dyablo::VarIndex
               {"e_rad", VarIndex::IDR},
               {"fx_rad", VarIndex::IUR},
               {"fy_rad", VarIndex::IVR},
-              {"fz_rad", VarIndex::IWR}
+              {"fz_rad", VarIndex::IWR},
+              {"xe", VarIndex::IXE}
     };
   }
 
@@ -119,7 +126,8 @@ enum VarIndex : dyablo::VarIndex
       VarIndex::IDR, 
       VarIndex::IUR, 
       VarIndex::IVR,
-      VarIndex::IWR
+      VarIndex::IWR,
+      VarIndex::IXE
     } );
   }
 
@@ -133,9 +141,10 @@ enum VarIndex : dyablo::VarIndex
   real_t fx_rad = 0;
   real_t fy_rad = 0;
   real_t fz_rad = 0;
+  real_t xe =0;
 };
 
-DECLARE_STATE_TYPE( PrimRHDState, 9 );
+DECLARE_STATE_TYPE( PrimRHDState, 10 );
 DECLARE_STATE_GET( PrimRHDState, 0, rho );
 DECLARE_STATE_GET( PrimRHDState, 1, p );
 DECLARE_STATE_GET( PrimRHDState, 2, u );
@@ -145,6 +154,8 @@ DECLARE_STATE_GET( PrimRHDState, 5, e_rad );
 DECLARE_STATE_GET( PrimRHDState, 6, fx_rad );
 DECLARE_STATE_GET( PrimRHDState, 7, fy_rad );
 DECLARE_STATE_GET( PrimRHDState, 8, fz_rad );
+DECLARE_STATE_GET( PrimRHDState, 9, xe );
+
 
 
 
@@ -155,7 +166,7 @@ DECLARE_STATE_GET( PrimRHDState, 8, fz_rad );
 struct RHDState {
   using PrimState = PrimRHDState;
   using ConsState = ConsRHDState;
-  static constexpr size_t N = 9;
+  static constexpr size_t N = 10;
 };
 
 /**
@@ -185,6 +196,8 @@ void getConservativeState( const Array_t& U, const CellIndex& iCell, ConsRHDStat
   res.fx_rad = U.at(iCell, ConsRHDState::VarIndex::IUR);
   res.fy_rad = U.at(iCell, ConsRHDState::VarIndex::IVR);
   res.fz_rad = (ndim == 3 ? U.at(iCell, ConsRHDState::VarIndex::IWR) : 0.0);
+
+  res.xe = U.at(iCell, ConsRHDState::VarIndex::IXE);
 }
 
 /**
@@ -214,6 +227,7 @@ void getPrimitiveState( const Array_t& U, const CellIndex& iCell, PrimRHDState &
   res.fx_rad  = U.at(iCell, PrimRHDState::VarIndex::IUR);
   res.fy_rad  = U.at(iCell, PrimRHDState::VarIndex::IVR);
   res.fz_rad  = (ndim == 3 ? U.at(iCell, PrimRHDState::VarIndex::IWR) : 0.0);
+  res.xe = U.at(iCell, PrimRHDState::VarIndex::IXE);
 }
 
 /**
@@ -242,6 +256,8 @@ void setPrimitiveState( const Array_t& U, const CellIndex& iCell, PrimRHDState u
     U.at(iCell, PrimRHDState::VarIndex::Iw) = u.w;
     U.at(iCell, PrimRHDState::VarIndex::IWR) = u.fz_rad;
   }
+
+   U.at(iCell, PrimRHDState::VarIndex::IXE) = u.xe;
 }
 
 /**
@@ -270,6 +286,9 @@ void setConservativeState( const Array_t& U, const CellIndex& iCell, ConsRHDStat
     U.at(iCell, ConsRHDState::VarIndex::Irho_vz) = u.rho_w;
     U.at(iCell, ConsRHDState::VarIndex::IWR) = u.fz_rad;
   }
+
+  U.at(iCell, ConsRHDState::VarIndex::IXE) = u.xe;
+
 }
 
 /**
@@ -297,7 +316,9 @@ PrimRHDState consToPrim(const ConsRHDState &U, real_t gamma0) {
           U.e_rad,
           U.fx_rad,
           U.fy_rad,
-          (ndim == 3 ? U.fz_rad : 0.0)};
+          (ndim == 3 ? U.fz_rad : 0.0),
+          U.xe
+          };
 }
 
 /**
@@ -322,10 +343,12 @@ ConsRHDState primToCons(const PrimRHDState &Q, real_t gamma0) {
           Q.rho*Q.u, 
           Q.rho*Q.v, 
           (ndim ==3 ? Q.rho*Q.w : 0.0),
-	  Q.e_rad,
+	        Q.e_rad,
           Q.fx_rad,
           Q.fy_rad,
-          (ndim == 3 ? Q.fz_rad : 0.0)};
+          (ndim == 3 ? Q.fz_rad : 0.0),
+          Q.xe
+          };
 }
 
 /**
@@ -344,9 +367,9 @@ PrimRHDState swapComponents(const PrimRHDState &q, ComponentIndex3D comp) {
     case IX:
       return q;
     case IY:
-      return PrimRHDState{q.rho, q.p, q.v, q.u, q.w, q.e_rad,q.fy_rad, q.fx_rad, q.fz_rad};
+      return PrimRHDState{q.rho, q.p, q.v, q.u, q.w, q.e_rad,q.fy_rad, q.fx_rad, q.fz_rad, q.xe};
     case IZ:
-      return PrimRHDState{q.rho, q.p, q.w, q.v, q.u, q.e_rad,q.fz_rad, q.fy_rad, q.fx_rad};
+      return PrimRHDState{q.rho, q.p, q.w, q.v, q.u, q.e_rad,q.fz_rad, q.fy_rad, q.fx_rad, q.xe};
     default:
       assert(false);
       return PrimRHDState{};
@@ -369,9 +392,9 @@ ConsRHDState swapComponents(const ConsRHDState &u, ComponentIndex3D comp) {
     case IX:
       return u;
     case IY:
-      return ConsRHDState{u.rho, u.e_tot, u.rho_v, u.rho_u, u.rho_w, u.e_rad,u.fy_rad, u.fx_rad, u.fz_rad};
+      return ConsRHDState{u.rho, u.e_tot, u.rho_v, u.rho_u, u.rho_w, u.e_rad,u.fy_rad, u.fx_rad, u.fz_rad, u.xe};
     case IZ:
-      return ConsRHDState{u.rho, u.e_tot, u.rho_w, u.rho_v, u.rho_u, u.e_rad,u.fz_rad, u.fy_rad, u.fx_rad};
+      return ConsRHDState{u.rho, u.e_tot, u.rho_w, u.rho_v, u.rho_u, u.e_rad,u.fz_rad, u.fy_rad, u.fx_rad, u.xe};
     default:
       assert(false);
       return ConsRHDState{};

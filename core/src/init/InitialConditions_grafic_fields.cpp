@@ -166,13 +166,13 @@ public:
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "xe"});
     fill_field( "ic_deltab", "rho" );
     fill_field( "ic_velbx", "rho_vx" );
     fill_field( "ic_velby", "rho_vy" );
     fill_field( "ic_velbz", "rho_vz" );
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, IXE};
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
         {"e_tot", IE},
@@ -182,7 +182,8 @@ public:
         {"e_rad",  IDR},
         {"fx_rad", IUR},
         {"fy_rad", IVR},
-        {"fz_rad", IWR}
+        {"fz_rad", IWR},
+        {"xe", IXE}
     });
 
     using namespace Units;
@@ -191,7 +192,6 @@ public:
     constexpr real_t YHE = 0.24; // Helium Mass fraction
     constexpr real_t yHE = (YHE/(1.-YHE)/MHE_OVER_MH); // Helium number fraction
     constexpr real_t KBOLTZ = Units::KBOLTZ;
-    
     
     real_t gamma0 = this->gamma0;
     real_t omegab = this->omegab;
@@ -244,10 +244,11 @@ public:
       Uinout.at( iCell, IW ) = rho_w;
 
       // RHD
-      Uinout.at( iCell, IDR ) = 7e-3;
+      Uinout.at( iCell, IDR ) = 1e-18;
       Uinout.at( iCell, IUR ) = 0.0;
       Uinout.at( iCell, IVR ) = 0.0;
       Uinout.at( iCell, IWR ) = 0.0;
+      Uinout.at( iCell, IXE ) = 1e-3;
 
     });
 

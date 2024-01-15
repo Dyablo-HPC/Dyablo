@@ -84,17 +84,19 @@ inline named_enum<DiffusivityMode>::init_list named_enum<DiffusivityMode>::names
 }
 
 enum RHDType {
-  REGULAR,
+  EXP,
   BUNNY,
-  ONESOURCE
+  ONESOURCE,
+  CHEM
 };
 
 template<>
 inline named_enum<RHDType>::init_list named_enum<RHDType>::names() 
 {
   return {
-    {RHDType::REGULAR, "regular"},
+    {RHDType::EXP, "exponential"},
     {RHDType::BUNNY, "bunny"},
-    {RHDType::ONESOURCE, "onesource"}
+    {RHDType::ONESOURCE, "onesource"},
+    {RHDType::CHEM, "chemistry"}
   };
 }

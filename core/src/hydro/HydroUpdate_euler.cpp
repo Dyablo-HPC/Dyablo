@@ -107,6 +107,145 @@ void apply_gravity_correction( const FieldArray& Uin,
    }
 }
 
+ template<int ndim, typename State>
+ KOKKOS_INLINE_FUNCTION
+   void apply_rad_chem( const FieldArray& Uin,
+                          const CellIndex& iCell_Uin,
+                          const FieldArray& Uout,
+                          real_t dt,
+                          real_t krad,
+                          real_t rho_crit,
+                          real_t aexp,
+                          real_t clight
+ ){
+  
+  // parameters for dummy absorption
+ 
+  real_t omegam=0.302;
+  real_t H0=70.3; //km/s/Mpc
+  real_t dx=0.0889047; // must be the cell size in Mpc
+  real_t boxlen=64*dx; // Mpc
+  
+  real_t G=6.67e-11;
+  real_t Mpc=3.08e22; //m
+  real_t H0SI=H0*1e3/Mpc; // s-1
+  real_t massproton=1.67e-27; // kg
+  real_t dxSI=dx*Mpc*aexp;//m
+
+  // supercomoving "units"
+  real_t rhostar=(3.*H0SI*H0SI)/(8*3.14159*G)*omegam;
+  real_t nstar=1e12*rhostar/massproton;// <= 10^9 added to prevent overflows
+  real_t tstar=(2./H0SI*sqrt(omegam)); 
+  real_t rstar=boxlen*Mpc; // Normally rstar and vstar should be useless
+  real_t vstar=rstar/tstar;
+
+  // chemistry 
+  real_t alphab=2.59e-19; // recombination rate at T=10 000K m3/s
+  real_t sigma=6.3e-24; // ionisation cross-section m2
+
+  // parameters
+
+  // timestep
+  real_t dtSI= dt*tstar*(aexp*aexp); //timestep in s
+
+  //speedoflight
+  //real_t cSI=clight*299792458;// speed of light in m/s <= should be this
+  real_t cSI=clight*vstar/aexp; //speed of light in m/s
+
+  //Photon Source
+  real_t Ndot = 1e56; // photons/s created by a source
+  //real_t NdotSI= 4.87e-13/(aexp*aexp*aexp); // photons/s/m3
+
+   // LOCAL Gaz density
+  real_t rho = Uout.at(iCell_Uin, State::Irho);
+  real_t rhoSI= rho*rhostar/(aexp*aexp*aexp); // physical gas density in kg/m3
+  real_t nHSI= rhoSI/massproton; // physical atom number density in atoms/m3
+
+  // LOCAL Photon number Density
+
+  real_t NSI =  Uout.at(iCell_Uin, State::IDR)*nstar/(aexp*aexp*aexp);
+
+  // LOCAL Flux
+
+  real_t FXSI = Uout.at(iCell_Uin, State::IUR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
+  real_t FYSI = Uout.at(iCell_Uin, State::IVR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
+  real_t FZSI = Uout.at(iCell_Uin, State::IWR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
+
+  // LOCAL IONISATION FRACTION
+
+  real_t x =  Uout.at(iCell_Uin, State::IXE);
+
+  //=============================================================
+  // Let's GOOO
+
+  // source of photons
+  real_t deltaN=0.0;
+  if(rho>rho_crit){
+    deltaN = dtSI*(Ndot/(dxSI*dxSI*dxSI)); //increase in photons number density due to sources
+    //deltaN=dtSI*NdotSI;
+    NSI=NSI+deltaN;
+  }
+
+  //absorption
+  
+  // --> polynomial coefficients
+  real_t m = (alphab)*nHSI*nHSI*dtSI;
+  real_t n = nHSI-(alphab)*nHSI/(sigma*cSI)-alphab*nHSI*nHSI*dtSI;
+  real_t p = -nHSI*(1+x) - NSI- 1./(sigma*cSI*dtSI);
+  real_t q = NSI + nHSI*x+ x/(sigma*cSI*dtSI);
+
+
+  //we need a root finder...
+  // Raphson newton seems the best
+  // xnew= x - (3*m*x*x +2*n*x +p)/(m*x*x*x +n*x*x +p*x +q);
+
+  int nmax=500;
+  real_t error=1e3;
+  real_t xnew;
+  real_t xold=x;
+  int i=0;
+  while((error>1e-2)&&(i<nmax)){
+    real_t a=(m*xold*xold*xold +n*xold*xold +p*xold +q);
+    real_t b=(3*m*xold*xold +2*n*xold +p);
+    xnew = xold- a/b;
+    if(isnan(xnew)){
+      xnew=xold;
+    }
+    //xnew = xold - (m*xold*xold*xold +n*xold*xold +p*xold +q)/(3*m*xold*xold +2*n*xold +p);
+    error=abs((xnew-xold)/xold);
+    xold=xnew;
+    i=i+1;
+  }
+
+  xnew=FMIN(0.9999,xnew);
+  xnew=FMAX(0.,xnew);
+
+  real_t fact=1.0+cSI*sigma*nHSI*dtSI*(1-xnew);
+  
+  if((i==nmax)||(isnan(xnew))||(xnew>1)||(xnew<0)){
+    //printf("NSI=%e nHSI=%e dtsi=%e cSI=%e xold=%e xnew=%e fact=%e Nnew=%e deltaN=%e rho=%e error=%e iter=%d\n",NSI,nHSI,dtSI,cSI,xold,xnew,fact,NSI/nstar*(aexp*aexp*aexp),deltaN,rho,error,i);
+  }
+  
+  real_t NSIold=NSI;
+  FXSI=FXSI/fact;
+  FYSI=FYSI/fact;
+  FZSI=FZSI/fact;
+  NSI=NSI/fact;
+
+  NSI=(NSI/nstar)*(aexp*aexp*aexp); // switch back to code units
+
+  if(isnan(NSI)){
+    printf("nan NSI fact=%e NSIold=%e\n",fact,NSIold);
+  }
+  // We are done
+  Uout.at(iCell_Uin, State::IDR)=FMAX(NSI,1e-18); // there should be a NSMIN like PMIN
+  Uout.at(iCell_Uin, State::IUR)=FXSI;
+  Uout.at(iCell_Uin, State::IVR)=FYSI;
+  Uout.at(iCell_Uin, State::IWR)=FZSI;
+  Uout.at(iCell_Uin, State::IXE)=xnew;
+
+}
+
 template<int ndim, typename State>
 KOKKOS_INLINE_FUNCTION
   void apply_rad_source_bunny( const FieldArray& Uin,
@@ -191,7 +330,8 @@ public:
     has_rhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("RHD") != std::string::npos ),
     rho_crit(configMap.getValue<real_t>("rad", "rho_crit", 0.3)),
     krad(configMap.getValue<real_t>("rad", "krad", 1.0)),
-    rhd_type(configMap.getValue<RHDType>("rad", "rhd_type", REGULAR)),
+    clight(configMap.getValue<real_t>("rad", "clight", 0.1)),
+    rhd_type(configMap.getValue<RHDType>("rad", "rhd_type", EXP)),
     gravity_type(configMap.getValue<GravityType>("gravity", "gravity_type", GRAVITY_NONE)),
     well_balanced(configMap.getValue<bool>("hydro", "well_balanced", false))
   {
@@ -231,6 +371,7 @@ public:
   {
 
     real_t dt = scalar_data.get<real_t>("dt");
+    real_t aexp=scalar_data.get<real_t>("aexp");
 
     const RiemannParams& params = this->params; 
     const GravityType gravity_type = this->gravity_type;
@@ -245,6 +386,7 @@ public:
     bool has_rhd = this->has_rhd;
     real_t rho_crit = this->rho_crit;
     real_t krad = this->krad;
+    real_t clight = this->clight;
 
     GravityInfo ginfo {gx, gy, gz, 
                        has_gravity && gravity_use_scalar,
@@ -326,8 +468,10 @@ public:
             apply_rad_source_bunny<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
           else if(rhd_type==ONESOURCE)
             apply_rad_source_single<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
-          else
+          else if(rhd_type==EXP)
             apply_rad_source<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, dt, rho_crit, krad);
+          else
+            apply_rad_chem<ndim, ConsRHDState>(Uin, iCell_Uout, Uout, dt, krad, rho_crit, aexp, clight);
         }
       });
     });
@@ -346,7 +490,7 @@ private:
 
   BoundaryConditions bc_manager;
   bool has_rhd;
-  real_t rho_crit, krad;
+  real_t rho_crit, krad, clight;
   RHDType rhd_type;
   GravityType gravity_type;
   real_t gx, gy, gz;

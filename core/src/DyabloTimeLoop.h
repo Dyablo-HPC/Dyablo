@@ -536,6 +536,7 @@ public:
       real_t aexp = cosmo_manager->timeToExpansion(time);
       m_scalar_data.set("aexp", aexp);
       m_scalar_data.set("z", 1.0/(aexp)-1.0);
+     // m_scalar_data.set("clight", clight*300000000*aexp/vstar);
     }
 
     // Compute new dt
@@ -617,7 +618,7 @@ public:
           U.new_fields({"psi_next"});
       }
       if( this->has_rhd )
-        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
+        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next"});
 
       godunov_updater->update( U, m_scalar_data );
 
@@ -647,6 +648,7 @@ public:
         U.move_field( "fx_rad", "fx_rad_next" ); 
         U.move_field( "fy_rad", "fy_rad_next" ); 
         U.move_field( "fz_rad", "fz_rad_next" );
+        U.move_field( "xe", "xe_next" );
       }
     }
 

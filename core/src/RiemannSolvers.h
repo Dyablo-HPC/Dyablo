@@ -727,9 +727,11 @@ void riemann_rhd(const PrimRHDState& qleft,
   if (flux.rho > ZERO_F) {
     flux.rho_v = flux.rho*qleft.v;
     flux.rho_w = flux.rho*qleft.w;
+    flux.xe    = flux.rho*qleft.xe; // xe is treated as a passive scalar
   } else {
     flux.rho_v = flux.rho*qright.v;
     flux.rho_w = flux.rho*qright.w;
+    flux.xe    = flux.rho*qright.xe; // xe is treated as a passive scalar
   }
 }
 
