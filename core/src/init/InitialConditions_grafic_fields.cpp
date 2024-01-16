@@ -70,8 +70,8 @@ public:
       real_t mass_coarsen_factor = configMap.getValue<real_t>("cosmology", "mass_coarsen_factor", 0.1);
       real_t mass_refine_factor = configMap.getValue<real_t>("cosmology", "mass_refine_factor", 1.0);
 
-      set_or_check("amr", "mass_coarsen", mass0*mass_coarsen_factor );
-      set_or_check("amr", "mass_refine", mass0*mass_refine_factor );
+      set_or_check("amr", "mass_coarsen", mass0*mass_coarsen_factor);
+      set_or_check("amr", "mass_refine", mass0*mass_refine_factor);
     }
 
     DYABLO_ASSERT_HOST_RELEASE( 0 == header.nx%foreach_cell.blockSize()[IX], "Block size (x) is not compatible with grafic file" );
@@ -98,9 +98,19 @@ public:
 
     this->H0 = header.H0 * (Kilo * meter) / second / (Mega * parsec); // Hubble constant (s-1)
     set_or_check( "cosmology", "H0", H0 );
-
     real_t dx = header.dx * (Mega * parsec); // Cell size (m)
     set_or_check( "cosmology", "dx", dx );
+
+    rhoc = 3. * H0 * H0 / (8. * M_PI * NEWTON_G); // comoving critical density (kg/m3)
+    real_t rstar = header.nx * header.dx * (Mega * parsec); // box size in m 
+    tstar = 2. / H0 / sqrt(omegam); // sec
+    vstar = rstar / tstar; //m/s
+    rhostar = rhoc * omegam;
+    pstar = rhostar * vstar * vstar;
+
+    set_or_check( "cosmology", "vstar", vstar );
+    set_or_check( "cosmology", "rhostar", rhostar );
+    set_or_check( "cosmology", "tstar", tstar );
   }
 
   void init( UserData& U )
@@ -198,14 +208,9 @@ public:
     real_t omegam = this->omegam;
     real_t astart = this->astart;
     real_t smallp = this->smallp;
-    real_t H0 = this->H0;
-
-    real_t rhoc = 3. * H0 * H0 / (8. * M_PI * NEWTON_G); // comoving critical density (kg/m3)
-    real_t rstar = header.nx * header.dx * (Mega * parsec); // box size in m 
-    real_t tstar = 2. / H0 / sqrt(omegam); // sec
-    real_t vstar = rstar / tstar; //m/s
-    real_t rhostar = rhoc * omegam;
-    real_t pstar = rhostar * vstar * vstar;
+    real_t rhoc = this->rhoc;
+    real_t pstar = this->pstar;
+    real_t vstar = this->vstar;
 
     real_t cosmo_z = 1. / astart - 1.;
     real_t temp = 317.5 * (cosmo_z * cosmo_z) / (151.0 * 151.0);
@@ -252,7 +257,6 @@ public:
 
     });
 
-
   }
 
 /**
@@ -284,7 +288,8 @@ private:
   real_t xmin, ymin, zmin;
   real_t omegab;
   real_t astart, omegam;
-  real_t H0;
+  real_t H0, clight;
+  real_t rhoc, pstar, vstar, rhostar, tstar;
 
   // Hydro params
   real_t gamma0;

@@ -274,6 +274,13 @@ public:
     {
       t0_default = cosmo_manager->expansionToTime( cosmo_manager->a_start );
       m_scalar_data.set("aexp", cosmo_manager->a_start);
+      m_scalar_data.set("H0", configMap.getValue<real_t>("cosmology", "H0", 70.3));
+      m_scalar_data.set("tstar", configMap.getValue<real_t>("cosmology", "tstar", 70.3));
+      m_scalar_data.set("vstar", configMap.getValue<real_t>("cosmology", "vstar", 70.3));
+      m_scalar_data.set("rhostar", configMap.getValue<real_t>("cosmology", "rhostar", 70.3));
+      m_scalar_data.set("omegam", configMap.getValue<real_t>("cosmology", "omegam", 0.302));
+      m_scalar_data.set("dx", configMap.getValue<real_t>("cosmology", "dx", 1.0));
+      m_scalar_data.set("clight", configMap.getValue<real_t>("rad", "clight", 0.1));
     }
 
     this->m_scalar_data.set("iter", m_iter_start);

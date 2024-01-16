@@ -33,7 +33,8 @@ constexpr real_t MHE_OVER_MH = 4.002;
 constexpr real_t HELIUM_MASS = MHE_OVER_MH * PROTON_MASS;
 constexpr real_t NEWTON_G = 6.67384e-11 * Newton * (meter*meter) / (kilogram*kilogram);
 constexpr real_t SOLAR_MASS = 1.989e30 * kilogram;
-
+constexpr real_t SIGMA = 6.3e-24;
+constexpr real_t ALPHAB=2.59e-19;
 }
 
 
