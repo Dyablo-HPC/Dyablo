@@ -275,12 +275,13 @@ public:
       t0_default = cosmo_manager->expansionToTime( cosmo_manager->a_start );
       m_scalar_data.set("aexp", cosmo_manager->a_start);
       m_scalar_data.set("H0", configMap.getValue<real_t>("cosmology", "H0", 70.3));
-      m_scalar_data.set("tstar", configMap.getValue<real_t>("cosmology", "tstar", 70.3));
-      m_scalar_data.set("vstar", configMap.getValue<real_t>("cosmology", "vstar", 70.3));
-      m_scalar_data.set("rhostar", configMap.getValue<real_t>("cosmology", "rhostar", 70.3));
+      m_scalar_data.set("tstar", configMap.getValue<real_t>("cosmology", "tstar", 1.5e18));
+      m_scalar_data.set("vstar", configMap.getValue<real_t>("cosmology", "vstar", 1e5));
+      m_scalar_data.set("rhostar", configMap.getValue<real_t>("cosmology", "rhostar", 2.8e-27));
       m_scalar_data.set("omegam", configMap.getValue<real_t>("cosmology", "omegam", 0.302));
       m_scalar_data.set("dx", configMap.getValue<real_t>("cosmology", "dx", 1.0));
-      m_scalar_data.set("clight", configMap.getValue<real_t>("rad", "clight", 0.1));
+      m_scalar_data.set("clight", configMap.getValue<real_t>("cosmology", "clight", 0.1));
+      m_scalar_data.set("ctilde", configMap.getValue<real_t>("cosmology", "ctilde", 0.1));
     }
 
     this->m_scalar_data.set("iter", m_iter_start);
@@ -539,11 +540,16 @@ public:
 
     if( cosmo_manager->cosmo_run )
     {
+      real_t aexpOld = m_scalar_data.get<real_t>("aexp");
+      real_t clight = m_scalar_data.get<real_t>("clight");
+      real_t cOld = m_scalar_data.get<real_t>("ctilde");
+
       real_t time = m_scalar_data.get<real_t>("time");
       real_t aexp = cosmo_manager->timeToExpansion(time);
       m_scalar_data.set("aexp", aexp);
       m_scalar_data.set("z", 1.0/(aexp)-1.0);
-     // m_scalar_data.set("clight", clight*300000000*aexp/vstar);
+
+      m_scalar_data.set("ctilde", cOld*aexp/aexpOld);
     }
 
     // Compute new dt

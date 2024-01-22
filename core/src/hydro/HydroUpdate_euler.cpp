@@ -339,7 +339,9 @@ public:
     real_t rhostar = scalar_data.get<real_t>("rhostar");
     real_t vstar = scalar_data.get<real_t>("vstar");
     real_t dx = scalar_data.get<real_t>("dx");
-    real_t clight = scalar_data.get<real_t>("clight");
+    real_t clight = scalar_data.get<real_t>("ctilde");
+
+    this->params.clight = clight;
 
     const RiemannParams& params = this->params; 
     const GravityType gravity_type = this->gravity_type;

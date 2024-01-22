@@ -27,7 +27,8 @@ public:
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.4)),
     smallr(configMap.getValue<real_t>("hydro", "smallr", 1e-10)),
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
-    smallp(smallc * smallc / gamma0)
+    smallp(smallc * smallc / gamma0),
+    clight(configMap.getValue<real_t>("cosmology", "clight", 0.1))
   {
     {
       const AMRmesh& pmesh = foreach_cell.get_amr_mesh();
@@ -111,6 +112,7 @@ public:
     set_or_check( "cosmology", "vstar", vstar );
     set_or_check( "cosmology", "rhostar", rhostar );
     set_or_check( "cosmology", "tstar", tstar );
+    set_or_check("cosmology", "ctilde", clight * 3e5 * (Kilo*meter/second) * astart/vstar);
   }
 
   void init( UserData& U )
@@ -288,12 +290,14 @@ private:
   real_t xmin, ymin, zmin;
   real_t omegab;
   real_t astart, omegam;
-  real_t H0, clight;
+  real_t H0;
   real_t rhoc, pstar, vstar, rhostar, tstar;
 
   // Hydro params
   real_t gamma0;
   real_t smallr,smallc,smallp;
+
+  real_t clight;
 };
 
 } //namespace dyablo

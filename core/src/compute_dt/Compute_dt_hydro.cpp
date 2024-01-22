@@ -15,7 +15,6 @@ public:
                         Timers& timers )
   : foreach_cell(foreach_cell),
     gamma0( configMap.getValue<real_t>("hydro","gamma0", 1.4) ),
-    clight( configMap.getValue<real_t>("rad", "clight", 0.1) ),
     smallr( configMap.getValue<real_t>("hydro","smallr", 1e-10) ),
     smallc( configMap.getValue<real_t>("hydro","smallc", 1e-10) ),
     has_mhd( configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock").find("MHD") != std::string::npos ),
@@ -31,6 +30,9 @@ public:
 
   void compute_dt( const UserData& U, ScalarSimulationData& scalar_data )
   {
+
+    this->clight = scalar_data.get<real_t>("ctilde");
+
     real_t dt_local;
     if( has_mhd )
       dt_local = compute_dt_aux<MHDState>(U);
@@ -129,9 +131,10 @@ private:
   ForeachCell& foreach_cell;
 
   real_t cfl;
-  real_t gamma0, clight, smallr, smallc;  
+  real_t gamma0, smallr, smallc;  
   bool has_mhd;
   bool has_rhd;
+  real_t clight;
 };
 
 

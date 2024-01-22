@@ -94,7 +94,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 
         if (r2 < radius*radius) {
             res.rho = blast_density_in;
-            res.e_tot = blast_pressure_in/(gamma0-1.0);;
+            res.e_tot = blast_pressure_in/(gamma0-1.0);
         } else {
             res.rho = blast_density_out;
             res.e_tot = blast_pressure_out/(gamma0-1.0);
