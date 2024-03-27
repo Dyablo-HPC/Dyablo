@@ -82,6 +82,12 @@ PrimState compute_slope( const PrimState& qMinus,
       res = fabs(dvp) > fabs(dvm) ? dvm : dvp;
   }, dq, dqp, dqm);
 
+
+  // Force slope to 0 in case of RHD
+  if constexpr (std::is_same_v<PrimState, PrimRHDState>){
+    dq = dq*0;
+  }
+
   return dq;
 }
 

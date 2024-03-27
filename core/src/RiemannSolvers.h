@@ -96,7 +96,7 @@ struct RiemannParams
 
   bool three_waves;
   real_t ch, cr;
-  real_t clight;
+  real_t ctilde;
 };  
 
 /** 
@@ -638,17 +638,17 @@ void riemann_rhd(const PrimRHDState& qleft,
   // RHD part
 
   // Maximum wave speed
-  real_t cmax = params.clight;
+  real_t cmax = params.ctilde;
 
   // Conservative variables
   ConsRHDState uleft, uright;
 
-  real_t dl = FMAX(qleft.e_rad,smallr);
+  real_t dl = qleft.e_rad;
   real_t ul = qleft.fx_rad;
   real_t vl = qleft.fy_rad;
   real_t wl = qleft.fz_rad;
 
-  real_t dr = FMAX(qright.e_rad,smallr);
+  real_t dr = qright.e_rad;
   real_t ur = qright.fx_rad;
   real_t vr = qright.fy_rad;
   real_t wr = qright.fz_rad;

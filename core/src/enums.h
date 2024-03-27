@@ -96,7 +96,6 @@ inline named_enum<RHDType>::init_list named_enum<RHDType>::names()
   return {
     {RHDType::EXP, "exponential"},
     {RHDType::BUNNY, "bunny"},
-    {RHDType::ONESOURCE, "onesource"},
     {RHDType::CHEM, "chemistry"}
   };
 }

@@ -28,7 +28,7 @@ public:
     smallr(configMap.getValue<real_t>("hydro", "smallr", 1e-10)),
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
     smallp(smallc * smallc / gamma0),
-    clight(configMap.getValue<real_t>("cosmology", "clight", 0.1))
+    clight_fraction(configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1))
   {
     {
       const AMRmesh& pmesh = foreach_cell.get_amr_mesh();
@@ -37,10 +37,8 @@ public:
       this->graficDir = configMap.getValue<std::string>("grafic", "inputDir", std::string("data/IC_")+std::to_string(cell_level));
     }
 
-    /// Read header from grafic file, check if values are the same as .ini (or create new entries)
-    grafic_header header;
-
     // Read header from grafic file
+    grafic_header header;
     std::string grafic_filename = this->graficDir + "/ic_deltab";
     std::ifstream grafic_file(grafic_filename , std::ios::in|std::ios::binary );
     DYABLO_ASSERT_HOST_RELEASE(grafic_file, "Could not open grafic file : `" + grafic_filename + "`");
@@ -48,6 +46,7 @@ public:
 
     printHeader(header, graficDir);
 
+    // Check if values are the same as .ini (or create new entries)
     auto set_or_check = [&]( std::string section, std::string param, auto val )
     {
       using T = decltype(val);
@@ -64,7 +63,7 @@ public:
     };
 
     {
-      // Mean mass for a raw cell
+      // Mean mass for a raw cell used for refinement
       double mass0 = 1.0/(header.nx*header.ny*header.nz);
       std::cout << "COSMO mass0=" << mass0 << std::endl;
 
@@ -112,7 +111,7 @@ public:
     set_or_check( "cosmology", "vstar", vstar );
     set_or_check( "cosmology", "rhostar", rhostar );
     set_or_check( "cosmology", "tstar", tstar );
-    set_or_check("cosmology", "ctilde", clight * 3e5 * (Kilo*meter/second) * astart/vstar);
+    set_or_check( "cosmology", "ctilde", clight_fraction * 3e5 * (Kilo*meter/second) * astart/vstar);
   }
 
   void init( UserData& U )
@@ -297,7 +296,7 @@ private:
   real_t gamma0;
   real_t smallr,smallc,smallp;
 
-  real_t clight;
+  real_t clight_fraction;
 };
 
 } //namespace dyablo
