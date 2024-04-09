@@ -161,9 +161,9 @@ template<int ndim, typename State>
   
   // --> polynomial coefficients
   real_t m = (Units::ALPHAB)*nHSI*nHSI*dtSI;
-  real_t n = nHSI-(Units::ALPHAB)*nHSI/(Units::SIGMAC)-Units::ALPHAB*nHSI*nHSI*dtSI;
-  real_t p = -nHSI*(1+x) - NSI- 1./(Units::SIGMAC*dtSI);
-  real_t q = NSI + nHSI*x+ x/(Units::SIGMAC*dtSI);
+  real_t n = nHSI-(Units::ALPHAB)*nHSI/(Units::SIGMAC*clight_fraction)-Units::ALPHAB*nHSI*nHSI*dtSI;
+  real_t p = -nHSI*(1+x) - NSI- 1./(Units::SIGMAC*clight_fraction*dtSI);
+  real_t q = NSI + nHSI*x+ x/(Units::SIGMAC*clight_fraction*dtSI);
   //printf("m=%f n=%f p=%f q=%f\n",  m, n, p, q);
 
   //we need a root finder...
@@ -191,7 +191,7 @@ template<int ndim, typename State>
   xnew = FMIN(1.0-1e-6,xnew);
   xnew = FMAX(1e-6,xnew);
 
-  real_t fact = 1.0+Units::SIGMAC*nHSI*dtSI*(1-xnew);
+  real_t fact = 1.0+Units::SIGMAC*clight_fraction*nHSI*dtSI*(1-xnew);
   
   FXSI=FXSI/fact;
   FYSI=FYSI/fact;
