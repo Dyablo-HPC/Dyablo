@@ -83,19 +83,18 @@ inline named_enum<DiffusivityMode>::init_list named_enum<DiffusivityMode>::names
   };
 }
 
-enum RHDType {
-  EXP,
+enum RadType {
   BUNNY,
-  ONESOURCE,
-  CHEM
+  CHEM,
+  STROM
 };
 
 template<>
-inline named_enum<RHDType>::init_list named_enum<RHDType>::names() 
+inline named_enum<RadType>::init_list named_enum<RadType>::names() 
 {
   return {
-    {RHDType::EXP, "exponential"},
-    {RHDType::BUNNY, "bunny"},
-    {RHDType::CHEM, "chemistry"}
+    {RadType::BUNNY, "bunny"},
+    {RadType::CHEM, "chemistry"},
+    {RadType::STROM, "stromgren"}
   };
 }

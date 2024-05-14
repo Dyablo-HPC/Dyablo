@@ -84,7 +84,7 @@ public:
     if (offset[IX] > 0) {
       if (bc_min[IX] == BC_REFLECTING){
         res.rho_u = -ref.rho_u;
-         if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+         if constexpr (std::is_same_v<ConsState, ConsRadState>){
             res.fx_rad = -ref.fx_rad;
          }
       }
@@ -94,7 +94,7 @@ public:
     else if (offset[IX] < 0) {
       if (bc_max[IX] == BC_REFLECTING){
         res.rho_u = -ref.rho_u;
-        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+        if constexpr (std::is_same_v<ConsState, ConsRadState>){
           res.fx_rad = -ref.fx_rad;
          }
       }
@@ -106,7 +106,7 @@ public:
     if (offset[IY] > 0) {
       if (bc_min[IY] == BC_REFLECTING){
         res.rho_v = -ref.rho_v;
-        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+        if constexpr (std::is_same_v<ConsState, ConsRadState>){
           res.fy_rad = -ref.fy_rad;
          }
       }
@@ -116,7 +116,7 @@ public:
     else if (offset[IY] < 0) {
       if (bc_max[IY] == BC_REFLECTING){
         res.rho_v = -ref.rho_v;
-        if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+        if constexpr (std::is_same_v<ConsState, ConsRadState>){
           res.fy_rad = -ref.fy_rad;
          }
     }
@@ -129,7 +129,7 @@ public:
       if (offset[IZ] > 0) {
         if (bc_min[IZ] == BC_REFLECTING){
           res.rho_w = -ref.rho_w;
-          if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+          if constexpr (std::is_same_v<ConsState, ConsRadState>){
             res.fz_rad = -ref.fz_rad;
           }
         }
@@ -139,7 +139,7 @@ public:
       else if (offset[IZ] < 0) {
         if (bc_max[IZ] == BC_REFLECTING){
           res.rho_w = -ref.rho_w;
-          if constexpr (std::is_same_v<ConsState, ConsRHDState>){
+          if constexpr (std::is_same_v<ConsState, ConsRadState>){
             res.fz_rad = -ref.fz_rad;
           }
         }

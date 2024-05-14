@@ -7,7 +7,7 @@
 namespace dyablo{
 
 template <typename State>
-struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
+struct AnalyticalFormula_rad_blast : public AnalyticalFormula_base{
     using PrimState = typename State::PrimState;
     using ConsState = typename State::ConsState;
 
@@ -20,10 +20,10 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
     const real_t gamma0, smallr, smallc, smallp;
     const real_t clight_fraction;
     const int levelMin, bx;
-    RHDType rhd_type;
+    RadType rad_type;
     real_t rhostar, pstar; 
     
-    AnalyticalFormula_RHD_blast( ConfigMap& configMap ) :
+    AnalyticalFormula_rad_blast( ConfigMap& configMap ) :
         ndim( configMap.getValue<int>("mesh", "ndim", 3) ),
         error_max(configMap.getValue<real_t>("amr", "error_max", 0.8)),      
         xmin( configMap.getValue<real_t>("mesh", "xmin", 0.0) ), xmax( configMap.getValue<real_t>("mesh", "xmax", 1.0) ),
@@ -36,7 +36,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
         clight_fraction(configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1)),
         levelMin(configMap.getValue<real_t>("amr", "level_min", 6)),
         bx(configMap.getValue<real_t>("amr", "bx", 4)),
-        rhd_type(configMap.getValue<RHDType>("rad", "rhd_type", CHEM))
+        rad_type(configMap.getValue<RadType>("rad", "rad_type", CHEM))
 
     {
 
@@ -58,7 +58,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
         configMap.getValue<real_t>( "cosmology", "tstar", tstar );
         configMap.getValue<real_t>( "cosmology", "astart", 1.0 );
 
-        if(rhd_type==CHEM)
+        if(rad_type==CHEM)
             configMap.getValue<real_t>( "cosmology", "ctilde", ctilde);
         else
             configMap.getValue<real_t>( "cosmology", "ctilde", 0.1);
@@ -82,7 +82,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 
         ConsState res{};
 
-        if(rhd_type==BUNNY){
+        if(rad_type==BUNNY){
 
             // Quadrant size
             real_t qsx = 1.0;
@@ -132,6 +132,7 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
             real_t p_0 = (gamma0 - 1.0) * 1.5 * 1e3 * KBOLTZ * temp / pstar;
             res.e_tot = p_0/(gamma0-1.0);
             res.xe = 1.2e-3;
+	        res.zre=-1000.;
         }
         
         return res;
@@ -142,5 +143,5 @@ struct AnalyticalFormula_RHD_blast : public AnalyticalFormula_base{
 } // namespace dyablo
 
 FACTORY_REGISTER(dyablo::InitialConditionsFactory, 
-                 dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_RHD_blast<dyablo::RHDState>>, 
-                 "RHD_blast");
+                 dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_rad_blast<dyablo::RadState>>, 
+                 "rad_blast");

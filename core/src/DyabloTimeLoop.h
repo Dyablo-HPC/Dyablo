@@ -18,6 +18,8 @@
 #include "amr/MapUserData.h"
 #include "parabolic/ParabolicUpdate.h"
 #include "cooling/CoolingUpdate.h"
+#include "radiative_transfer/RadUpdate.h"
+#include "ionization/IonizationUpdate.h"
 #include "UserData.h"
 #include "Cosmo.h"
 #include "mpi/GhostCommunicator.h"
@@ -313,7 +315,6 @@ public:
     std::string godunov_updater_id = configMap.getValue<std::string>("hydro", "update", "HydroUpdate_hancock");
     this->has_mhd = godunov_updater_id.find("MHD") != std::string::npos;
     this->is_glm  = godunov_updater_id.find("GLM") != std::string::npos;
-    this->has_rhd = godunov_updater_id.find("RHD") != std::string::npos;
 
     {
       int hydro_ghost_count;      
@@ -327,10 +328,6 @@ public:
       this->ghost_count = std::min( {U.getShape().bx, U.getShape().by, (uint32_t)hydro_ghost_count} );
     }
     
-
-    if( this->has_rhd )
-      m_rhd_type = configMap.getValue<RHDType>("rad", "rhd_type", CHEM);
-
     this->godunov_updater = HydroUpdateFactory::make_instance( godunov_updater_id,
       configMap,
       this->m_foreach_cell,
@@ -420,6 +417,26 @@ public:
         configMap,
         m_foreach_cell,
         timers);
+    }
+
+    std::string rad_updater_id = configMap.getValue<std::string>("rad", "update", "none");
+    if (rad_updater_id != "none") {
+      this->rad_updater = RadUpdateFactory::make_instance( rad_updater_id,
+        configMap,
+        m_foreach_cell,
+        timers);
+    }
+
+    std::string ion_updater_id = configMap.getValue<std::string>("ionization", "update", "none");
+    if (ion_updater_id != "none") {
+      this->ion_updater = IonizationUpdateFactory::make_instance( ion_updater_id,
+        configMap,
+        m_foreach_cell,
+        timers);
+    }
+
+    if( this->ion_updater ){
+      m_rad_type = configMap.getValue<RadType>("ionization", "mode", CHEM);
     }
 
     // Sanity check : No sense in doing parabolic update nor cooling without hydro 
@@ -613,7 +630,7 @@ public:
       m_scalar_data.set("aexp", aexp);
       m_scalar_data.set("z", 1.0/(aexp)-1.0);
 
-      if(this->m_rhd_type==BUNNY)
+      if(this->m_rad_type==BUNNY)
           m_scalar_data.set("ctilde", 0.1);
       else
         m_scalar_data.set("ctilde", cOld*aexp/aexpOld);
@@ -688,6 +705,15 @@ public:
       fields_to_exchange.push_back("gphi");
     }
 
+    if( this->rad_updater || this->ion_updater ){
+      fields_to_exchange.push_back("e_rad");
+      fields_to_exchange.push_back("fx_rad");
+      fields_to_exchange.push_back("fy_rad");
+      fields_to_exchange.push_back("fz_rad");
+      fields_to_exchange.push_back("xe");
+      fields_to_exchange.push_back("zre");
+    }
+
     timers.get("MPI ghosts").start();
     communicate_ghosts( fields_to_exchange );
     timers.get("MPI ghosts").stop();
@@ -734,8 +760,6 @@ public:
         if (this->is_glm)
           U.new_fields({"psi_next"});
       }
-      if( this->has_rhd )
-        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next"});
 
       godunov_updater->update( U, m_scalar_data );
 
@@ -759,17 +783,48 @@ public:
         if (this->is_glm)
           U.move_field( "psi", "psi_next" );
       }
-      if( this->has_rhd )
-      {
+
+    }
+
+    // Radiative transfer
+    if( this->rad_updater ){
+
+      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next"});
+
+        rad_updater->update( U, m_scalar_data );
+
+        U.move_field( "rho", "rho_next" ); 
+        U.move_field( "e_tot", "e_tot_next" ); 
+        U.move_field( "rho_vx", "rho_vx_next" ); 
+        U.move_field( "rho_vy", "rho_vy_next" ); 
+        U.move_field( "rho_vz", "rho_vz_next" );
         U.move_field( "e_rad", "e_rad_next" ); 
         U.move_field( "fx_rad", "fx_rad_next" ); 
         U.move_field( "fy_rad", "fy_rad_next" ); 
         U.move_field( "fz_rad", "fz_rad_next" );
         U.move_field( "xe", "xe_next" );
-      }
+	      U.move_field( "zre", "zre_next" );
     }
 
-     
+    // Ionization process
+    if( this->ion_updater ){
+
+      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next"});
+
+        ion_updater->update( U, m_scalar_data );
+
+        U.move_field( "rho", "rho_next" ); 
+        U.move_field( "e_tot", "e_tot_next" ); 
+        U.move_field( "rho_vx", "rho_vx_next" ); 
+        U.move_field( "rho_vy", "rho_vy_next" ); 
+        U.move_field( "rho_vz", "rho_vz_next" );
+        U.move_field( "e_rad", "e_rad_next" ); 
+        U.move_field( "fx_rad", "fx_rad_next" ); 
+        U.move_field( "fy_rad", "fy_rad_next" ); 
+        U.move_field( "fz_rad", "fz_rad_next" );
+        U.move_field( "xe", "xe_next" );
+	U.move_field( "zre", "zre_next" );
+    }
 
     m_iteration_handler->next_iter(m_scalar_data);
     
@@ -842,7 +897,7 @@ private:
   bool m_enable_checkpoint; //! Enable checkpoint output and output at least at beginning and end of simulation
   
   GravityType m_gravity_type;
-  RHDType m_rhd_type;
+  RadType m_rad_type;
 
   int m_iter_start; //! First iteration (for restart)
 
@@ -860,7 +915,7 @@ private:
   std::vector<std::unique_ptr<Compute_dt>> compute_dt;
   std::unique_ptr<RefineCondition> refine_condition;
   std::unique_ptr<HydroUpdate> godunov_updater;
-  bool has_mhd, is_glm, has_rhd; // TODO : remove this
+  bool has_mhd, is_glm; // TODO : remove this
   int ghost_count; // TODO : remove this
   std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density;
   std::unique_ptr<MapUserData> mapUserData;
@@ -872,6 +927,8 @@ private:
   std::unique_ptr<ParabolicUpdate> thermal_conduction_updater;
   std::unique_ptr<ParabolicUpdate> viscosity_updater;
   std::unique_ptr<CoolingUpdate> cooling_updater;
+  std::unique_ptr<RadUpdate> rad_updater;
+  std::unique_ptr<IonizationUpdate> ion_updater;
 
   Timers timers;
 };

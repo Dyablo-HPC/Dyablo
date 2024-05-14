@@ -177,13 +177,13 @@ public:
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "xe"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "xe", "zre"});
     fill_field( "ic_deltab", "rho" );
     fill_field( "ic_velbx", "rho_vx" );
     fill_field( "ic_velby", "rho_vy" );
     fill_field( "ic_velbz", "rho_vz" );
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, IXE};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, IXE, IZR};
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
         {"e_tot", IE},
@@ -194,7 +194,8 @@ public:
         {"fx_rad", IUR},
         {"fy_rad", IVR},
         {"fz_rad", IWR},
-        {"xe", IXE}
+        {"xe", IXE},
+	      {"zre", IZR}
     });
 
     using namespace Units;
@@ -249,12 +250,13 @@ public:
       Uinout.at( iCell, IV ) = rho_v;
       Uinout.at( iCell, IW ) = rho_w;
 
-      // RHD
+      // Rad
       Uinout.at( iCell, IDR ) = 1e-18;
       Uinout.at( iCell, IUR ) = 0.0;
       Uinout.at( iCell, IVR ) = 0.0;
       Uinout.at( iCell, IWR ) = 0.0;
       Uinout.at( iCell, IXE ) = 1e-3;
+      Uinout.at( iCell, IZR ) = 0.0;
 
     });
 
@@ -272,11 +274,13 @@ void printHeader(grafic_header hdr, std::string graficDir){
            << "x0 = " << hdr.xo << std::endl
            << "y0 = " << hdr.yo << std::endl
            << "z0 = " << hdr.zo << std::endl
-           << "dx = " << hdr.dx << std::endl
            << "astart = " << hdr.astart << std::endl
-           << "H0 = " << hdr.H0 << std::endl
            << "om = " << hdr.om << std::endl
            << "ov = " << hdr.ov << std::endl
+           << "H0 = " << hdr.H0 << " [km/s/Mpc]" << std::endl
+           << "dx = " << hdr.dx << " [Mpc]" << std::endl
+           << "box size = " << hdr.nx * hdr.dx << " [Mpc]" << std::endl
+           << "box size = " << hdr.nx * hdr.dx * hdr.H0/100.0 << " [Mpc/h]" << std::endl
       //     << "mass0 = " << mass0 << std::endl
            << "##########################" << std::endl;
 }
