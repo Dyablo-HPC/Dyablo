@@ -1,5 +1,5 @@
 #include "ionization/IonizationUpdate_base.h"
-#include "utils/units/Units.h"
+#include "ionization/Ionization_utils.h"
 #include "states/State_forward.h"
 #include "hydro/HydroUpdate_utils.h"
 
@@ -52,128 +52,123 @@ template<int ndim, typename State>
  KOKKOS_INLINE_FUNCTION
    void apply_rad_chem(   const CellIndex& iCell_Uin,
                           const FieldArray& Uout,
-                          real_t xpos, real_t ypos, real_t zpos,
-                          real_t rho_crit,
+                          real_t xpos, real_t ypos, real_t zpos, real_t gamma0, real_t rho_crit,
                           real_t dt, real_t dx, real_t ctilde, real_t aexp, real_t tstar, real_t rhostar, 
-                          real_t vstar, real_t clight_fraction, real_t size, real_t Ndot, RadType mode)
+                          real_t vstar, real_t clight_fraction, real_t size, real_t Ndot, RadType mode,
+                          bool apply_cooling)
 {
   
-  real_t dtSI= dt*tstar*(aexp*aexp); //timestep in s
-  real_t dxSI = dx*aexp;//m
-  real_t nstar = rhostar/Units::PROTON_MASS;// <= 10^9 added to prevent overflows
+  real_t dtSI = dt*tstar*(aexp*aexp); // Timestep in s
+  real_t dxSI = dx*aexp; // dx in m
+  real_t nstar = rhostar/Units::PROTON_MASS;
 
-  //Photon Source
-  //real_t Ndot = 5e48/8.0; // photons/s created by a source  //1e56
-  //real_t NdotSI= 4.87e-13/(aexp*aexp*aexp); // photons/s/m3
-
-   // LOCAL Gaz density
+   // Local Gaz density
   real_t rho = Uout.at(iCell_Uin, State::Irho);
-  real_t rhoSI = rho*rhostar/(aexp*aexp*aexp); // physical gas density in kg/m3   we expect rhoSI = 1e3*mass_proton 
-  real_t nHSI = rhoSI/Units::PROTON_MASS; // physical atom number density in atoms/m3
+  real_t rhoSI = rho*rhostar/(aexp*aexp*aexp); // Physical gas density in kg/m3. We expect to have rhoSI = 1e3*mass_proton 
+  real_t nHSI = rhoSI/Units::PROTON_MASS; // Physical atom number density in atoms/m3
 
-  // LOCAL Photon number Density
+  // Local Photon number Density
   real_t Norg = Uout.at(iCell_Uin, State::IDR);
-
   real_t NSI = Norg*nstar/(aexp*aexp*aexp);
 
-  // LOCAL Flux
-  real_t FXSI = Uout.at(iCell_Uin, State::IUR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
-  real_t FYSI = Uout.at(iCell_Uin, State::IVR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
-  real_t FZSI = Uout.at(iCell_Uin, State::IWR); // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
+  // Local Flux. 
+  // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
+  real_t FXSI = Uout.at(iCell_Uin, State::IUR);
+  real_t FYSI = Uout.at(iCell_Uin, State::IVR);
+  real_t FZSI = Uout.at(iCell_Uin, State::IWR);
 
-  // LOCAL IONISATION FRACTION
+  // Local ionisation fraction
   real_t x = Uout.at(iCell_Uin, State::IXE);
 
-  // LOCAL REIONISATION TIME
+  // Local reionisation time
   real_t zreold = Uout.at(iCell_Uin, State::IZR);
-  
-  //=============================================================
-  // Let's GOOO
 
-  // source of photons
-  real_t deltaN = 0.0;
-  real_t x1 = 0.0, y1 = 0.0, z1 = 0.0;  // position of the source
-  real_t r1 = (xpos-x1)*(xpos-x1)+(ypos-y1)*(ypos-y1)+(zpos-z1)*(zpos-z1);
- // printf("%f %f\n",  r1, xpos);
+  // Derive temperature
+  real_t e_tot = Uout.at(iCell_Uin, State::Ie_tot);
+  real_t rho_u = Uout.at(iCell_Uin, State::Irho_vx);
+  real_t rho_v = Uout.at(iCell_Uin, State::Irho_vy);
+  real_t rho_w = Uout.at(iCell_Uin, State::Irho_vz);
+
+  real_t e_tot_new = e_tot; 
+  real_t pstar = rhostar * vstar * vstar;
+  real_t e_cin = 0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho;
+  real_t pressure = (e_tot - e_cin)*(gamma0-1.0);
+  real_t pressure_SI = pressure*pstar/(aexp*aexp*aexp*aexp*aexp);
+  real_t temp_SI = pressure_SI /((gamma0 - 1.0) * 1.5 * nHSI*(1+x) * Units::KBOLTZ);
+
+  // Recompute alphab instead of using a constant
+  real_t alphab = apply_cooling ? get_alpha_b(temp_SI) : Units::ALPHAB;
   
+  // Source of photons
+  real_t deltaN = 0.0;
+  real_t x1 = 0.0, y1 = 0.0, z1 = 0.0;  // Position of the source
+  real_t r1 = (xpos-x1)*(xpos-x1)+(ypos-y1)*(ypos-y1)+(zpos-z1)*(zpos-z1);
+  
+  // Increase the photons number density due to sources when criterion is met
   if ( (mode==CHEM && rho>rho_crit) || (mode==STROM && r1<size*size && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
-    deltaN = dtSI*(Ndot/(dxSI*dxSI*dxSI)); //increase in photons number density due to sources
+    deltaN = dtSI*(Ndot/(dxSI*dxSI*dxSI)); 
     NSI = NSI+deltaN;
     //printf("oct=%d i=%d j=%d k=%d r1=%f x=%f y=%f z=%f deltaN=%e nsi=%e\n",  iCell_Uin.getOct(), iCell_Uin.i, iCell_Uin.j, iCell_Uin.k, r1, xpos, ypos, zpos, deltaN, NSI);
   }
 
-  // Absorption
-  
-  // --> polynomial coefficients
-  real_t m = (Units::ALPHAB)*nHSI*nHSI*dtSI;
-  real_t n = nHSI-(Units::ALPHAB)*nHSI/(Units::SIGMAC*clight_fraction)-Units::ALPHAB*nHSI*nHSI*dtSI;
-  real_t p = -nHSI*(1+x) - NSI- 1./(Units::SIGMAC*clight_fraction*dtSI);
-  real_t q = NSI + nHSI*x+ x/(Units::SIGMAC*clight_fraction*dtSI);
-  //printf("m=%f n=%f p=%f q=%f\n",  m, n, p, q);
+  // Absorption polynomial coefficients
+  real_t m = alphab*nHSI*nHSI*dtSI;
+  real_t n = nHSI-alphab*nHSI/(Units::SIGMAC*clight_fraction)-alphab*nHSI*nHSI*dtSI;
+  real_t p = -nHSI*(1+x) - NSI - 1./(Units::SIGMAC*clight_fraction*dtSI);
+  real_t q = NSI + nHSI*x + x/(Units::SIGMAC*clight_fraction*dtSI);
 
-  //we need a root finder...
-  // Raphson newton seems the best
+  // Compute new vaue of ionisation fraction
+  real_t xnew = solve_raphson_newton(x, m, n, q, p);
   // xnew= x - (m*x*x*x +n*x*x +p*x +q)/(3*m*x*x +2*n*x +p);
 
-  int nmax = 500;
-  real_t error = 1e3;
-  real_t xnew;
-  real_t xold = x;
-  int i=0;
-  while((error>1e-6)&&(i<nmax)){
-    real_t a=(m*xold*xold*xold +n*xold*xold +p*xold +q);
-    real_t b=(3*m*xold*xold +2*n*xold +p);
-    xnew = xold- a/b;
-    if(isnan(xnew)){
-      xnew = xold;
-      printf("nan\n");
-    }
-    error=abs((xnew-xold)/xold);
-    xold =  xnew;
-    i = i+1;
-  }
-
-  xnew = FMIN(1.0-1e-6,xnew);
-  xnew = FMAX(1e-6,xnew);
-
-  real_t fact = 1.0+Units::SIGMAC*clight_fraction*nHSI*dtSI*(1-xnew);
-  
-  FXSI=FXSI/fact;
-  FYSI=FYSI/fact;
-  FZSI=FZSI/fact;
-  //NSI=NSI/fact;
-  
-   //if((r1<(size*size))&&(((xpos-x1)>0)&&((ypos-y1)>0)&&((zpos-z1)>0)))
-//printf("%f %f %f %f %e %e\n", NSI/fact, NSI - Units::ALPHAB*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x), fact, Units::ALPHAB*nHSI*nHSI*xnew*xnew*dtSI + nHSI*(xnew-x), nHSI, Norg);
+  // Update fluxes
+  real_t fact = 1.0 + Units::SIGMAC*clight_fraction*nHSI*dtSI*(1-xnew);
+  FXSI = FXSI/fact;
+  FYSI = FYSI/fact;
+  FZSI = FZSI/fact;
 
   // New formula for updating NSI (equation 5 from  Aubert & Teyssier 2008)
-  NSI = NSI - Units::ALPHAB*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
+  //NSI=NSI/fact;
+  NSI = NSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
+  NSI = (NSI/nstar)*(aexp*aexp*aexp); // switch back to code units
 
-  NSI=(NSI/nstar)*(aexp*aexp*aexp); // switch back to code units
+  real_t F = sqrt(FXSI*FXSI + FYSI*FYSI + FZSI*FZSI);
+  real_t Fred = F/(ctilde*NSI);
 
-  real_t F=sqrt(FXSI*FXSI+FYSI*FYSI+FZSI*FZSI);
-  real_t Fred=F/(ctilde*NSI);
-
-  if(Fred>1.0){
-    FXSI=FXSI/Fred*ctilde*NSI;
-    FYSI=FYSI/Fred*ctilde*NSI;
-    FZSI=FZSI/Fred*ctilde*NSI;
+  if(Fred > 1.0){
+    FXSI=FXSI/F*ctilde*NSI;
+    FYSI=FYSI/F*ctilde*NSI;
+    FZSI=FZSI/F*ctilde*NSI;
   }
 
-  //zreion update
+  // Zreion update
   real_t zrenew=zreold;
-  if((xnew>0.5)&&(abs(zreold)<=1e-6)){
+  if( xnew>0.5 && abs(zreold)<=1e-6 ){
       zrenew=1.0/aexp-1.0;
-    }
+  }
+    
+  if(apply_cooling){
+    // Compute cooling and heating effects and derive new temperature
+    const real_t c_rate = cooling_rate_density(temp_SI, nHSI, xnew);
+    const real_t h_rate = heating_rate(nHSI, x, xnew, NSI);
+    const real_t coef = 2. * (h_rate - c_rate) * dtSI / (3.0 * nHSI * (1.0 + xnew) * Units::KBOLTZ);
+    const real_t temp_new_SI = FMAX((coef + temp_SI) / (1.0 + xnew - x), 10.0);
+
+    // Compute new e_tot value
+    real_t pressure_new_SI = (gamma0 - 1.0) * 1.5 * nHSI*(1+xnew) * Units::KBOLTZ * temp_new_SI;
+    real_t pressure_new = pressure_new_SI / pstar * (aexp*aexp*aexp*aexp*aexp);
+    e_tot_new = e_cin + pressure_new/(gamma0-1.0);
+  }
 
   // Store results
-  Uout.at(iCell_Uin, State::IDR)=NSI; // there should be a NSMIN like PMIN
-  Uout.at(iCell_Uin, State::IUR)=FXSI;
-  Uout.at(iCell_Uin, State::IVR)=FYSI;
-  Uout.at(iCell_Uin, State::IWR)=FZSI;
-  Uout.at(iCell_Uin, State::IXE)=xnew;
-  Uout.at(iCell_Uin, State::IZR)=zrenew;
-
+  Uout.at(iCell_Uin, State::IDR) = NSI; // there should be a NSMIN like PMIN
+  Uout.at(iCell_Uin, State::IUR) = FXSI;
+  Uout.at(iCell_Uin, State::IVR) = FYSI;
+  Uout.at(iCell_Uin, State::IWR) = FZSI;
+  Uout.at(iCell_Uin, State::IXE) = xnew;
+  Uout.at(iCell_Uin, State::IZR) = zrenew;
+ if(apply_cooling)
+    Uout.at( iCell_Uin, State::Ie_tot) = e_tot_new;
 }
 
 
@@ -198,8 +193,9 @@ private:
   RiemannParams params;
   BoundaryConditions bc_manager;
 
-  real_t rho_crit, ndot;
+  real_t gamma0, rho_crit, ndot;
   RadType mode;
+  bool apply_cooling;
 
 public:
   using State     = State_;
@@ -214,9 +210,11 @@ public:
     timers(timers),
     params(configMap),
     bc_manager(configMap),
+    gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     rho_crit(configMap.getValue<real_t>("ionization", "rho_crit", 0.3)),
     ndot(configMap.getValue<real_t>("ionization", "ndot", 1e56)),
-    mode(configMap.getValue<RadType>("ionization", "mode", CHEM))
+    mode(configMap.getValue<RadType>("ionization", "mode", CHEM)),
+    apply_cooling(configMap.getValue<bool>("ionization", "apply_cooling", true))
   {
   }
 
@@ -254,7 +252,9 @@ public:
     real_t ctilde = scalar_data.get<real_t>("ctilde");  // we use the ctilde at each time step
 
     const RadType mode = this->mode;
+    bool apply_cooling = this->apply_cooling;
 
+    real_t gamma0 = this->gamma0;
     real_t rho_crit = this->rho_crit;
     real_t ndot = this->ndot;
     auto bc_manager = this->bc_manager;
@@ -315,8 +315,8 @@ public:
        if(mode==BUNNY)
           apply_rad_source_bunny<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
         else
-          apply_rad_chem<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], rho_crit, dt, dx, ctilde, aexp, tstar, 
-                                              rhostar, vstar, clight_fraction, size[IX], ndot, mode);
+          apply_rad_chem<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], gamma0, rho_crit, dt, dx, ctilde, aexp, tstar, 
+                                              rhostar, vstar, clight_fraction, size[IX], ndot, mode, apply_cooling);
       });
   });
 

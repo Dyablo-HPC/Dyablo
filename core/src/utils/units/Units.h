@@ -33,11 +33,17 @@ constexpr real_t MHE_OVER_MH = 4.002;
 constexpr real_t HELIUM_MASS = MHE_OVER_MH * PROTON_MASS;
 constexpr real_t NEWTON_G = 6.67384e-11 * Newton * (meter*meter) / (kilogram*kilogram);
 constexpr real_t SOLAR_MASS = 1.989e30 * kilogram;
-constexpr real_t SIGMA = 6.3e-22;
-constexpr real_t SIGMAC = 1.88869e-13;
-constexpr real_t ALPHAB = 2.59e-19;
 constexpr real_t SPEEDOFLIGHT = 299792458 * meter / second;
+//constexpr real_t SIGMA = 6.3e-22;  // black body 50000K
+constexpr real_t SIGMA = 2.493e-22;   // // black body 100000K
+constexpr real_t SIGMAC = SIGMA * SPEEDOFLIGHT;
+constexpr real_t ALPHAB = 2.59e-19;
 constexpr real_t H0 = 70.3;
+constexpr real_t YHE = 0.24; // Helium Mass fraction
+constexpr real_t yHE = (YHE/(1.-YHE)/MHE_OVER_MH); // Helium number fraction
+
+// Newton convergence criterion
+constexpr real_t NEWTON_EPS = 1e-8;
 
 }
 

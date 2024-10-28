@@ -21,6 +21,8 @@ struct AnalyticalFormula_rad_blast : public AnalyticalFormula_base{
     const real_t clight_fraction;
     const int levelMin, bx;
     RadType rad_type;
+    const real_t box_size;
+    const real_t temperature, xe_start;
     real_t rhostar, pstar; 
     
     AnalyticalFormula_rad_blast( ConfigMap& configMap ) :
@@ -36,20 +38,22 @@ struct AnalyticalFormula_rad_blast : public AnalyticalFormula_base{
         clight_fraction(configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1)),
         levelMin(configMap.getValue<real_t>("amr", "level_min", 6)),
         bx(configMap.getValue<real_t>("amr", "bx", 4)),
-        rad_type(configMap.getValue<RadType>("rad", "rad_type", CHEM))
-
+        rad_type(configMap.getValue<RadType>("ionization", "mode", STROM)),
+        box_size(configMap.getValue<real_t>("rad", "box_size", 6.6)),
+        temperature(configMap.getValue<real_t>("rad", "temperature", 1e4)),
+        xe_start(configMap.getValue<real_t>("rad", "xe_start", 1.2e-3))
     {
 
         using namespace Units;
 
         real_t omegam = 0.0;
-        real_t rstar = 6.6 * (Kilo * parsec) ; // box size in m 
+        real_t rstar = box_size * (Kilo * parsec) ; // box size in m 
         real_t dx = rstar/ (pow(2, levelMin) * bx); // Cell size (m)
         real_t tstar = 1.0 * Mega * 365.0*24.0*3600.0; // sec
         real_t vstar = rstar/tstar; //m/s
+        real_t ctilde = clight_fraction * SPEEDOFLIGHT / vstar;
         rhostar = 1e3 * PROTON_MASS; // 1000 atomes/m3
         pstar = rhostar * vstar * vstar;
-        real_t ctilde = clight_fraction * SPEEDOFLIGHT / vstar;
 
         configMap.getValue<real_t>( "cosmology", "omegam", omegam );
         configMap.getValue<real_t>( "cosmology", "dx", dx );
@@ -58,10 +62,11 @@ struct AnalyticalFormula_rad_blast : public AnalyticalFormula_base{
         configMap.getValue<real_t>( "cosmology", "tstar", tstar );
         configMap.getValue<real_t>( "cosmology", "astart", 1.0 );
 
-        if(rad_type==CHEM)
-            configMap.getValue<real_t>( "cosmology", "ctilde", ctilde);
-        else
+        if(rad_type==BUNNY)
             configMap.getValue<real_t>( "cosmology", "ctilde", 0.1);
+        else
+            configMap.getValue<real_t>( "cosmology", "ctilde", ctilde);
+            //scalar_data : iter=0 aexp=1 clight_fraction=0.001 ctilde=0.1 dt=0.09375 dx=1.44641e+19 omegam=0 rhostar=1.67262e-24 time=0 tstar=3.1536e+13 vstar=1.46769e+07 z=0 
     }
 
     KOKKOS_INLINE_FUNCTION
@@ -128,11 +133,11 @@ struct AnalyticalFormula_rad_blast : public AnalyticalFormula_base{
             res.rho_w = 0.0;
             res.rho = 1e3 * PROTON_MASS / rhostar;
 
-            real_t temp = 1e4 * Kelvin;
+            real_t temp = this->temperature * Kelvin;
             real_t p_0 = (gamma0 - 1.0) * 1.5 * 1e3 * KBOLTZ * temp / pstar;
             res.e_tot = p_0/(gamma0-1.0);
-            res.xe = 1.2e-3;
-	        res.zre=-1000.;
+            res.xe = this->xe_start;
+	        res.zre = -1000.0;
         }
         
         return res;

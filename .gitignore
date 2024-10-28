@@ -11,3 +11,8 @@ src/doxygen
 .vscode/settings.json
 .vscode/tasks.json
 src/Doxyfile
+.env
+dyablo.code-workspace
+.vscode/launch.json
+data/*
+.gitignore

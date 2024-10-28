@@ -200,11 +200,7 @@ public:
 
     using namespace Units;
 
-    // Parameters?
-    constexpr real_t YHE = 0.24; // Helium Mass fraction
-    constexpr real_t yHE = (YHE/(1.-YHE)/MHE_OVER_MH); // Helium number fraction
-    constexpr real_t KBOLTZ = Units::KBOLTZ;
-    
+    // Parameters
     real_t gamma0 = this->gamma0;
     real_t omegab = this->omegab;
     real_t omegam = this->omegam;
@@ -239,7 +235,7 @@ public:
       real_t cosmo_rhob = (cosmo_density + 1.0) * omegab * rhoc / (astart * astart * astart);
 
       // Physical pressure
-      real_t cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - YHE) / PROTON_MASS * (1. + yHE)) * KBOLTZ * temp;
+      real_t cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - Units::YHE) / PROTON_MASS * (1. + Units::yHE)) * Units::KBOLTZ * temp;
       real_t p = fmax( cosmo_pressure/pstar * (astart * astart * astart * astart * astart), smallp );
       real_t e_tot = rho*u2/2.0 + p/(gamma0-1.0);
 
