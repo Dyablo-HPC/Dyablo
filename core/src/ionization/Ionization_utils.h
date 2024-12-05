@@ -4,6 +4,8 @@
 
 namespace dyablo {
 
+namespace{
+
     // Collisional ionisation rate in cm^{3}.s^{-1} (Maselli et al. 2003)
     KOKKOS_INLINE_FUNCTION
     real_t gamma_h0(const real_t temp)
@@ -75,8 +77,7 @@ namespace dyablo {
         return res;
     }
 
-    // Case A - HII recombination cooling rate in erg.cm^{3}.s^{-1} (Hui & Gnedin
-    // 1997)
+    // Case A - HII recombination cooling rate in erg.cm^{3}.s^{-1} (Hui & Gnedin 1997)
     KOKKOS_INLINE_FUNCTION
     real_t recombination_cooling_rate_ah(const real_t temp)
     {
@@ -147,8 +148,7 @@ namespace dyablo {
         return res;
     }
 
-    // Collisional exciation cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al.
-    // 2003)
+    // Collisional exciation cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
     KOKKOS_INLINE_FUNCTION
     real_t psi_h0(const real_t temp)
     {
@@ -176,52 +176,26 @@ namespace dyablo {
     KOKKOS_INLINE_FUNCTION
     real_t cooling_rate(const real_t temp, const real_t x)
     {
-        const real_t t0 = x * x;
-        const real_t t1 = 1.0 - x;
-        const real_t t2 = t1 * t1;
-        return (beta_bremsstrahlung(temp) + eta_h0(temp)) * t0 +
-            (psi_h0(temp) + ksi_h0(temp)) * t2;
+        return (beta_bremsstrahlung(temp) + eta_h0(temp)) * x * x +
+            (psi_h0(temp) + ksi_h0(temp)) * (1.0 - x)*(1.0 - x);
     }
 
     KOKKOS_INLINE_FUNCTION
     real_t cooling_rate_density(const real_t temp, const real_t nH, const real_t x_n)
     {
-        const real_t t0 = nH * x_n;
-        const real_t t1 = t0 * t0;
-        const real_t t2 = t0 * nH - t1;
+        const real_t f1 = (nH * x_n) * (nH * x_n);
+        const real_t f2 = (nH * x_n) * nH - f1;
 
-        return (beta_bremsstrahlung(temp) + eta_h0(temp)) * t1 + (psi_h0(temp) + ksi_h0(temp)) * t2;
+        return (beta_bremsstrahlung(temp) + eta_h0(temp)) * f1 + (psi_h0(temp) + ksi_h0(temp)) * f2;
     }
 
     KOKKOS_INLINE_FUNCTION
-    real_t heating_rate(const real_t nH, const real_t x, const real_t x_n, const real_t N)
+    real_t heating_rate(const real_t nH, const real_t x_n, const real_t N, const real_t sigma_n, const real_t sigma_e, const real_t typical_energy)
     {
-        const real_t e = (20.28 - 13.6) * 1.60218e-19;
+        const real_t e = (typical_energy*sigma_e - 13.6*sigma_n) * 1.60218e-19;
+
         // Short time step
-        return nH * (1. - x_n) * N * Units::SIGMAC * e;
-    }
-
-    // TODO: FUNCTION IS NOT SAFE !!!!!!!!!
-    KOKKOS_INLINE_FUNCTION
-    real_t get_root_newton_raphson(const real_t a, const real_t b, const real_t c,
-                                const real_t d, const real_t guess)
-    {
-        real_t x = guess;
-        real_t f = HUGE_VAL;
-        real_t df, t2, t3;
-
-        while (fabs(f) >= Units::NEWTON_EPS) {
-            // Intermediate variables
-            t2 = x * x;
-            t3 = x * t2;
-
-            // Polynomial and derivative evaluation
-            f = a * t3 + b * t2 + c * x + d;
-            df = 3. * a * t2 + 2. * b * x + c;
-
-            x -= f / df;
-        }
-        return x;
+        return nH * (1.0 - x_n) * N * e;
     }
 
     KOKKOS_INLINE_FUNCTION
@@ -252,4 +226,107 @@ namespace dyablo {
         return xnew;
     }
 
+
+    void spectrum_BBody(real_t* energy, real_t* spec, real_t temp, size_t size){
+        real_t Estar = temp * Units::KBOLTZ / Units::EV;
+        real_t x = 0.0;
+        for(size_t i=0; i<size; i++){
+            x = energy[i] / Estar;
+            spec[i] = x*x*x / (exp(x) - 1 + 1e-9); // adimensionalized spectrum
+        }
+    }
+
+
+    void sigma_HI(real_t* egy, real_t* sig, size_t size){
+
+        // Table E1 & E2 Rosdahl+
+        real_t EION = 13.6; // eV
+        real_t E0 = 0.4298; // eV
+        real_t S0 = 5.475e-14; // cm2
+        real_t P = 2.963;
+        real_t ya = 32.88;
+        real_t yw = 0.0;
+        real_t y0 = 0.0; 
+        real_t y1 = 0.0;
+
+        real_t x = 0;
+        real_t y = 0;
+
+        // Formula E1 from Rosdahl +
+        for(size_t i=0; i<size; i++){
+            x = egy[i]/E0-y0;
+            y = sqrt(x*x + y1*y1);
+            sig[i] = S0*((x-1.0)*(x-1.0)+yw*yw)* pow(y,(0.5*P-5.5)) / pow((1.0 + sqrt(y/ya)),P);
+
+            // Cross section is zero below ionisation energy
+            if(x <= EION)
+                sig[i] = 0;
+       
+            // Switch from cm2 to m2
+            sig[i] = sig[i]*1e-4;
+        } 
+
+    }
+
+
+    // Trapezoidal rule for integration
+    real_t trapezoid(real_t* y, real_t* x, size_t size){
+        real_t sum = 0.0;
+        for(size_t i=0; i<size-1; i++)
+            sum = sum + 0.5*(y[i]+y[i+1])*(x[i+1]-x[i]);
+        return sum;
+    }
+
+
+    auto computeSigma(real_t temp){
+
+        struct S {
+            real_t sn;
+            real_t se;
+            real_t etyp;
+        } s;
+
+        // Max energy for computations (eV)
+        real_t egymax = 500.0;
+
+        // Sampling points number for energy
+        size_t negy = 163840;
+
+        // An energy array in eV
+        real_t egy[negy];
+        real_t step = (egymax-13.6)/(negy-1.0);
+        for(size_t i=0; i<negy; i++)
+            egy[i] = 13.6 + i*step;
+
+        // Ionization cross section as a function of energy
+        real_t sig[negy];
+        sigma_HI(egy, sig, negy); 
+
+        real_t spec[negy];  
+        spectrum_BBody(egy, spec, temp, negy);
+
+        real_t sig_spec[negy];
+        real_t spec_norm[negy];
+        real_t sig_spec_norm[negy];
+
+        for(size_t i=0; i<negy; i++){
+            sig_spec[i] = sig[i]*spec[i];
+            spec_norm[i] = spec[i]/(egy[i] + 1e-9);
+            sig_spec_norm[i] = spec_norm[i]*sig[i];
+        }
+
+        // Number averaged cross section
+        s.sn = trapezoid(sig_spec_norm, egy, negy) / trapezoid(spec_norm, egy, negy);
+
+        // Energy averaged cross section
+        s.se = trapezoid(sig_spec, egy, negy) / trapezoid(spec, egy, negy);
+
+        // Typical energy
+        s.etyp = trapezoid(spec, egy, negy) / trapezoid(spec_norm, egy, negy);
+
+        printf("T_bb=%f sigma_n=%e sigma_e=%e typical_energy=%f\n", temp, s.sn, s.se, s.etyp);
+
+        return s;
+    }
+}
 }

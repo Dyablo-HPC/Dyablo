@@ -433,10 +433,11 @@ public:
         configMap,
         m_foreach_cell,
         timers);
-    }
 
-    if( this->ion_updater ){
-      m_rad_type = configMap.getValue<RadType>("ionization", "mode", CHEM);
+      m_rad_type = configMap.getValue<RadType>("ionization", "mode", REGULAR);
+      m_scalar_data.set("sigma_n_c", configMap.getValue<real_t>("ionization", "sigma_n_c", 4.8874e-16));
+      m_scalar_data.set("sigma_e_c", configMap.getValue<real_t>("ionization", "sigma_e_c", 3.2883e-16));
+      m_scalar_data.set("typical_energy", configMap.getValue<real_t>("ionization", "typical_energy", 29.611));
     }
 
     // Sanity check : No sense in doing parabolic update nor cooling without hydro 
@@ -629,12 +630,7 @@ public:
       real_t aexp = cosmo_manager->cosmo_proxy ? 1.0 : cosmo_manager->timeToExpansion(time);
       m_scalar_data.set("aexp", aexp);
       m_scalar_data.set("z", 1.0/(aexp)-1.0);
-
-      if(this->m_rad_type==BUNNY)
-          m_scalar_data.set("ctilde", 0.1);
-      else
-        m_scalar_data.set("ctilde", cOld*aexp/aexpOld);
-
+      m_scalar_data.set("ctilde", cOld*aexp/aexpOld);
     }
 
     // Compute new dt
@@ -712,6 +708,7 @@ public:
       fields_to_exchange.push_back("fz_rad");
       fields_to_exchange.push_back("xe");
       fields_to_exchange.push_back("zre");
+      fields_to_exchange.push_back("temp");
     }
 
     timers.get("MPI ghosts").start();
@@ -789,7 +786,7 @@ public:
     // Radiative transfer
     if( this->rad_updater ){
 
-      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next"});
+      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next", "temp_next"});
 
         rad_updater->update( U, m_scalar_data );
 
@@ -804,12 +801,13 @@ public:
         U.move_field( "fz_rad", "fz_rad_next" );
         U.move_field( "xe", "xe_next" );
 	      U.move_field( "zre", "zre_next" );
+        U.move_field( "temp", "temp_next" );
     }
 
     // Ionization process
     if( this->ion_updater ){
 
-      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next"});
+      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next", "e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "xe_next", "zre_next", "temp_next"});
 
         ion_updater->update( U, m_scalar_data );
 
@@ -823,7 +821,8 @@ public:
         U.move_field( "fy_rad", "fy_rad_next" ); 
         U.move_field( "fz_rad", "fz_rad_next" );
         U.move_field( "xe", "xe_next" );
-	U.move_field( "zre", "zre_next" );
+	      U.move_field( "zre", "zre_next" );
+        U.move_field( "temp", "temp_next" );
     }
 
     m_iteration_handler->next_iter(m_scalar_data);
