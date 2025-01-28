@@ -53,7 +53,7 @@ template<int ndim, typename State>
    void apply_rad_chem( const CellIndex& iCell_Uin,
                         const FieldArray& Uout,
                         real_t xpos, real_t ypos, real_t zpos, real_t gamma0, real_t rho_crit,
-                        real_t dt, real_t dx, real_t ctilde, real_t aexp, real_t tstar, real_t rhostar, 
+                        real_t dt, real_t dx, real_t ctilde, real_t aexp, real_t tstar, real_t box_size, real_t rhostar, 
                         real_t vstar, real_t size, real_t Ndot, RadType mode,
                         bool apply_cooling, bool dynamic, real_t sigma_n_c, real_t sigma_e_c, real_t typical_energy)
 {
@@ -166,6 +166,13 @@ template<int ndim, typename State>
       zrenew = 1.0/aexp-1.0;
   }
 
+  // Special case for Iliev 3 test where we overwrite the flux
+  if(mode==SHADOW && xpos<=1.0/box_size){
+      FXSI = 1e10/(nstar*vstar);
+      FYSI = 0.0;
+      FZSI = 0.0;
+  }
+
   // Store results
   Uout.at(iCell_Uin, State::IDR) = NSI_new; // there should be a NSMIN like PMIN
   Uout.at(iCell_Uin, State::IUR) = FXSI;
@@ -256,14 +263,15 @@ public:
     real_t dt = scalar_data.get<real_t>("dt");
     real_t aexp = scalar_data.get<real_t>("aexp");
     real_t tstar = scalar_data.get<real_t>("tstar");
-    real_t rhostar = scalar_data.get<real_t>("rhostar");
     real_t vstar = scalar_data.get<real_t>("vstar");
+    real_t rhostar = scalar_data.get<real_t>("rhostar");
     real_t dx = scalar_data.get<real_t>("dx");
     real_t clight_fraction = scalar_data.get<real_t>("clight_fraction");
     real_t ctilde = scalar_data.get<real_t>("ctilde");  // we use the ctilde at each time step
     real_t sigma_n_c = scalar_data.get<real_t>("sigma_n_c");  
     real_t sigma_e_c = scalar_data.get<real_t>("sigma_e_c");  
     real_t typical_energy = scalar_data.get<real_t>("typical_energy");
+    real_t box_size = vstar*tstar/dx;
 
     const RadType mode = this->mode;
     bool apply_cooling = this->apply_cooling;
@@ -330,7 +338,7 @@ public:
        if(mode==BUNNY)
           apply_rad_source_bunny<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ]);
         else
-          apply_rad_chem<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], gamma0, rho_crit, dt, dx, ctilde, aexp, tstar, 
+          apply_rad_chem<ndim, ConsRadState>(iCell_Uout, Uout, cen[IX], cen[IY], cen[IZ], gamma0, rho_crit, dt, dx, ctilde, aexp, tstar, box_size,
                                               rhostar, vstar, size[IX], ndot, mode, apply_cooling, dynamic, sigma_n_c, sigma_e_c, typical_energy);
       });
   });

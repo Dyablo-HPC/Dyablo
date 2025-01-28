@@ -84,17 +84,19 @@ inline named_enum<DiffusivityMode>::init_list named_enum<DiffusivityMode>::names
 }
 
 enum RadType {
-  BUNNY,
   REGULAR,
-  STROMGREN
+  BUNNY,
+  STROMGREN,
+  SHADOW
 };
 
 template<>
 inline named_enum<RadType>::init_list named_enum<RadType>::names() 
 {
   return {
-    {RadType::BUNNY, "bunny"},
     {RadType::REGULAR, "regular"},
-    {RadType::STROMGREN, "stromgren"}
+    {RadType::BUNNY, "bunny"},
+    {RadType::STROMGREN, "stromgren"},
+    {RadType::SHADOW, "shadow"},
   };
 }
