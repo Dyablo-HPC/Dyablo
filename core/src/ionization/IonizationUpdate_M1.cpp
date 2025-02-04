@@ -129,7 +129,7 @@ template<int ndim, typename State>
   // xnew= x - (m*x*x*x +n*x*x +p*x +q)/(3*m*x*x +2*n*x +p);
 
   // Update NSI (equation 5 from  Aubert & Teyssier 2008)
-  real_t NSI_new = NSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
+  real_t NSI_new = NSI + beta*nHSI*nHSI*(1.-xnew)*xnew*dtSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
   NSI_new = (NSI_new/nstar)*(aexp*aexp*aexp); // switch back to code units
 
   // Update fluxes
