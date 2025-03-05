@@ -1,5 +1,6 @@
 #include "InitialConditions_analytical.h"
 #include "AnalyticalFormula_tools.h"
+#include "utils/units/Units.h"
 
 namespace dyablo{
 
@@ -11,9 +12,11 @@ struct AnalyticalFormula_Zeldovitch_pancake : public AnalyticalFormula_base{
   const real_t smallc;
   const real_t smallp;
   const real_t error_max;
-  const real_t xmin, xmax;
+  const real_t zmin, zmax;
   real_t omegab;
   real_t omegam;
+  real_t omegav;
+  real_t H0;
   real_t vmax;
   real_t fact;
 
@@ -24,20 +27,73 @@ struct AnalyticalFormula_Zeldovitch_pancake : public AnalyticalFormula_base{
     smallc(configMap.getValue<real_t>("hydro","smallc", 1e-10)),
     smallp(smallc*smallc / gamma0),
     error_max(configMap.getValue<real_t>("amr", "error_max", 0.8)),
-    xmin( configMap.getValue<real_t>("mesh","xmin", 0) ),
-    xmax( configMap.getValue<real_t>("mesh","xmax", 1) ),
-    omegab(configMap.getValue<real_t>("cosmology","omegab", 0.999)),
-    omegam(configMap.getValue<real_t>("cosmology","omegam", 1.0))
+    zmin( configMap.getValue<real_t>("mesh","zmin", 0) ),
+    zmax( configMap.getValue<real_t>("mesh","zmax", 1) ),
+    omegab(configMap.getValue<real_t>("cosmology","omegab", 0.049)),
+    omegam(configMap.getValue<real_t>("cosmology","omegam", 0.3)),
+    H0(configMap.getValue<real_t>("cosmology","H0", 67.0)),
+    omegav(configMap.getValue<real_t>("cosmology","omegav", 0.7))
   {
     DYABLO_ASSERT_HOST_RELEASE(ndim == 3, "Initial conditions only for 3D");
 
-    real_t a_cross = configMap.getValue<real_t>("zeldovitch_pancake", "aCross", 0.1);
-    real_t a_start = configMap.getValue<real_t>("cosmology", "aStart", 0.01);
+    real_t across = configMap.getValue<real_t>("zeldovitch_pancake", "aCross", 0.1);
+    real_t astart = configMap.getValue<real_t>("cosmology", "aStart", 0.01);
+      
+    real_t omegak = 1.0 - omegam - omegav;
+    real_t etastart    = sqrt(omegam / astart + omegav * astart * astart + omegak);
+    real_t etacross    = sqrt(omegam / across + omegav * across * across + omegak);
 
-    real_t zc = 1/a_cross - 1;
-    real_t zi = 1/a_start - 1;
-    this->vmax = (1/(M_PI)) * (1+zc)/std::pow(1+zi, 1.5);
-    this->fact = (1+zc)/(1+zi);
+    real_t dladt = astart * etastart;
+
+    real_t fomega = 1.0;
+    real_t dcross = 1.0;
+    real_t dplus =  1.0;
+
+    if (omegam >= 1.0 && omegav <= 0.0)
+      fomega = 1.0;
+    else
+    {
+      {
+        auto ddplus = [&](real_t a)
+        {
+          if (a <= 0.0)
+            return 0.0;
+
+          real_t eta = sqrt(omegam / a + omegav * a * a + 1.0 - omegam - omegav);
+          return 2.5 / (eta * eta * eta);
+        };
+
+        //------------------------------ DPLUS
+        // UGLY trapezoid rule integration
+        const real_t Np = 10000;
+        const real_t da = astart / Np;
+        real_t sum      = 0.0;
+        for (int i = 0; i < Np; ++i)
+        {
+          sum += 0.5 * (ddplus(i * da) + ddplus((i + 1) * da));
+        }
+        sum *= da;
+
+        dplus = etastart / astart * sum;
+
+        //------------------------------ DCROSS
+        const real_t db = across / Np;
+        sum      = 0.0;
+        for (int i = 0; i < Np; ++i)
+        {
+          sum += 0.5 * (ddplus(i * db) + ddplus((i + 1) * db));
+        }
+        sum *= db;
+
+        dcross = etacross / across * sum;
+      }
+      fomega = (2.5 / dplus - 1.5 * omegam / astart - omegak) / (etastart * etastart);
+    }
+    this->fact = dplus / dcross;
+
+    real_t Lz = (zmax-zmin);
+    this->vmax = dplus / dcross * fomega * dladt / (2*M_PI) * Lz * H0; // m/s
+    //printf("vmax=%e\n",vmax);    
   }
 
 
@@ -55,22 +111,22 @@ struct AnalyticalFormula_Zeldovitch_pancake : public AnalyticalFormula_base{
   KOKKOS_INLINE_FUNCTION
   ConsHydroState value( real_t x, real_t y, real_t z, real_t dx, real_t dy, real_t dz ) const
   {
-    PrimHydroState res {};
+    PrimHydroState res {};        
+    real_t rhoc = 3.0 * H0 * H0 /( 8.0 * M_PI * Units::NEWTON_G);
 
-    res.rho = (this->omegab/this->omegam) * (1 - fact*cos(2*M_PI*x));  // equation 105 bryan et al  // ressayer la formule ramses
-    //res.rho = (this->omegab/this->omegam) * (1 + fact*cos(2*M_PI*x)); //equation 28 ramses elle marche moins bien
-    res.p = this->smallp;
+    real_t Lz= (zmax-zmin);
 
-    // 0 at edges and center of box,
-    // velocity vmax towards center at 1/4, 3/4 box
-    // https://arxiv.org/abs/astro-ph/0111367
-    // u = -1/2pi * (1+zc)/(1+zi)^3/2 * sin( 2pi x )     (22)
-    res.u   = vmax * sin( x * 2 * M_PI );
+    res.rho = (this->omegab) / (1.0 + fact*cos( z * 2 * M_PI / Lz)) * rhoc ; // kg/m3
+
+    res.p = 1.5*(res.rho/Units::PROTON_MASS)*Units::KBOLTZ * 3.0; // assumes 3K
+  
+    res.u   = 0.0;
     res.v   = 0.0;
-    res.w   = 0.0;
+    res.w   = vmax * sin( z * 2 * M_PI / Lz); // m/s
+    //printf("vmax=%e\n",vmax);
 
     ConsHydroState cons_res = primToCons<3>(res, gamma0);
-    return cons_res; 
+    return cons_res;
   }
 };
 } // namespace dyablo

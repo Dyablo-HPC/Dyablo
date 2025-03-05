@@ -26,7 +26,7 @@ public:
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.4)),
     smallr(configMap.getValue<real_t>("hydro", "smallr", 1e-10)),
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
-    smallp(smallc * smallc / gamma0),
+    smallp(configMap.getValue<real_t>("hydro", "smallp", 1e-10)),
     clight_fraction(configMap.getValue<real_t>("cosmology", "clight_fraction", 0.1)),
     xe_start(configMap.getValue<real_t>("rad", "xe_start", 1.2e-3)),
     zre_start(configMap.getValue<real_t>("ionization", "zre_start", -1000.0)),
@@ -52,6 +52,7 @@ public:
     auto set_or_check = [&]( std::string section, std::string param, auto val )
     {
       using T = decltype(val);
+      
       if( configMap.hasValue(section, param) )
       {
         DYABLO_ASSERT_HOST_RELEASE( configMap.getValue< T >(section, param) == val, 
@@ -64,17 +65,8 @@ public:
         configMap.getValue< T >(section, param, val);
     };
 
-    {
-      // Mean mass for a raw cell used for refinement
-      double mass0 = 1.0/(header.nx*header.ny*header.nz);
-      std::cout << "COSMO mass0=" << mass0 << std::endl;
 
-      real_t mass_coarsen_factor = configMap.getValue<real_t>("cosmology", "mass_coarsen_factor", 0.1);
-      real_t mass_refine_factor = configMap.getValue<real_t>("cosmology", "mass_refine_factor", 1.0);
-
-      set_or_check("amr", "mass_coarsen", mass0*mass_coarsen_factor);
-      set_or_check("amr", "mass_refine", mass0*mass_refine_factor);
-    }
+    using namespace Units;
 
     DYABLO_ASSERT_HOST_RELEASE( 0 == header.nx%foreach_cell.blockSize()[IX], "Block size (x) is not compatible with grafic file" );
     DYABLO_ASSERT_HOST_RELEASE( 0 == header.ny%foreach_cell.blockSize()[IY], "Block size (y) is not compatible with grafic file" );
@@ -82,12 +74,28 @@ public:
     set_or_check( "amr", "coarse_oct_resolution_x", header.nx/foreach_cell.blockSize()[IX] );
     set_or_check( "amr", "coarse_oct_resolution_y", header.ny/foreach_cell.blockSize()[IY] );
     set_or_check( "amr", "coarse_oct_resolution_z", header.nz/foreach_cell.blockSize()[IZ] );
-    this->xmin = header.xo;
-    set_or_check( "mesh", "xmin", header.xo );
-    this->ymin = header.yo;
-    set_or_check( "mesh", "ymin", header.yo );
-    this->zmin = header.zo;
-    set_or_check( "mesh", "zmin", header.zo );
+    
+    /*
+    // NOTE : Ideally xmin, xmax, etc. should be computed from the grafic header (like below). 
+    // But now the set_or_check systematically fail, because xmin,... are set from AMRBlockForeachCell and the values are like 1e23.
+    // So the compare fails because of a lack of precision. This will be fixed and uncommented when we use Mpc values in the ini files.
+    // For the moment we assume that the CORRECT xmin and xmax are given in the ini file and 
+    // are consistent with the grafic IC files
+    
+    this->xmin = header.xo * (Mega * parsec);
+    set_or_check( "mesh", "xmin", header.xo * (Mega * parsec));
+    this->ymin = header.yo * (Mega * parsec);
+    set_or_check( "mesh", "ymin", header.yo * (Mega * parsec));
+    this->zmin = header.zo * (Mega * parsec);
+    set_or_check( "mesh", "zmin", header.zo * (Mega * parsec));
+
+    this->xmax = header.nx * header.dx * (Mega * parsec) + this->xmin; 
+    set_or_check( "mesh", "xmax", header.nx * header.dx * (Mega * parsec) + this->xmin);
+    this->ymax = header.ny * header.dx * (Mega * parsec) + this->ymin;
+    set_or_check( "mesh", "ymax", header.ny * header.dx * (Mega * parsec) + this->ymin);
+    this->zmax = header.nz * header.dx * (Mega * parsec) + this->zmin;
+    set_or_check( "mesh", "zmax", header.nz * header.dx * (Mega * parsec) + this->zmin);
+    */
 
     this->astart = header.astart;
     set_or_check( "cosmology", "astart", header.astart );
@@ -96,7 +104,6 @@ public:
     set_or_check( "cosmology", "omegav", header.ov );
     this->omegab = configMap.getValue<real_t>("cosmology", "omegab", 0.049);
 
-    using namespace Units;
 
     this->H0 = header.H0 * (Kilo * meter) / second / (Mega * parsec); // Hubble constant (s-1)
     set_or_check( "cosmology", "H0", H0 );
@@ -104,25 +111,41 @@ public:
     set_or_check( "cosmology", "dx", dx );
 
     rhoc = 3. * H0 * H0 / (8. * M_PI * NEWTON_G); // comoving critical density (kg/m3)
-    real_t rstar = header.nx * header.dx * (Mega * parsec); // box size in m 
-    tstar = 2. / H0 / sqrt(omegam); // sec
-    vstar = rstar / tstar; //m/s
-    rhostar = rhoc * omegam;
-    pstar = rhostar * vstar * vstar;
+
+    // NOTE : still here for the moment, but the star units should eventually disappear
+    tstar = 1.0;
+    vstar = 1.0;
+    rhostar = 1.0; 
+    pstar = 1.0; 
 
     set_or_check( "cosmology", "vstar", vstar );
     set_or_check( "cosmology", "rhostar", rhostar );
     set_or_check( "cosmology", "tstar", tstar );
-    set_or_check( "cosmology", "ctilde", clight_fraction * 3e5 * (Kilo*meter/second) * astart/vstar);
+    set_or_check( "cosmology", "ctilde", clight_fraction * SPEEDOFLIGHT * astart);
 
     real_t cosmo_z = 1. / astart - 1.;
-    this->temp = 317.5 * (cosmo_z * cosmo_z) / (151.0 * 151.0);
+    this->temp = 317.5 * Kelvin * (cosmo_z * cosmo_z) / (151.0 * 151.0);
 
     // Compute sigma_n, sigma_e and typical energy
     auto s = computeSigma(this->temperature_bb);
     set_or_check( "ionization", "sigma_n_c", s.sn * clight_fraction * SPEEDOFLIGHT );
     set_or_check( "ionization", "sigma_e_c", s.se * clight_fraction * SPEEDOFLIGHT );
     set_or_check( "ionization", "typical_energy", s.etyp);
+
+    {
+      // Mean mass for a raw cell used for refinement
+      //double mass0 = 1.0/(header.nx*header.ny*header.nz);
+      double mass0 = omegam * rhoc * (dx *dx *dx) ;//1.0/(header.nx*header.ny*header.nz);
+
+      std::cout << "COSMO mass0=" << mass0 << std::endl;
+
+      real_t mass_coarsen_factor = configMap.getValue<real_t>("cosmology", "mass_coarsen_factor", 0.1);
+      real_t mass_refine_factor = configMap.getValue<real_t>("cosmology", "mass_refine_factor", 1.0);
+
+      set_or_check("amr", "mass_coarsen", mass0 * mass_coarsen_factor);
+      set_or_check("amr", "mass_refine", mass0 * mass_refine_factor);
+    }
+
   }
 
   void init( UserData& U )
@@ -215,12 +238,9 @@ public:
     // Parameters
     real_t gamma0 = this->gamma0;
     real_t omegab = this->omegab;
-    real_t omegam = this->omegam;
     real_t astart = this->astart;
     real_t smallp = this->smallp;
     real_t rhoc = this->rhoc;
-    real_t pstar = this->pstar;
-    real_t vstar = this->vstar;
     real_t xe_start = this->xe_start;
     real_t zre_start = this->zre_start;
     real_t temp = this->temp;
@@ -233,22 +253,22 @@ public:
       real_t cosmo_vely = Uinout.at( iCell, IV );
       real_t cosmo_velz = Uinout.at( iCell, IW );
 
-      real_t u = cosmo_velx * 1e3 * astart / vstar;
-      real_t v = cosmo_vely * 1e3 * astart / vstar;
-      real_t w = cosmo_velz * 1e3 * astart / vstar;
+      real_t u = cosmo_velx * 1e3 * astart;
+      real_t v = cosmo_vely * 1e3 * astart;
+      real_t w = cosmo_velz * 1e3 * astart;
       real_t u2 = u * u + v * v + w * w;
-
-      real_t rho = (cosmo_density + 1.0) * omegab / omegam;
-      real_t rho_u = rho * u;
-      real_t rho_v = rho * v;
-      real_t rho_w = rho * w;
 
       // Physical baryon density in kg/m3
       real_t cosmo_rhob = (cosmo_density + 1.0) * omegab * rhoc / (astart * astart * astart);
 
+      real_t rho   = cosmo_rhob * (astart * astart * astart);//(cosmo_density + 1.0) * omegab / omegam;
+      real_t rho_u = rho * u;
+      real_t rho_v = rho * v;
+      real_t rho_w = rho * w;
+
       // Physical pressure
       real_t cosmo_pressure = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - Units::YHE) / PROTON_MASS * (1. + Units::yHE)) * Units::KBOLTZ * temp;
-      real_t p = fmax( cosmo_pressure/pstar * (astart * astart * astart * astart * astart), smallp );
+      real_t p = fmax( cosmo_pressure * (astart * astart * astart * astart * astart), smallp );
       real_t e_tot = rho*u2/2.0 + p/(gamma0-1.0);
 
       // Hydro
@@ -259,7 +279,7 @@ public:
       Uinout.at( iCell, IW ) = rho_w;
 
       // Rad
-      Uinout.at( iCell, IDR ) = 1e-18;
+      Uinout.at( iCell, IDR ) = 1e-18; // used to be small for adimensional quantites, to be checked when switching to SI units
       Uinout.at( iCell, IUR ) = 0.0;
       Uinout.at( iCell, IVR ) = 0.0;
       Uinout.at( iCell, IWR ) = 0.0;
@@ -300,6 +320,8 @@ private:
   
   // Cosmo params
   real_t xmin, ymin, zmin;
+  real_t xmax, ymax, zmax;
+
   real_t omegab;
   real_t astart, omegam;
   real_t H0;

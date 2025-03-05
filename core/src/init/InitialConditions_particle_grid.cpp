@@ -5,6 +5,8 @@
 #include "particles/ForeachParticle.h"
 
 #include "states/State_forward.h"
+#include "utils/units/Units.h"
+
 
 namespace dyablo{
 
@@ -57,6 +59,8 @@ public:
       real_t omegam = configMap.getValue<real_t>( "cosmology", "omegam" );
       real_t omegab = configMap.getValue<real_t>( "cosmology", "omegab" );
       real_t omegav = configMap.getValue<real_t>( "cosmology", "omegav" );
+      real_t H0 = configMap.getValue<real_t>( "cosmology", "H0" );
+
       
       real_t omegak = 1.0 - omegam - omegav;
       real_t eta    = sqrt(omegam / astart + omegav * astart * astart + omegak);
@@ -93,8 +97,11 @@ public:
         fomega = (2.5 / dplus - 1.5 * omegam / astart - omegak) / (eta * eta);
       }
 
-      default_total_mass = 1.0-omegab/omegam;
-      default_dt_perturb = 1/ (2 * fomega * dladt / sqrt(omegam));
+      real_t rhoc = 3.0 * H0 * H0 /( 8.0 * M_PI * Units::NEWTON_G);
+      real_t Vbox = (xmax-xmin) * (ymax-ymin) * (zmax -zmin);
+
+      default_total_mass = (omegam-omegab) * rhoc * Vbox;
+      default_dt_perturb = 1/ (fomega * dladt )/ H0;
     }
 
     this->total_mass = configMap.getValue<real_t>("particle_grid", "total_mass", default_total_mass);

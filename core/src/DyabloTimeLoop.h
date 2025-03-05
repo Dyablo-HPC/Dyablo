@@ -85,7 +85,7 @@ public:
   real_t t_end; // End value for selected scalar_data variable t_end_var
   bool use_t_end; // enable/disable termination when end value is attaigned (default on t_end is positive, but can be overriden )
   real_t t_end_epsilon = 0;
-  real_t omega_m=0, omega_v=0;
+  real_t omega_m=0, omega_v=0, H0=0;;
 
   IterationHandler(ConfigMap& configMap, const ScalarSimulationData& scalar_data )
   : output_frequency     ( "iter", configMap.getValue<int>("run", "output_frequency",       -1), scalar_data ),
@@ -128,6 +128,7 @@ public:
       this->t_end_epsilon = 2e-8; // This is related to romberg precision in CosmoManager
       this->omega_m = configMap.getValue<real_t>( "cosmology", "omegam" );
       this->omega_v = configMap.getValue<real_t>( "cosmology", "omegav" );
+      this->H0 = configMap.getValue<real_t>( "cosmology", "H0" );
     }
     else if( t_end_var != "time" ) 
       std::cout << "WARNING : can't correct dt to match t_end, possible overshoot. var=" << t_end_var << std::endl;
@@ -196,7 +197,7 @@ public:
       {
         real_t aexp = scalar_data.get<real_t>("aexp");
         real_t da_max = t_end/aexp;
-        real_t dt_max = CosmoManager::static_compute_cosmo_dt(this->omega_m, this->omega_v, aexp, da_max);
+        real_t dt_max = CosmoManager::static_compute_cosmo_dt(this->omega_m, this->omega_v, this->H0, aexp, da_max);
         scalar_data.get<real_t>("dt") = std::min( scalar_data.get<real_t>("dt") , dt_max );
       }
     }
