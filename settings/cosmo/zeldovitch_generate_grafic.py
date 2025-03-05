@@ -60,9 +60,8 @@ rhobar = omegab/omegam
 
 # Pancake physics
 zstart = 50 # redshift start
-zcross = 5.0 # redshift of the collapse
 LboxMpc = 10.0 # box size in Mpc (and not in Mpc/h)
-across = 1.0/(1.0 + zcross)
+across = 0.16
 astart = 1.0/(1.0 + zstart)
 
 # Box parameters
