@@ -119,7 +119,7 @@ public:
   }
 
   void computeFLM() {
-    const real_t a_ext = a_end;
+    const real_t a_ext = a_end * 1.1; // Getting a safety margin;
     const real_t delta_a = a_ext - a_start;
     
     lookup_a.reserve(lookup_size);
