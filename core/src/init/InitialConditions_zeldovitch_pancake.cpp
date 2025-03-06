@@ -116,13 +116,16 @@ struct AnalyticalFormula_Zeldovitch_pancake : public AnalyticalFormula_base{
 
     real_t Lz= (zmax-zmin);
 
-    res.rho = (this->omegab) / (1.0 + fact*cos( z * 2 * M_PI / Lz)) * rhoc ; // kg/m3
+    // Note : here we don't compute the density from the unperturbed position q
+    // for astart <1e-2 q and x differ at less than the percent level
+
+    res.rho = (this->omegab) / (1.0 + fact*cos( x * 2 * M_PI / Lz)) * rhoc ; // kg/m3
 
     res.p = 1.5*(res.rho/Units::PROTON_MASS)*Units::KBOLTZ * 3.0; // assumes 3K
   
-    res.u   = 0.0;
+    res.u   = vmax * sin( x * 2 * M_PI / Lz); // m/s 
     res.v   = 0.0;
-    res.w   = vmax * sin( z * 2 * M_PI / Lz); // m/s
+    res.w   = 0.0;
     //printf("vmax=%e\n",vmax);
 
     ConsHydroState cons_res = primToCons<3>(res, gamma0);
