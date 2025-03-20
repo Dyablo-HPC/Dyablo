@@ -13,23 +13,22 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
                     const UserData::FieldAccessor& Uout,
                     int ndim, real_t xpos, real_t ypos, real_t zpos, real_t source_position,
                     real_t gamma0, real_t rho_crit,
-                    real_t dt, real_t dx, real_t ctilde, real_t aexp, real_t tstar, real_t rhostar, 
-                    real_t vstar, real_t size, real_t Ndot, real_t box_size, RadType mode,
+                    real_t dt, real_t ctilde, real_t aexp,
+                    real_t size, real_t Ndot, RadType mode,
                     bool apply_cooling, bool coupling, real_t sigma_n_c, real_t sigma_e_c, real_t typical_energy)
 {
   
-  real_t dtSI = dt*tstar*(aexp*aexp); // Timestep in s
-  real_t dxSI = dx*aexp; // dx in m
-  real_t nstar = rhostar/Units::PROTON_MASS;
+  real_t dtSI = dt*(aexp*aexp); // Timestep in s
+  real_t sizeSI = size*aexp; // cell size in m
 
    // Local Gaz density
   real_t rho = Uout.at(iCell_Uin, VarIndex_Chem::Irho);
-  real_t rhoSI = rho*rhostar/(aexp*aexp*aexp); // Physical gas density in kg/m3. We expect to have rhoSI = 1e3*mass_proton 
+  real_t rhoSI = rho/(aexp*aexp*aexp); // Physical gas density in kg/m3. We expect to have rhoSI = 1e3*mass_proton 
   real_t nHSI = rhoSI/Units::PROTON_MASS; // Physical atom number density in atoms/m3
 
   // Local Photon number Density
   real_t Norg = Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad);
-  real_t NSI = Norg*nstar/(aexp*aexp*aexp);
+  real_t NSI = Norg/(aexp*aexp*aexp);
 
   // Local Flux. 
   // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
@@ -49,10 +48,9 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t rho_v = Uout.at(iCell_Uin, VarIndex_Chem::Irho_vy);
   real_t rho_w = Uout.at(iCell_Uin, VarIndex_Chem::Irho_vz);
 
-  real_t pstar = rhostar * vstar * vstar;
   real_t e_cin = 0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho;
   real_t pressure = (e_tot - e_cin)*(gamma0-1.0);
-  real_t pressure_SI = pressure*pstar/(aexp*aexp*aexp*aexp*aexp);
+  real_t pressure_SI = pressure/(aexp*aexp*aexp*aexp*aexp);
 
   real_t temp_SI = Uout.at(iCell_Uin, VarIndex_Chem::Itemp);
   // In case of coupling mode, we need to recompute the temperature related to the e_tot and rho
@@ -68,8 +66,8 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t r1 = (xpos-x1)*(xpos-x1)+(ypos-y1)*(ypos-y1)+(zpos-z1)*(zpos-z1);
   
   // Increase the photons number density due to sources when criterion is met
-  if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<size*size && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
-    deltaN = dtSI*(Ndot/(dxSI*dxSI*dxSI)); 
+  if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
+    deltaN = dtSI*(Ndot/(sizeSI*sizeSI*sizeSI));
     NSI = NSI+deltaN;
   }
 
@@ -90,7 +88,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
   // Update NSI (equation 5 from  Aubert & Teyssier 2008)
   real_t NSI_new = NSI + beta*nHSI*nHSI*(1.-xnew)*xnew*dtSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
-  NSI_new = (NSI_new/nstar)*(aexp*aexp*aexp); // switch back to code units
+  NSI_new = NSI_new*(aexp*aexp*aexp); // switch back to code units
 
   // Update fluxes
   real_t fact = 1.0 + sigma_n_c*nHSI*dtSI*(1-xnew); //fact is dimensionless
@@ -116,7 +114,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
     // Update e_tot value
     real_t pressure_new_SI = (gamma0 - 1.0) * 1.5 * nHSI*(1+xnew) * Units::KBOLTZ * temp_new_SI;
-    real_t pressure_new = pressure_new_SI / pstar * (aexp*aexp*aexp*aexp*aexp);
+    real_t pressure_new = pressure_new_SI / (aexp*aexp*aexp*aexp*aexp);
     e_tot_new = e_cin + pressure_new/(gamma0-1.0);
   }
 
@@ -127,8 +125,8 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   }
 
   // Special case for Iliev 3 test where we overwrite the flux
-  if(mode==SHADOW && xpos<=1.0/box_size){
-      FXSI = 1e10/(nstar*vstar);
+  if(mode==SHADOW && xpos<=sizeSI){
+      FXSI = 1e10;
       FYSI = 0.0;
       FZSI = 0.0;
   }
@@ -170,11 +168,6 @@ private:
   bool apply_cooling;
   bool coupling;
 
-  // TODO use units for this
-  real_t dx;
-  real_t tstar;
-  real_t rhostar;
-  real_t vstar;  
 public:
   SourceUpdate_Ionization_Chem(
         ConfigMap& configMap,
@@ -193,12 +186,7 @@ public:
     mode(configMap.getValue<RadType>("ionization", "mode", REGULAR)),
     apply_cooling(configMap.getValue<bool>("ionization", "apply_cooling", true)),
     coupling(configMap.getValue<bool>("ionization", "coupling", false)),
-
-    ctilde_a0(configMap.getValue<real_t>( "cosmology", "ctilde" ) / configMap.getValue<real_t>( "cosmology", "astart" )),
-    dx(configMap.getValue<real_t>( "cosmology", "dx") ),
-    tstar(configMap.getValue<real_t>( "cosmology", "tstar") ),    
-    rhostar(configMap.getValue<real_t>( "cosmology", "rhostar") ),
-    vstar(configMap.getValue<real_t>( "cosmology", "vstar") )
+    ctilde_a0(configMap.getValue<real_t>( "cosmology", "ctilde" ) / configMap.getValue<real_t>( "cosmology", "astart" ))
   {}
 
   void update( UserData &U,
@@ -244,13 +232,6 @@ public:
 
     bool apply_cooling = this->apply_cooling;
     bool coupling = this->coupling;
-
-    // TODO use units for this
-    real_t dx = this->dx;
-    real_t tstar = this->tstar;
-    real_t rhostar = this->rhostar;
-    real_t vstar = this->vstar;  
-    real_t box_size = vstar*tstar/dx;  
     
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
@@ -263,8 +244,7 @@ public:
 
       apply_rad_chem( iCell_Uout, Uout, ndim,
                       pos[IX], pos[IY], pos[IZ], source_position,
-                      gamma0, rho_crit, dt, dx, ctilde, aexp, 
-                      tstar, rhostar, vstar, size[IX], ndot, box_size,
+                      gamma0, rho_crit, dt, ctilde, aexp, size[IX], ndot,
                       mode, apply_cooling, coupling, sigma_n_c, sigma_e_c, typical_energy);
     });
 
