@@ -67,7 +67,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   
   // Increase the photons number density due to sources when criterion is met
   if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
-    deltaN = dtSI*(Ndot/(sizeSI*sizeSI*sizeSI));
+    deltaN = dtSI*Ndot/(sizeSI*sizeSI*sizeSI);
     NSI = NSI+deltaN;
   }
 
@@ -88,7 +88,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
   // Update NSI (equation 5 from  Aubert & Teyssier 2008)
   real_t NSI_new = NSI + beta*nHSI*nHSI*(1.-xnew)*xnew*dtSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
-  NSI_new = NSI_new*(aexp*aexp*aexp); // switch back to code units
+  NSI_new = NSI_new * aexp*aexp*aexp; // switch back to code units
 
   // Update fluxes
   real_t fact = 1.0 + sigma_n_c*nHSI*dtSI*(1-xnew); //fact is dimensionless
@@ -114,7 +114,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
     // Update e_tot value
     real_t pressure_new_SI = (gamma0 - 1.0) * 1.5 * nHSI*(1+xnew) * Units::KBOLTZ * temp_new_SI;
-    real_t pressure_new = pressure_new_SI / (aexp*aexp*aexp*aexp*aexp);
+    real_t pressure_new = pressure_new_SI * aexp*aexp*aexp*aexp*aexp;
     e_tot_new = e_cin + pressure_new/(gamma0-1.0);
   }
 
