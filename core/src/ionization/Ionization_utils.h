@@ -199,7 +199,13 @@ namespace{
     }
 
     KOKKOS_INLINE_FUNCTION
-    real_t solve_raphson_newton(const real_t x, const real_t m, const real_t n, const real_t q, const real_t p){
+    real_t solve_raphson_newton(const real_t x, const real_t alpha, const real_t alphab, const real_t beta, const real_t sigma_n_c, const real_t nHSI, const real_t NSI, const real_t dt){
+
+        real_t nh_square_dt = nHSI*nHSI*dt;
+        real_t m = (alphab + beta)*nh_square_dt;
+        real_t n = nHSI - (alpha + beta)*nHSI/sigma_n_c - alphab*nh_square_dt - 2.0*beta*nh_square_dt;
+        real_t p = -nHSI*(1+x) - NSI - 1./(sigma_n_c*dt) + beta*nHSI/sigma_n_c + beta*nh_square_dt;
+        real_t q = NSI + nHSI*x + x/(sigma_n_c*dt);
 
         real_t xnew = 0.0;
         int nmax = 500;

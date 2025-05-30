@@ -12,23 +12,25 @@ KOKKOS_INLINE_FUNCTION
 void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
                     const UserData::FieldAccessor& Uout,
                     int ndim, real_t xpos, real_t ypos, real_t zpos, real_t source_position,
-                    real_t gamma0, real_t rho_crit,
+                    real_t gamma0, real_t rho_crit, real_t subcycling_frac_change,
                     real_t dt, real_t ctilde, real_t aexp,
                     real_t size, real_t Ndot, RadType mode,
                     bool apply_cooling, bool coupling, real_t sigma_n_c, real_t sigma_e_c, real_t typical_energy)
 {
-  
-  real_t dtSI = dt*(aexp*aexp); // Timestep in s
-  real_t sizeSI = size*aexp; // cell size in m
 
-   // Local Gaz density
+  real_t sizeSI = size*aexp; // cell size in m
+  real_t dtSI = dt*(aexp*aexp); // Timestep in s
+
+  // Local Gaz density
   real_t rho = Uout.at(iCell_Uin, VarIndex_Chem::Irho);
   real_t rhoSI = rho/(aexp*aexp*aexp); // Physical gas density in kg/m3. We expect to have rhoSI = 1e3*mass_proton 
   real_t nHSI = rhoSI/Units::PROTON_MASS; // Physical atom number density in atoms/m3
+  real_t deltaN = 0.0;
 
   // Local Photon number Density
   real_t Norg = Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad);
   real_t NSI = Norg/(aexp*aexp*aexp);
+  real_t NSI_new = NSI;
 
   // Local Flux. 
   // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
@@ -37,112 +39,133 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t FZSI = Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad);
 
   // Local ionisation fraction
-  real_t x = Uout.at(iCell_Uin, VarIndex_Chem::Ixe);
+  real_t x_old = Uout.at(iCell_Uin, VarIndex_Chem::Ixe);
+  real_t xnew = x_old;
 
   // Local reionisation time
-  real_t zreold = Uout.at(iCell_Uin, VarIndex_Chem::Izr);
+  real_t zre_old = Uout.at(iCell_Uin, VarIndex_Chem::Izr);
+  real_t zrenew = zre_old;
 
-  // Derive temperature
+  // Derive pressure
   real_t e_tot = Uout.at(iCell_Uin, VarIndex_Chem::Ie_tot);
   real_t rho_u = Uout.at(iCell_Uin, VarIndex_Chem::Irho_vx);
   real_t rho_v = Uout.at(iCell_Uin, VarIndex_Chem::Irho_vy);
   real_t rho_w = Uout.at(iCell_Uin, VarIndex_Chem::Irho_vz);
-
   real_t e_cin = 0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho;
   real_t pressure = (e_tot - e_cin)*(gamma0-1.0);
   real_t pressure_SI = pressure/(aexp*aexp*aexp*aexp*aexp);
-
-  real_t temp_SI = Uout.at(iCell_Uin, VarIndex_Chem::Itemp);
-  // In case of coupling mode, we need to recompute the temperature related to the e_tot and rho
-  if(coupling)
-    temp_SI = pressure_SI /( (gamma0 - 1.0) * 1.5 * nHSI*(1+x) * Units::KBOLTZ);
-
-  real_t temp_new_SI = temp_SI;
   real_t e_tot_new = e_tot;
 
-  // Source of photons
-  real_t deltaN = 0.0;
-  real_t x1 = source_position, y1 = source_position, z1 = source_position;  // Position of the source
+  // Derive temperature. In case of coupling mode, we need to recompute the temperature related to the e_tot and rho
+  real_t temp_old_SI = coupling ? pressure_SI /( (gamma0 - 1.0) * 1.5 * nHSI*(1+x_old) * Units::KBOLTZ) : Uout.at(iCell_Uin, VarIndex_Chem::Itemp);
+  real_t temp_new_SI = temp_old_SI;
+
+  // Position of the source for unit tests
+  real_t x1 = source_position, y1 = source_position, z1 = source_position;
   real_t r1 = (xpos-x1)*(xpos-x1)+(ypos-y1)*(ypos-y1)+(zpos-z1)*(zpos-z1);
-  
-  // Increase the photons number density due to sources when criterion is met
-  if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
-    deltaN = dtSI*Ndot/(sizeSI*sizeSI*sizeSI);
-    NSI = NSI+deltaN;
-  }
 
-  // Absorption polynomial coefficients
-  real_t nh_square_dt = nHSI*nHSI*dtSI;
-  real_t alphab = get_alpha_b(temp_SI);
-  real_t alpha = get_alpha_a(temp_SI);
-  real_t beta = get_beta(temp_SI);
-  
-  real_t m = (alphab + beta)*nh_square_dt;
-  real_t n = nHSI - (alpha + beta)*nHSI/sigma_n_c - alphab*nh_square_dt - 2.0*beta*nh_square_dt;
-  real_t p = -nHSI*(1+x) - NSI - 1./(sigma_n_c*dtSI) + beta*nHSI/sigma_n_c + beta*nh_square_dt;
-  real_t q = NSI + nHSI*x + x/(sigma_n_c*dtSI);
+  // Local timeStep
+  real_t dt_local = dtSI;
+  real_t time_sum=0;
+  int nbIter = 0;
 
-  // Update ionisation fraction
-  real_t xnew = solve_raphson_newton(x, m, n, q, p);
-  // xnew= x - (m*x*x*x +n*x*x +p*x +q)/(3*m*x*x +2*n*x +p);
+ // Sub-cycling. We stop when we reach the expected time step
+  while(time_sum<=dtSI){
 
-  // Update NSI (equation 5 from  Aubert & Teyssier 2008)
-  real_t NSI_new = NSI + beta*nHSI*nHSI*(1.-xnew)*xnew*dtSI - alphab*nHSI*nHSI*xnew*xnew*dtSI - nHSI*(xnew-x);
-  NSI_new = NSI_new * aexp*aexp*aexp; // switch back to code units
+    // Increase the photons number density due to sources when criterion is met
+    if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
+      deltaN = dt_local*Ndot*pow((rho/rho_crit),2)/(sizeSI*sizeSI*sizeSI);
+      NSI = NSI + deltaN;
+    }
 
-  // Update fluxes
-  real_t fact = 1.0 + sigma_n_c*nHSI*dtSI*(1-xnew); //fact is dimensionless
-  FXSI = FXSI/fact;
-  FYSI = FYSI/fact;
-  FZSI = FZSI/fact;
+    // Absorption polynomial coefficients
+    real_t alphab = get_alpha_b(temp_old_SI);
+    real_t alpha = get_alpha_a(temp_old_SI);
+    real_t beta = get_beta(temp_old_SI);
 
-  real_t F = sqrt(FXSI*FXSI + FYSI*FYSI + FZSI*FZSI);
-  real_t Fred = F/(ctilde*NSI_new);
+    // Compute new ionisation fraction
+    xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nHSI, NSI, dt_local);
 
-  if(Fred > 1.0){
-    FXSI=FXSI/F*ctilde*NSI_new;
-    FYSI=FYSI/F*ctilde*NSI_new;
-    FZSI=FZSI/F*ctilde*NSI_new;
-  }
+    // Compute new NSI value (equation 5 from  Aubert & Teyssier 2008)
+    NSI_new = NSI + beta*nHSI*nHSI*(1.-xnew)*xnew*dt_local - alphab*nHSI*nHSI*xnew*xnew*dt_local - nHSI*(xnew-x_old);
 
-  if(apply_cooling){
-    // Compute cooling and heating effects and derive new temperature
-    const real_t c_rate = cooling_rate_density(temp_SI, nHSI, xnew);
-    const real_t h_rate = heating_rate(nHSI, xnew, NSI, sigma_n_c, sigma_e_c, typical_energy);  // here we use the non-updated NSI value
-    const real_t coef = 2. * (h_rate - c_rate) * dtSI / (3.0 * nHSI * (1.0 + xnew) * Units::KBOLTZ);
-    temp_new_SI = FMAX((coef + temp_SI) / (1.0 + xnew - x), 10.0);
+    // Avoid negative values
+    if(NSI_new<0) NSI_new = 1e-20;
 
-    // Update e_tot value
-    real_t pressure_new_SI = (gamma0 - 1.0) * 1.5 * nHSI*(1+xnew) * Units::KBOLTZ * temp_new_SI;
-    real_t pressure_new = pressure_new_SI * aexp*aexp*aexp*aexp*aexp;
-    e_tot_new = e_cin + pressure_new/(gamma0-1.0);
-  }
+    NSI_new = NSI_new * aexp*aexp*aexp; // switch back to code units
 
-  // Update zreion
-  real_t zrenew = zreold;
-  if( xnew>0.5 && abs(zreold)<=1e-6 ){
-      zrenew = 1.0/aexp-1.0;
-  }
+    // Update fluxes
+    real_t fact = 1.0 + sigma_n_c*nHSI*dt_local*(1-xnew); //fact is dimensionless
+    FXSI = FXSI/fact;
+    FYSI = FYSI/fact;
+    FZSI = FZSI/fact;
 
-  // Special case for Iliev 3 test where we overwrite the flux
-  if(mode==SHADOW && xpos<=sizeSI){
-      FXSI = 1e10;
-      FYSI = 0.0;
-      FZSI = 0.0;
-  }
+    real_t F = sqrt(FXSI*FXSI + FYSI*FYSI + FZSI*FZSI);
+    real_t Fred = F/(ctilde*NSI_new);
 
-  // Store results
-  Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad) = NSI_new; // there should be a NSMIN like PMIN
-  Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad) = FXSI;
-  Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad) = FYSI;
-  Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad) = FZSI;
-  Uout.at(iCell_Uin, VarIndex_Chem::Ixe) = xnew;
-  Uout.at(iCell_Uin, VarIndex_Chem::Izr) = zrenew;
-  Uout.at(iCell_Uin, VarIndex_Chem::Itemp) = temp_new_SI;
+    if(Fred > 1.0){
+      FXSI=FXSI/F*ctilde*NSI_new;
+      FYSI=FYSI/F*ctilde*NSI_new;
+      FZSI=FZSI/F*ctilde*NSI_new;
+    }
 
- if(coupling)
-    Uout.at( iCell_Uin, VarIndex_Chem::Ie_tot) = e_tot_new;
+    if(apply_cooling){
+      // Compute cooling and heating effects and derive new temperature
+      const real_t c_rate = cooling_rate_density(temp_old_SI, nHSI, xnew);
+      const real_t h_rate = heating_rate(nHSI, xnew, NSI, sigma_n_c, sigma_e_c, typical_energy);  // Here we use the non-updated NSI value
+      const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nHSI * (1.0 + xnew) * Units::KBOLTZ);
+      temp_new_SI = FMAX((coef + temp_old_SI) / (1.0 + xnew - x_old), 10.0);
+
+      // Update e_tot value
+      real_t pressure_new_SI = (gamma0 - 1.0) * 1.5 * nHSI*(1+xnew) * Units::KBOLTZ * temp_new_SI;
+      real_t pressure_new = pressure_new_SI * aexp*aexp*aexp*aexp*aexp;
+      e_tot_new = e_cin + pressure_new/(gamma0-1.0);
+    }
+
+    // Check if the temperature varies more than x%
+    real_t temp_variation = abs(temp_new_SI - temp_old_SI) / FMAX(abs(temp_new_SI), abs(temp_old_SI));
+
+    if(temp_variation >= subcycling_frac_change){
+      dt_local /= 2;
+    }
+    else{
+      temp_old_SI = temp_new_SI;
+      x_old = xnew;
+      dt_local *= 2;
+      time_sum += dt_local;
+    }
+
+    nbIter++;
+  }// end while
+
+  //if(nbIter>2)
+  //printf("SourceUpdate_Ionization_Chem: Subcycling for cell %d took %d iterations\n", iCell_Uin.iOct.iOct, nbIter);
+
+    // Update zreion
+    if( xnew>0.5 && abs(zre_old)<=1e-6 ){
+        zrenew = 1.0/aexp-1.0;
+    }
+
+    // Special case for Iliev 3 test where we overwrite the flux
+    if(mode==SHADOW && xpos<=sizeSI){
+        FXSI = 1e10;
+        FYSI = 0.0;
+        FZSI = 0.0;
+    }
+
+    // Store results
+    Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad) = NSI_new;
+    Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad) = FXSI;
+    Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad) = FYSI;
+    Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad) = FZSI;
+    Uout.at(iCell_Uin, VarIndex_Chem::Ixe) = xnew;
+    Uout.at(iCell_Uin, VarIndex_Chem::Izr) = zrenew;
+    Uout.at(iCell_Uin, VarIndex_Chem::Itemp) = temp_new_SI;
+
+    if(coupling)
+      Uout.at( iCell_Uin, VarIndex_Chem::Ie_tot) = e_tot_new;
 }
+
 }
 
 /**
@@ -156,6 +179,7 @@ private:
 
   real_t gamma0;
   real_t rho_crit;
+  real_t subcycling_frac_change;
   real_t source_position;
   real_t ndot;
   real_t sigma_n_c;
@@ -178,6 +202,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     rho_crit(configMap.getValue<real_t>("ionization", "rho_crit", 0.3)),
+    subcycling_frac_change(configMap.getValue<real_t>("ionization", "subcycling_frac_change", 0.1)),
     source_position(configMap.getValue<real_t>("ionization", "source_position", 0.0)),
     ndot(configMap.getValue<real_t>("ionization", "ndot", 1e56)),
     sigma_n_c(configMap.getValue<real_t>( "ionization", "sigma_n_c" )),
@@ -221,6 +246,7 @@ public:
 
     real_t gamma0 = this->gamma0;
     real_t rho_crit = this->rho_crit;
+    real_t subcycling_frac_change = this->subcycling_frac_change;;
     real_t source_position = this->source_position;
     real_t ndot = this->ndot;
     real_t sigma_n_c = this->sigma_n_c;
@@ -244,7 +270,7 @@ public:
 
       apply_rad_chem( iCell_Uout, Uout, ndim,
                       pos[IX], pos[IY], pos[IZ], source_position,
-                      gamma0, rho_crit, dt, ctilde, aexp, size[IX], ndot,
+                      gamma0, rho_crit, subcycling_frac_change, dt, ctilde, aexp, size[IX], ndot,
                       mode, apply_cooling, coupling, sigma_n_c, sigma_e_c, typical_energy);
     });
 
