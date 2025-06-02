@@ -25,7 +25,6 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t rho = Uout.at(iCell_Uin, VarIndex_Chem::Irho);
   real_t rhoSI = rho/(aexp*aexp*aexp); // Physical gas density in kg/m3. We expect to have rhoSI = 1e3*mass_proton 
   real_t nHSI = rhoSI/Units::PROTON_MASS; // Physical atom number density in atoms/m3
-  real_t deltaN = 0.0;
 
   // Local Photon number Density
   real_t Norg = Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad);
@@ -66,16 +65,17 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
   // Local timeStep
   real_t dt_local = dtSI;
-  real_t time_sum=0;
-  int nbIter = 0;
+  real_t time_sum = 0;
 
  // Sub-cycling. We stop when we reach the expected time step
-  while(time_sum<=dtSI){
+  while(time_sum<dtSI){
 
     // Increase the photons number density due to sources when criterion is met
-    if ( (mode==REGULAR && rho>rho_crit) || (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0) ){ 
-      deltaN = dt_local*Ndot*pow((rho/rho_crit),2)/(sizeSI*sizeSI*sizeSI);
-      NSI = NSI + deltaN;
+    if(mode==REGULAR && rho>rho_crit){ 
+      NSI = NSI + dt_local*Ndot*pow((rho/rho_crit),2)/(sizeSI*sizeSI*sizeSI);
+    }
+    else if (mode==STROMGREN && r1<sizeSI*sizeSI && (xpos-x1)>0 && (ypos-y1)>0 && (zpos-z1)>0 ){ 
+      NSI = NSI + dt_local*Ndot/(sizeSI*sizeSI*sizeSI);
     }
 
     // Absorption polynomial coefficients
@@ -131,15 +131,17 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
     else{
       temp_old_SI = temp_new_SI;
       x_old = xnew;
-      dt_local *= 2;
+      if(temp_variation<subcycling_frac_change/2)
+        dt_local *= 2;
+
+      // Adjust the last time step to not exceed the total time step
+      if(time_sum + dt_local > dtSI)
+        dt_local = dtSI - time_sum; 
+
       time_sum += dt_local;
     }
 
-    nbIter++;
   }// end while
-
-  //if(nbIter>2)
-  //printf("SourceUpdate_Ionization_Chem: Subcycling for cell %d took %d iterations\n", iCell_Uin.iOct.iOct, nbIter);
 
     // Update zreion
     if( xnew>0.5 && abs(zre_old)<=1e-6 ){
