@@ -18,7 +18,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
                     bool apply_cooling, bool coupling, real_t sigma_n_c, real_t sigma_e_c, real_t typical_energy)
 {
 
-  real_t sizeSI = size*aexp; // cell size in m
+  real_t sizeSI = size*aexp; // Cell size in m
   real_t dtSI = dt*(aexp*aexp); // Timestep in s
 
   // Local Gaz density
@@ -31,11 +31,14 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t NSI = Norg/(aexp*aexp*aexp);
   real_t NSI_new = NSI;
 
-  // Local Flux. 
+  // Local Flux.
   // In principle we need a full conversion to physical quantites but since F is not used it's not necessary
-  real_t FXSI = Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad);
-  real_t FYSI = Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad);
-  real_t FZSI = Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad);
+  real_t FXSI_old = Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad);
+  real_t FYSI_old = Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad);
+  real_t FZSI_old = Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad);
+  real_t FXSI_new = FXSI_old;
+  real_t FYSI_new = FYSI_old;
+  real_t FZSI_new = FZSI_old;
 
   // Local ionisation fraction
   real_t x_old = Uout.at(iCell_Uin, VarIndex_Chem::Ixe);
@@ -68,7 +71,7 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
   real_t time_sum = 0;
 
  // Sub-cycling. We stop when we reach the expected time step
-  while(time_sum<dtSI){
+  while( time_sum<dtSI ){
 
     // Increase the photons number density due to sources when criterion is met
     if(mode==REGULAR && rho>rho_crit){ 
@@ -80,8 +83,8 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
     // Absorption polynomial coefficients
     real_t alphab = get_alpha_b(temp_old_SI);
-    real_t alpha = get_alpha_a(temp_old_SI);
-    real_t beta = get_beta(temp_old_SI);
+    real_t alpha =  get_alpha_a(temp_old_SI);
+    real_t beta =   get_beta(temp_old_SI);
 
     // Compute new ionisation fraction
     xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nHSI, NSI, dt_local);
@@ -96,17 +99,17 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
     // Update fluxes
     real_t fact = 1.0 + sigma_n_c*nHSI*dt_local*(1-xnew); //fact is dimensionless
-    FXSI = FXSI/fact;
-    FYSI = FYSI/fact;
-    FZSI = FZSI/fact;
+    FXSI_new = FXSI_old/fact;
+    FYSI_new = FYSI_old/fact;
+    FZSI_new = FZSI_old/fact;
 
-    real_t F = sqrt(FXSI*FXSI + FYSI*FYSI + FZSI*FZSI);
+    real_t F = sqrt(FXSI_new*FXSI_new + FYSI_new*FYSI_new + FZSI_new*FZSI_new);
     real_t Fred = F/(ctilde*NSI_new);
 
     if(Fred > 1.0){
-      FXSI=FXSI/F*ctilde*NSI_new;
-      FYSI=FYSI/F*ctilde*NSI_new;
-      FZSI=FZSI/F*ctilde*NSI_new;
+      FXSI_new=FXSI_new/F*ctilde*NSI_new;
+      FYSI_new=FYSI_new/F*ctilde*NSI_new;
+      FZSI_new=FZSI_new/F*ctilde*NSI_new;
     }
 
     if(apply_cooling){
@@ -131,7 +134,12 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
     else{
       temp_old_SI = temp_new_SI;
       x_old = xnew;
-      if(temp_variation<subcycling_frac_change/2)
+      NSI = NSI_new;
+      FXSI_old = FXSI_new;
+      FYSI_old = FYSI_new;
+      FZSI_old = FZSI_new;
+      
+      if(temp_variation < subcycling_frac_change/2)
         dt_local *= 2;
 
       // Adjust the last time step to not exceed the total time step
@@ -143,29 +151,29 @@ void apply_rad_chem( const ForeachCell::CellIndex& iCell_Uin,
 
   }// end while
 
-    // Update zreion
-    if( xnew>0.5 && abs(zre_old)<=1e-6 ){
-        zrenew = 1.0/aexp-1.0;
-    }
+  // Update zreion
+  if( xnew>0.5 && abs(zre_old)<=1e-6 ){
+      zrenew = 1.0/aexp-1.0;
+  }
 
-    // Special case for Iliev 3 test where we overwrite the flux
-    if(mode==SHADOW && xpos<=sizeSI){
-        FXSI = 1e10;
-        FYSI = 0.0;
-        FZSI = 0.0;
-    }
+  // Special case for Iliev 3 test where we overwrite the flux
+  if(mode==SHADOW && xpos<=sizeSI){
+      FXSI_new = 1e10;
+      FYSI_new = 0.0;
+      FZSI_new = 0.0;
+  }
 
-    // Store results
-    Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad) = NSI_new;
-    Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad) = FXSI;
-    Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad) = FYSI;
-    Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad) = FZSI;
-    Uout.at(iCell_Uin, VarIndex_Chem::Ixe) = xnew;
-    Uout.at(iCell_Uin, VarIndex_Chem::Izr) = zrenew;
-    Uout.at(iCell_Uin, VarIndex_Chem::Itemp) = temp_new_SI;
+  // Store results
+  Uout.at(iCell_Uin, VarIndex_Chem::Ie_rad) = NSI_new;
+  Uout.at(iCell_Uin, VarIndex_Chem::Ifx_rad) = FXSI_new;
+  Uout.at(iCell_Uin, VarIndex_Chem::Ify_rad) = FYSI_new;
+  Uout.at(iCell_Uin, VarIndex_Chem::Ifz_rad) = FZSI_new;
+  Uout.at(iCell_Uin, VarIndex_Chem::Ixe) = xnew;
+  Uout.at(iCell_Uin, VarIndex_Chem::Izr) = zrenew;
+  Uout.at(iCell_Uin, VarIndex_Chem::Itemp) = temp_new_SI;
 
-    if(coupling)
-      Uout.at( iCell_Uin, VarIndex_Chem::Ie_tot) = e_tot_new;
+  if(coupling)
+    Uout.at( iCell_Uin, VarIndex_Chem::Ie_tot) = e_tot_new;
 }
 
 }
