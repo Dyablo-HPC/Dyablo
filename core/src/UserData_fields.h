@@ -292,7 +292,7 @@ private:
     {
         return var_to_arrayindex(var);
     }
-protected:
+public:
     KOKKOS_INLINE_FUNCTION
     int get_index_from_ivar_device(int ivar) const
     {
