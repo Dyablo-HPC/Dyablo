@@ -149,8 +149,6 @@ void MapUserData_base::remap( UserData& user_data )
     }
 
     Kokkos::View<real_t*[3], Kokkos::LayoutRight> coarsened_locals_pos("coarsened_locals_pos", coarsened_locals_count);
-    // TODO enable non-mpi-aware
-    mpi_comm.MPI_Alltoallv(coarsened_ghosts_pos.data(), pos_send_count.data(), coarsened_locals_pos.data(), pos_recv_count.data());
 
     #ifdef MPI_IS_CUDA_AWARE 
     {
