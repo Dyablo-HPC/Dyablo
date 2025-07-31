@@ -33,7 +33,6 @@ void MapUserData_base::remap( UserData& user_data )
     const LightOctree& lmesh_new = this->foreach_cell.get_amr_mesh().getLightOctree();
 
     uint32_t nbOcts_new = lmesh_new.getNumOctants();
-    uint32_t nbGhosts_old = lmesh_old.getNumGhosts();
 
     // // (version where ghost coarsened are not at end of interval)
     // // Get a list of all coarsened ghost octants
@@ -106,7 +105,6 @@ void MapUserData_base::remap( UserData& user_data )
 
     auto mpi_comm = GlobalMpiSession::get_comm_world();
     int nbProc = mpi_comm.MPI_Comm_size();
-    int local_rank = mpi_comm.MPI_Comm_rank();
 
     Kokkos::View<real_t*[3], Kokkos::LayoutRight> coarsened_ghosts_pos("coarsened_ghosts_pos", coarsened_ghosts_count);
     Kokkos::View<uint32_t*> coarsened_ghosts_send_sizes("coarsened_ghosts_send_sizes", nbProc);
@@ -134,21 +132,41 @@ void MapUserData_base::remap( UserData& user_data )
       DYABLO_ASSERT_KOKKOS_DEBUG( test_increasing_domain(), "Internal error - Remap::ghost_coarsened : domain not increasing" );
     });
 
-    Kokkos::View<uint32_t*> coarsened_locals_recv_sizes("coarsened_locals_recv_sizes", nbProc);
-    mpi_comm.MPI_Alltoall( coarsened_ghosts_send_sizes.data(), 1, coarsened_locals_recv_sizes.data(), 1 );
+    auto coarsened_ghosts_send_sizes_host = Kokkos::create_mirror_view(coarsened_ghosts_send_sizes);
+    Kokkos::View<uint32_t*> coarsened_locals_recv_sizes_device("coarsened_locals_recv_sizes", nbProc);
+    auto coarsened_locals_recv_sizes_host = Kokkos::create_mirror_view(coarsened_locals_recv_sizes_device);
+    mpi_comm.MPI_Alltoall( coarsened_ghosts_send_sizes_host.data(), 1, coarsened_locals_recv_sizes_host.data(), 1 );
+    Kokkos::deep_copy(coarsened_locals_recv_sizes_device, coarsened_locals_recv_sizes_host);
     uint32_t coarsened_locals_count = 0;
     
-    Kokkos::View<int*> pos_send_count("pos_send_count", nbProc);
-    Kokkos::View<int*> pos_recv_count("pos_recv_count", nbProc);
+    std::vector<int> pos_send_count(nbProc);
+    std::vector<int> pos_recv_count(nbProc);
     for( int i=0; i<nbProc; i++ )
     {
-      coarsened_locals_count += coarsened_locals_recv_sizes(i);
-      pos_send_count(i) = 3*coarsened_ghosts_send_sizes(i);
-      pos_recv_count(i) = 3*coarsened_locals_recv_sizes(i);
+      coarsened_locals_count += coarsened_locals_recv_sizes_host(i);
+      pos_send_count[i] = 3*coarsened_ghosts_send_sizes_host(i);
+      pos_recv_count[i] = 3*coarsened_locals_recv_sizes_host(i);
     }
 
     Kokkos::View<real_t*[3], Kokkos::LayoutRight> coarsened_locals_pos("coarsened_locals_pos", coarsened_locals_count);
+    // TODO enable non-mpi-aware
     mpi_comm.MPI_Alltoallv(coarsened_ghosts_pos.data(), pos_send_count.data(), coarsened_locals_pos.data(), pos_recv_count.data());
+
+    #ifdef MPI_IS_CUDA_AWARE 
+    {
+      mpi_comm.MPI_Alltoallv( coarsened_ghosts_pos.data(), pos_send_count.data(),
+                              coarsened_locals_pos.data(), pos_recv_count.data());
+    }
+    #else
+    {
+      auto coarsened_ghosts_pos_host = Kokkos::create_mirror_view(coarsened_ghosts_pos);
+      auto coarsened_locals_pos_host = Kokkos::create_mirror_view(coarsened_locals_pos);
+      Kokkos::deep_copy(coarsened_ghosts_pos_host, coarsened_ghosts_pos);
+      mpi_comm.MPI_Alltoallv( coarsened_ghosts_pos_host.data(), pos_send_count.data(), 
+                              coarsened_locals_pos_host.data(), pos_recv_count.data() );
+      Kokkos::deep_copy(coarsened_locals_pos, coarsened_locals_pos_host);
+    }
+    #endif
     
     Kokkos::View<uint32_t*> send_iOcts("iOct_send", coarsened_locals_count);
     Kokkos::parallel_for( "Remap::compute_send_iOcts", coarsened_locals_count,
@@ -160,7 +178,7 @@ void MapUserData_base::remap( UserData& user_data )
       send_iOcts(i) = iOct_local.iOct;
     });
 
-    ViewCommunicator block_comm(coarsened_locals_recv_sizes, send_iOcts);
+    ViewCommunicator block_comm(coarsened_locals_recv_sizes_device, send_iOcts);
     DYABLO_ASSERT_HOST_RELEASE( block_comm.getNumGhosts() == coarsened_ghosts_count, "Remap::ghost_coarsened : coarsened_ghosts_count mismatch" );
     
     auto& Ublock = Uin.fields.U;
