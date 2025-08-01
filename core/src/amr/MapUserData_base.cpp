@@ -133,6 +133,7 @@ void MapUserData_base::remap( UserData& user_data )
     });
 
     auto coarsened_ghosts_send_sizes_host = Kokkos::create_mirror_view(coarsened_ghosts_send_sizes);
+    Kokkos::deep_copy( coarsened_ghosts_send_sizes_host, coarsened_ghosts_send_sizes );
     Kokkos::View<uint32_t*> coarsened_locals_recv_sizes_device("coarsened_locals_recv_sizes", nbProc);
     auto coarsened_locals_recv_sizes_host = Kokkos::create_mirror_view(coarsened_locals_recv_sizes_device);
     mpi_comm.MPI_Alltoall( coarsened_ghosts_send_sizes_host.data(), 1, coarsened_locals_recv_sizes_host.data(), 1 );
