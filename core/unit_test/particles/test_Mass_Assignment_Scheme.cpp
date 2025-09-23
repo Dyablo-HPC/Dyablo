@@ -20,16 +20,28 @@ void run_test(int ndim, std::string particle_update_density_id)
 
   std::cout << "Create mesh..." << std::endl;
 
-  int level_min = 1;
-  int level_max = 8;
+  const int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
+  const int mpi_size = GlobalMpiSession::get_comm_world().MPI_Comm_size();
+
+  const int level_min = 2;
+  const int level_max = 8;
+  const int oct_to_refine = 15; // Refine the 15th octant in the initial grid
+  const int nbOcts_tot = 1U<<(ndim*level_min);
+  DYABLO_ASSERT_HOST_RELEASE( mpi_size <= nbOcts_tot, "Too many MPI tasks"  );
   std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
   {
     amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{true,true,true}, level_min, level_max );
+    const int nOcts_local = amr_mesh->getNumOctants();
+    std::vector<int> octs_per_rank(mpi_size, 0), octs_sum_per_rank(mpi_size+1, 0);
+    octs_per_rank[mpi_rank] = nOcts_local;
+    GlobalMpiSession::get_comm_world().MPI_Allreduce(octs_per_rank.data(), octs_per_rank.data(), mpi_size, MpiComm::MPI_Op_t::SUM);
+    std::partial_sum(octs_per_rank.begin(), octs_per_rank.end(), octs_sum_per_rank.begin() + 1);
 
-    amr_mesh->adaptGlobalRefine();
-    amr_mesh->setMarker(0,1);
-    amr_mesh->setMarker(15,1);
-    //amr_mesh->setMarker(60,1);
+    if (0 == mpi_rank)
+      amr_mesh->setMarker(0,1);
+    if (octs_sum_per_rank[mpi_rank]<= oct_to_refine && oct_to_refine < octs_sum_per_rank[mpi_rank+1])
+      amr_mesh->setMarker(oct_to_refine - octs_sum_per_rank[mpi_rank], 1);
+
     amr_mesh->adapt();
     amr_mesh->loadBalance();
   }
@@ -100,6 +112,7 @@ void run_test(int ndim, std::string particle_update_density_id)
   UserData::ParticleAccessor Pdata = U.getParticleAccessor( "particles", {{"mass", IMASS}} );
 
   // Set particle positions to form a grid inside the domain
+  constexpr real_t eps = 1e-8;
   foreach_particle.foreach_particle( "set_particle_pos", Ppos,
     PARTICLE_LAMBDA( ParticleData::ParticleIndex iPart )
   {
@@ -108,9 +121,9 @@ void run_test(int ndim, std::string particle_update_density_id)
       uint32_t iz =  iPart/(px*py);
 
       Pdata.at( iPart, IMASS ) = 1.0/nParticles;
-      Ppos.pos( iPart, IX ) = real_t(ix)/px;
-      Ppos.pos( iPart, IY ) = real_t(iy)/py;
-      Ppos.pos( iPart, IZ ) = (ndim-2)*(real_t(iz)/pz);
+      Ppos.pos( iPart, IX ) = real_t(ix)/px + eps;
+      Ppos.pos( iPart, IY ) = real_t(iy)/py + eps;
+      Ppos.pos( iPart, IZ ) = (ndim-2)*((iz + eps)/pz);
   });
 
   // Exchange particles between MPI domains to match local AMR mesh
@@ -143,7 +156,6 @@ void run_test(int ndim, std::string particle_update_density_id)
 
   real_t rho_mean = 0.;
   GlobalMpiSession::get_comm_world().MPI_Allreduce(&rho_mean_local, &rho_mean, 1., MpiComm::MPI_Op_t::SUM);
-  const int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
   printf("Rank: %d, rhomean = %.5e, rhomean_local = %.5e\n", mpi_rank, rho_mean, rho_mean_local);
 
   EXPECT_NEAR( rho_mean, 1.0 , 1e-10);
