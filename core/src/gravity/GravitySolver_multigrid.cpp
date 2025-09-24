@@ -99,43 +99,6 @@ GravitySolver_multigrid::~GravitySolver_multigrid()
 //namespace{
 
 /**
- * @brief Computes a three-point finite-difference gradient contribution.
- *
- * @tparam Array_t Type of the data arrays.
- *
- * @param[in] U               Data array containing the primary field.
- * @param[in] Uintermediate   Intermediate data array used for multigrid processing.
- * @param[in] iCell           Index of the cell where the gradient is evaluated.
- * @param[in] iter_space      Shape of the grid or iteration space.
- * @param[in] side            Indicates stencil orientation or side (e.g., +1 or -1).
- * @param[out] w              Output weight used in the gradient computation.
- * @param[out] contrib        Output contribution to the multigrid equation.
- * @param[in] dir             Direction along which the gradient is computed (x, y, or z).
- * @param[in] boundarycondition Array indicating the boundary condition types in each direction.
- */
-template< typename Array_t >
-KOKKOS_INLINE_FUNCTION
-void GravitySolver_multigrid::get_weight_and_contrib_gradient_3pt(Array_t& U, Array_t& Uintermediate, const CellIndex& iCell, const Shape_t& iter_space, const int side, real_t& w, real_t& contrib, const ComponentIndex3D dir, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
-{
-  CellIndex::offset_t offset = {}; offset[dir] = side;
-  const CellIndex iCell_X = iCell.getNeighbor_ghost(offset, iter_space);
-  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-  if (CellIndex::BIGGER == iCell_X.status) 
-  {
-    contrib = U.at(iCell, IP[dir]);
-    w = 0.5;
-  }
-  else
-  {
-    if (iCell_X.iOct.isIntermediate)
-      contrib = Uintermediate.at(iCell_X, Iphi);
-    else
-      contrib = U.at(iCell_X, Iphi);
-  } 
-  if( BC_ABSORBING == boundarycondition[dir] && iCell_X.is_boundary() ) contrib = 0.;
-};
-
-/**
  * @brief Computes the three-point finite-difference gradient over the entire domain.
  */
 void GravitySolver_multigrid::gradient_3pt()
@@ -149,6 +112,7 @@ void GravitySolver_multigrid::gradient_3pt()
   const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
+  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -162,17 +126,50 @@ void GravitySolver_multigrid::gradient_3pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
+    auto phi = [&](const CellIndex& iCell) -> real_t
+    {
+      return (iCell.iOct.isIntermediate) ? Uintermediate.at(iCell, Iphi) : U.at(iCell, Iphi);
+    };
+
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
-      real_t phi_L(0.), phi_R(0.), a(1.), b(1.);
-      get_weight_and_contrib_gradient_3pt(U, Uintermediate, iCell, iter_space, -1, a, phi_L, dir, boundarycondition);
-      get_weight_and_contrib_gradient_3pt(U, Uintermediate, iCell, iter_space, +1, b, phi_R, dir, boundarycondition);
+      CellIndex::offset_t offset = {}; offset[dir] = -1;
+      const CellIndex iCell_L = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = 1;
+      const CellIndex iCell_R = iCell.getNeighbor_ghost(offset, iter_space);
 
-      const real_t f_L = b/(a*a + a*b);
-      const real_t f_R = -a/(a*b + b*b);
-      const real_t f_C = (a-b)/(a*b);
-
-      U.at(iCell, IG[dir]) = (f_L * phi_L + f_R * phi_R + f_C * phi_C)/size[dir];
+      if (CellIndex::BIGGER == iCell_L.status)
+      {
+        real_t phi_L = U.at(iCell, IP[dir]);
+        real_t phi_R = phi(iCell_R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        constexpr real_t f_L = 4./3.;
+        constexpr real_t f_C = -1.0;
+        constexpr real_t f_R = -1./3.;
+        U.at(iCell, IG[dir]) = (f_L * phi_L + f_C * phi_C + f_R * phi_R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_R.status)
+      {
+        real_t phi_R = U.at(iCell, IP[dir]);
+        real_t phi_L = phi(iCell_L);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        constexpr real_t f_L = 1./3.;
+        constexpr real_t f_C = 1.0;
+        constexpr real_t f_R = -4./3.;
+        U.at(iCell, IG[dir]) = (f_L * phi_L + f_C * phi_C + f_R * phi_R)/size[dir];
+      }
+      else // All cells at same level
+      {
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        constexpr real_t f_L = 0.5;
+        constexpr real_t f_R = -0.5;
+        U.at(iCell, IG[dir]) = (f_L * phi_L + f_R * phi_R)/size[dir];
+      }
     }
   });
 }

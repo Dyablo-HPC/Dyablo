@@ -34,9 +34,7 @@ void run_test(int ndim, std::string particle_update_density_id)
     std::vector<int> octs_per_rank(mpi_size, 0), octs_sum_per_rank(mpi_size+1, 0);
     octs_per_rank[mpi_rank] = amr_mesh->getNumOctants();
     GlobalMpiSession::get_comm_world().MPI_Allreduce(octs_per_rank.data(), octs_per_rank.data(), mpi_size, MpiComm::MPI_Op_t::SUM);
-    std::inclusive_scan(octs_per_rank.begin(),
-                        octs_per_rank.end(),
-                        octs_sum_per_rank.begin() + 1);
+    std::inclusive_scan(octs_per_rank.begin(), octs_per_rank.end(), octs_sum_per_rank.begin() + 1);
     if (0 == mpi_rank)
       amr_mesh->setMarker(0,1);
     if (octs_sum_per_rank[mpi_rank]<= oct_to_refine && oct_to_refine < octs_sum_per_rank[mpi_rank+1])

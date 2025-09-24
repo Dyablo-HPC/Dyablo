@@ -80,8 +80,6 @@ public:
   template <Target target> void prolongation_from_children(const level_t level);
   template <Target target, typename T, size_t N> void copy_multigrid_fields(const level_t level_min, const level_t level_max, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst);
   template <Target target, typename Integer_t, typename Real_t, size_t N> void fill_multigrid_fields(const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values);
-
-  template< typename Array_t > KOKKOS_INLINE_FUNCTION static void get_weight_and_contrib_gradient_3pt (Array_t& U, Array_t& Uintermediate, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const int side, real_t& w, real_t& contrib, const ComponentIndex3D dir, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
   void gradient_3pt();
   void gradient_5pt();
 
