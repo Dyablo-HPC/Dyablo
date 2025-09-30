@@ -81,6 +81,7 @@ public:
 
   // Multigrid 
 
+  void solve(UserData& U_, ScalarSimulationData& scalar_data, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
   void V_cycle_uniform(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
   void V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
   real_t residual_norm(const level_t level);

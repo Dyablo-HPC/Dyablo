@@ -37,7 +37,7 @@ struct GravitySolver_multigrid::Data{
   real_t four_Pi_G_physical;
   real_t MG_eps;
   uint32_t first_mpi_multigrid_level;
-  level_t level_coarse;
+  level_t level_coarse, global_level_max_found;
   uint32_t Npre, Npost, Ncycles;
 
   Kokkos::View<uint32_t*> octs_per_level;
@@ -78,7 +78,7 @@ GravitySolver_multigrid::GravitySolver_multigrid(
       -1.0, // gravity_constant 4*Pi*G, defined later
       configMap.getValue<real_t>("gravity", "MG_eps", 1E-2),
       configMap.getValue<uint32_t>("gravity", "first_mpi_multigrid_level", 2),
-      4,    // level coarse
+      4, 4,    // level coarse, global_level_max_found
       configMap.getValue<uint32_t>("gravity", "Npre", 2),
       configMap.getValue<uint32_t>("gravity", "Npost", 1),
       configMap.getValue<uint32_t>("gravity", "Ncycles", 2),
@@ -461,7 +461,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicat
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = pdata->level_coarse;
-  const level_t level_max = foreach_cell.get_amr_mesh().getLightOctree().get_level_max();
+  const level_t global_max_level_found = pdata->global_level_max_found;
   constexpr bool nonGhosts = false;
   constexpr bool Intermediates = true;
 
@@ -495,9 +495,9 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicat
   const real_t four_Pi_G = Units::physical_to_supercomoving<decltype(Units::NEWTON_G())>(pdata->four_Pi_G_physical, aexp);
 
   // Compute rho on intermediate levels
-  for( level_t level = level_coarse + 1; level <= level_max; level++ )
+  for( level_t level = level_coarse + 1; level <= global_max_level_found; level++ )
     restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
-  for( level_t level = level_coarse; level < level_max; level++ )
+  for( level_t level = level_coarse; level < global_max_level_found; level++ )
     reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comm_blockwide);
 
   // Compute RHS
@@ -506,7 +506,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicat
   {
     U.at(iCell, Irhs) = b(U, iCell, rho_mean, four_Pi_G);
   });
-  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, level_max);
+  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, global_max_level_found);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Set RHS of Laplacian, based on rho", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   {
@@ -2604,109 +2604,21 @@ void GravitySolver_multigrid::reduce_ghosts_at_level(UserData& U_, const level_t
 };
 
 /**
- * @brief Solves the Poisson equation and updates the gravity field
+ * @brief Solves a generic function using the linear Multigrid algorithm
  * 
- * @param[in,out] U UserData structure to update
+ * @param[in,out] U_ UserData structure to update
  * @param[in] scalar_data ScalarSimulationData structure
+ * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
+ * @param[in] ghost_comm_blockwide Wide Ghost communicator used for MPI ghost data exchanges.
 */
-void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulationData& scalar_data )
+void GravitySolver_multigrid::solve( UserData& U_, ScalarSimulationData& scalar_data, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide )
 {
-
-  pdata->timers.get("GravitySolver_multigrid").start();
-
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
-  auto& amr_mesh = foreach_cell.get_amr_mesh();
-  const level_t first_mpi_multigrid_level = pdata->first_mpi_multigrid_level;
+  const level_t level_coarse = pdata->level_coarse;
+  const level_t global_level_max_found = pdata->global_level_max_found;
   const real_t epsilon = pdata->MG_eps;
-
-  // Get min/max levels
-  Kokkos::MinMax<uint32_t>::value_type minmax_result;
-  {
-    const LightOctree& lmesh = amr_mesh.getLightOctree();
-    // Min/max AMR level
-    const size_t numOctants = lmesh.getNumOctants();
-    Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
-      KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
-    {
-      const level_t level_tmp = lmesh.getLevel({iOct, false});
-      if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
-      if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
-    }, Kokkos::MinMax<uint32_t>(minmax_result));
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
-  }
-
-  const level_t local_level_max_found = minmax_result.max_val;
-  const level_t global_level_max_found = MPI_Allreduce_int_max(local_level_max_found);
-
-  DYABLO_ASSERT_KOKKOS_DEBUG( first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );
-
-  // Create intermediate storage in LightOctree
-  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
-  // Create intermediate storage and ghostmap in amr_mesh
-  amr_mesh.init_intermediates(first_mpi_multigrid_level);
-  // Add intermediate ghosts to the LightOctree
-  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
-  const LightOctree& lmesh = amr_mesh.getLightOctree();
-  const level_t level_coarse = pdata->level_coarse = lmesh.get_level_min();
-
-
-  // FIXME: Currently, we need to use Uintermediate.getShape() instead of U.getShape(), as the latter is not updated with new lmesh.
-  U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
-  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask"} ); 
-  const std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info = {
-    {"rho", Irho},
-    {"gphi", Iphi},
-    {"field", Ifield},
-    {"solution", Isolution},
-    {"rhs", Irhs},
-    {"res", Iresidual},
-    {"mask", Imask},
-  };
-
-  std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info_leaves(fields_info);
-  fields_info_leaves.push_back({"gx", Igx});
-  fields_info_leaves.push_back({"gy", Igy});
-  fields_info_leaves.push_back({"gz", Igz});
-  fields_info_leaves.push_back({"phix", Iphix});
-  fields_info_leaves.push_back({"phiy", Iphiy});
-  fields_info_leaves.push_back({"phiz", Iphiz});
-
-  UserData::FieldAccessor U = U_.getAccessor({fields_info_leaves});
-  UserData::FieldAccessor Uintermediate = U_.getAccessor_intermediate({fields_info});
-  pdata->U = U;
-  pdata->Uintermediate = Uintermediate;
- 
-  // Compute ghost communicators
-  const auto iter_space = Uintermediate.getShape();
-  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
-  GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal); // Deep copy constructor
-  DYABLO_ASSERT_KOKKOS_DEBUG(
-    iter_space.bx == iter_space.by &&
-    iter_space.bx == iter_space.bz &&
-    iter_space.bx % 2u == 0u,
-    "Wrong block shape"
-  );
-  ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
-  ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
-  ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
-  
-  // Count and list octants per level
-  count_octants_per_level(lmesh);
-  sort_octants_per_level(lmesh);
-
-  DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
-  DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
-
-  initialise_rhs(U_, ghost_comm_blockwide, scalar_data);
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
-
-  // Start Multigrid
 
   // If not initial step, read potential from last step
   int step = 0;
@@ -2790,15 +2702,128 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     
     copy_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   }
+}
+
+/**
+ * @brief Solves the Poisson equation and updates the gravity field
+ * 
+ * @param[in,out] U UserData structure to update
+ * @param[in] scalar_data ScalarSimulationData structure
+*/
+void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulationData& scalar_data )
+{
+
+  pdata->timers.get("GravitySolver_multigrid").start();
+
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const level_t first_mpi_multigrid_level = pdata->first_mpi_multigrid_level;
+
+  pdata->timers.get("Prepare Multigrid").start();
+  // Get min/max levels
+  Kokkos::MinMax<uint32_t>::value_type minmax_result;
+  {
+    const LightOctree& lmesh = amr_mesh.getLightOctree();
+    // Min/max AMR level
+    const size_t numOctants = lmesh.getNumOctants();
+    Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
+      KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
+    {
+      const level_t level_tmp = lmesh.getLevel({iOct, false});
+      if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
+      if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
+    }, Kokkos::MinMax<uint32_t>(minmax_result));
+    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
+  }
+
+  const level_t local_level_max_found = minmax_result.max_val;
+  const level_t global_level_max_found = MPI_Allreduce_int_max(local_level_max_found);
+  pdata->global_level_max_found = global_level_max_found;
+
+  DYABLO_ASSERT_KOKKOS_DEBUG( first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );
+
+  // Create intermediate storage in LightOctree
+  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
+  // Create intermediate storage and ghostmap in amr_mesh
+  amr_mesh.init_intermediates(first_mpi_multigrid_level);
+  // Add intermediate ghosts to the LightOctree
+  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
+  const LightOctree& lmesh = amr_mesh.getLightOctree();
+  const level_t level_coarse = pdata->level_coarse = lmesh.get_level_min();
+
+
+  // FIXME: Currently, we need to use Uintermediate.getShape() instead of U.getShape(), as the latter is not updated with new lmesh.
+  U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
+  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask"} ); 
+  const std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info = {
+    {"rho", Irho},
+    {"gphi", Iphi},
+    {"field", Ifield},
+    {"solution", Isolution},
+    {"rhs", Irhs},
+    {"res", Iresidual},
+    {"mask", Imask},
+  };
+
+  std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info_leaves(fields_info);
+  fields_info_leaves.push_back({"gx", Igx});
+  fields_info_leaves.push_back({"gy", Igy});
+  fields_info_leaves.push_back({"gz", Igz});
+  fields_info_leaves.push_back({"phix", Iphix});
+  fields_info_leaves.push_back({"phiy", Iphiy});
+  fields_info_leaves.push_back({"phiz", Iphiz});
+
+  UserData::FieldAccessor U = U_.getAccessor({fields_info_leaves});
+  UserData::FieldAccessor Uintermediate = U_.getAccessor_intermediate({fields_info});
+  pdata->U = U;
+  pdata->Uintermediate = Uintermediate;
+ 
+  // Compute ghost communicators
+  const auto iter_space = Uintermediate.getShape();
+  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+  GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal); // Deep copy constructor
+  DYABLO_ASSERT_KOKKOS_DEBUG(
+    iter_space.bx == iter_space.by &&
+    iter_space.bx == iter_space.bz &&
+    iter_space.bx % 2u == 0u,
+    "Wrong block shape"
+  );
+  ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+  ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
+  ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
+  ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
+  ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+  ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+  
+  // Count and list octants per level
+  count_octants_per_level(lmesh);
+  sort_octants_per_level(lmesh);
+
+  DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
+  DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
+
+  initialise_rhs(U_, ghost_comm_blockwide, scalar_data);
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
+  pdata->timers.get("Prepare Multigrid").stop();
+
+  // Start Multigrid
+  pdata->timers.get("Multigrid").start();
+  solve(U_, scalar_data, ghost_comm_minimal, ghost_comm_blockwide);
+  pdata->timers.get("Multigrid").stop();
   // End multigrid
   // Update force field in U from potential
   copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0) printf("Now compute Force\n");
+  pdata->timers.get("Force").start();
   gradient_5pt(); 
+  pdata->timers.get("Force").stop();
 
   // FIXME: This only removes the keys in the map, not the actual data which is still stored in memory
-  for (std::string name : {"solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" })
+  for (std::string name : {"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" })
     U_.delete_field(name);
   
   U_.erase_intermediate_field();
