@@ -15,7 +15,7 @@ using CellIndex = typename ForeachCell::CellIndex;
 enum VarIndex_MG
 {
   Irho, Igx, Igy, Igz, Iphi,
-  Isolution, Irhs, Iresidual, Imask, Iphix, Iphiy, Iphiz,
+  Ifield, Isolution, Irhs, Iresidual, Imask, Iphix, Iphiy, Iphiz,
 };
 
 /**
@@ -450,6 +450,68 @@ real_t GravitySolver_multigrid::truncation_norm(const level_t level)
   }, Kokkos::Sum<real_t>(truncation_sqr));
   truncation_sqr = MPI_Allreduce_scalar(truncation_sqr);
   return Kokkos::sqrt(truncation_sqr);
+}
+
+void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data) 
+{
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  auto& U = pdata->U;
+  auto& Uintermediate = pdata->Uintermediate;
+  const auto iter_space = Uintermediate.getShape();
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const level_t level_coarse = pdata->level_coarse;
+  const level_t level_max = foreach_cell.get_amr_mesh().getLightOctree().get_level_max();
+  constexpr bool nonGhosts = false;
+  constexpr bool Intermediates = true;
+
+  // Compute rho mean
+  real_t rho_mean = 0.;
+  const real_t xmin(pdata->xmin), ymin(pdata->ymin), zmin(pdata->zmin);
+  const real_t xmax(pdata->xmax), ymax(pdata->ymax), zmax(pdata->zmax);
+  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
+  
+  foreach_cell.reduce_cell("Compute rho_mean", iter_space,
+    KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_rhomean)
+  {
+    const level_t level = cells.getLevel(iCell);
+    const uint32_t nocts1d = 1u << level;
+    const Kokkos::Array<real_t, 3> size = {
+          (xmax-xmin)/(nocts1d * iter_space.bx), 
+          (ymax-ymin)/(nocts1d * iter_space.by), 
+          (zmax-zmin)/(nocts1d * iter_space.bz)
+    };
+    const real_t rhoi = U.at(iCell, Irho);
+    update_rhomean += rhoi * size[IX] * size[IY] * size[IZ];
+  }, Kokkos::Sum<real_t>(rho_mean));
+  const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
+  rho_mean = MPI_Allreduce_scalar(rho_mean) / Vtot;
+  if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
+
+  const bool cosmo_run = pdata->cosmo_run;
+  real_t aexp = 1.;
+  if( cosmo_run )
+    aexp = scalar_data.get<real_t>("aexp");
+  const real_t four_Pi_G = Units::physical_to_supercomoving<decltype(Units::NEWTON_G())>(pdata->four_Pi_G_physical, aexp);
+
+  // Compute rho on intermediate levels
+  for( level_t level = level_coarse + 1; level <= level_max; level++ )
+    restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
+  for( level_t level = level_coarse; level < level_max; level++ )
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comm_blockwide);
+
+  // Compute RHS
+  foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
+    KOKKOS_LAMBDA(const CellIndex & iCell)
+  {
+    U.at(iCell, Irhs) = b(U, iCell, rho_mean, four_Pi_G);
+  });
+  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, level_max);
+  foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Set RHS of Laplacian, based on rho", iter_space, octs_intermediate,
+    KOKKOS_LAMBDA(const CellIndex& iCell)
+  {
+    Uintermediate.at( iCell, Irhs ) = b(Uintermediate, iCell, rho_mean, four_Pi_G);
+  }); 
 }
 
 /**
@@ -2552,8 +2614,6 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   pdata->timers.get("GravitySolver_multigrid").start();
 
-  constexpr bool nonGhosts = false;
-  constexpr bool Intermediates = true;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
@@ -2594,15 +2654,16 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
 
   // FIXME: Currently, we need to use Uintermediate.getShape() instead of U.getShape(), as the latter is not updated with new lmesh.
-  U_.new_fields({"solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
-  U_.new_intermediate_fields( {"rho","gphi", "solution", "rhs", "res", "mask"} ); 
+  U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
+  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask"} ); 
   const std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info = {
     {"rho", Irho},
     {"gphi", Iphi},
+    {"field", Ifield},
     {"solution", Isolution},
     {"rhs", Irhs},
-    { "res", Iresidual },
-    { "mask", Imask },
+    {"res", Iresidual},
+    {"mask", Imask},
   };
 
   std::vector<UserData_fields::FieldAccessor_FieldInfo> fields_info_leaves(fields_info);
@@ -2642,54 +2703,10 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
 
-  // Compute rho mean
-  real_t rho_mean = 0.;
-  const real_t xmin(pdata->xmin), ymin(pdata->ymin), zmin(pdata->zmin);
-  const real_t xmax(pdata->xmax), ymax(pdata->ymax), zmax(pdata->zmax);
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
-  
-  foreach_cell.reduce_cell("Compute rho_mean", iter_space,
-    KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_rhomean)
-  {
-    const level_t level = cells.getLevel(iCell);
-    const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> size = {
-          (xmax-xmin)/(nocts1d * iter_space.bx), 
-          (ymax-ymin)/(nocts1d * iter_space.by), 
-          (zmax-zmin)/(nocts1d * iter_space.bz)
-    };
-    const real_t rhoi = U.at(iCell, Irho);
-    update_rhomean += rhoi * size[IX] * size[IY] * size[IZ];
-  }, Kokkos::Sum<real_t>(rho_mean));
-  const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
-  rho_mean = MPI_Allreduce_scalar(rho_mean) / Vtot;
-  if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
+  initialise_rhs(U_, ghost_comm_blockwide, scalar_data);
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
 
-  const bool cosmo_run = pdata->cosmo_run;
-  real_t aexp = 1.;
-  if( cosmo_run )
-    aexp = scalar_data.get<real_t>("aexp");
-  const real_t four_Pi_G = Units::physical_to_supercomoving<decltype(Units::NEWTON_G())>(pdata->four_Pi_G_physical, aexp);
-
-  // Compute rho on intermediate levels
-  for( level_t level = level_coarse + 1; level <= global_level_max_found; level++ )
-    restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
-  for( level_t level = level_coarse; level < global_level_max_found; level++ )
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comm_blockwide);
-
-  // Compute RHS
-  foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
-    KOKKOS_LAMBDA(const CellIndex & iCell)
-  {
-    U.at(iCell, Irhs) = b(U, iCell, rho_mean, four_Pi_G);
-  });
-  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, global_level_max_found);
-  foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Set RHS of Laplacian, based on rho", iter_space, octs_intermediate,
-    KOKKOS_LAMBDA(const CellIndex& iCell)
-  {
-    Uintermediate.at( iCell, Irhs ) = b(Uintermediate, iCell, rho_mean, four_Pi_G);
-  }); 
-
+  // Start Multigrid
 
   // If not initial step, read potential from last step
   int step = 0;
@@ -2708,13 +2725,12 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     initialise_lhs_from_rhs<Target::BOTH>(level_coarse);
   else
   {
-    copy_multigrid_fields<Target::LEAVES>(level_coarse, level_coarse, kokkos_array<int>(Iphi), kokkos_array<int>(Isolution));
+    copy_multigrid_fields<Target::LEAVES>(level_coarse, level_coarse, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
     initialise_lhs_from_rhs<Target::INTERMEDIATES>(level_coarse); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
   exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comm_minimal);
 
-  // Multigrid
   if (mpi_rank == 0) printf("Coarse Multigrid\n");
 
   real_t residual = std::numeric_limits<real_t>::max();
@@ -2741,7 +2757,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual, threshold);
   } while (residual > threshold);
 
-  copy_multigrid_fields<Target::ALL>(level_coarse, level_coarse, kokkos_array<int>(Isolution), kokkos_array<int>(Iphi));
+  copy_multigrid_fields<Target::ALL>(level_coarse, level_coarse, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   
   if (mpi_rank == 0) printf("AMR Multigrid\n");
 
@@ -2772,10 +2788,11 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual, threshold);
     } while (residual > threshold);
     
-    copy_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<int>(Iphi));
+    copy_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   }
-
+  // End multigrid
   // Update force field in U from potential
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0) printf("Now compute Force\n");
   gradient_5pt(); 
