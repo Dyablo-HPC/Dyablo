@@ -452,7 +452,7 @@ real_t GravitySolver_multigrid::truncation_norm(const level_t level)
   return Kokkos::sqrt(truncation_sqr);
 }
 
-void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data) 
+void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data) 
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   auto& U = pdata->U;
@@ -498,7 +498,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommunicat
   for( level_t level = level_coarse + 1; level <= global_max_level_found; level++ )
     restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
   for( level_t level = level_coarse; level < global_max_level_found; level++ )
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comm_blockwide);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms.blockwide);
 
   // Compute RHS
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
@@ -982,7 +982,7 @@ bool GravitySolver_multigrid::check_parents()
  * @param ghost_comm_minimal   Ghost communicator for minimal communication between MPI ranks.
  * @param ghost_comm_blockwide Ghost communicator for block-wide communication between MPI ranks.
  */
-void GravitySolver_multigrid::compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide)
+void GravitySolver_multigrid::compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommPair& ghost_comms)
 {
   const auto& Uintermediate = pdata->Uintermediate;
   const auto iter_space = Uintermediate.getShape();
@@ -1041,8 +1041,8 @@ void GravitySolver_multigrid::compute_mask(UserData& U_, const level_t level_min
   // MPI Communications at each level
   for (level_t level(level_max - 1); level >= level_min_mpi; level--) 
   {
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comm_blockwide);
-    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comm_minimal); 
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.minimal); 
   }
 }
 
@@ -1934,7 +1934,7 @@ void GravitySolver_multigrid::gauss_seidel_intermediate_rb(const level_t level)
  * @param[in] level The AMR grid level to smooth.
  * @param[in] ghost_comm Ghost communicator used for MPI ghost data exchanges.
  */
-void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm) 
+void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
 {
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -1945,10 +1945,10 @@ void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_
   for (uint32_t i(0u); i < nIterations; i++) 
   {
     gauss_seidel_intermediate_amr_correction_rb<is_red>(level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
 
     gauss_seidel_intermediate_amr_correction_rb<is_black>(level);
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -1966,7 +1966,7 @@ void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_
  * @param[in] ghost_comm Ghost communicator for MPI ghost data exchange.
  */
 template <Target target>
-void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm) 
+void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
 {
   if constexpr (target > Target::BOTH)
     static_assert(target <= Target::BOTH, "Smoothing uniform can only support LEAVES, INTERMEDIATES or BOTH targets");  
@@ -1984,14 +1984,14 @@ void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIt
     if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH)
       gauss_seidel_intermediate_rb<is_red>(level);
 
-    if (isMPILevel) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
 
     if constexpr (target == Target::LEAVES || target == Target::BOTH)
       gauss_seidel_leaves_uniform_rb<is_black>(level);
     if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH)
       gauss_seidel_intermediate_rb<is_black>(level);
 
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -2006,7 +2006,7 @@ void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIt
  * @param[in] level The AMR grid level to smooth.
  * @param[in] ghost_comm Ghost communicator for MPI ghost data exchange.
  */
-void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm) 
+void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
 {
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -2019,12 +2019,12 @@ void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t 
     gauss_seidel_leaves_amr_finest_rb<is_red>(level);
     gauss_seidel_intermediate_rb<is_red>(level);
 
-    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
 
     gauss_seidel_leaves_amr_finest_rb<is_black>(level);
     gauss_seidel_intermediate_rb<is_black>(level);
 
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm);
+    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -2041,7 +2041,7 @@ void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t 
  * @param[in] ghost_comm_minimal Ghost communicator for minimal data exchanges during smoothing and residual calculation.
  * @param[in] ghost_comm_blockwide Ghost communicator for block-wide data exchanges at coarser levels.
  */
-void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide) 
+void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
 {  
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -2051,18 +2051,18 @@ void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level,
   
   if (level == pdata->level_coarse)
   {
-    smoothing_uniform<Target::BOTH>(U_, pdata->Npre, level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
+    smoothing_uniform<Target::BOTH>(U_, pdata->Npre, level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
     residual_uniform<Target::BOTH>(level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"res"}, ghost_comm_minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"res"}, ghost_comms.minimal);
   } 
   else 
   {
-    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
+    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
     residual_uniform<Target::INTERMEDIATES>(level);
   }
-  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comm_minimal);  
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
 
   if (level == pdata->level_coarse) 
     restriction_from_children<Target::BOTH>(level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
@@ -2073,35 +2073,35 @@ void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level,
     reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
   else if (isMPILevel)
   {
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comm_blockwide);
-    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comm_minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
   }
 
   initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
 
   if (level == 1) 
   {
-    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level - 1, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comm_blockwide);
+    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
   }
-  else V_cycle_uniform(U_, level - 1, ghost_comm_minimal, ghost_comm_blockwide);
+  else V_cycle_uniform(U_, level - 1, ghost_comms);
     
   if (level == pdata->level_coarse)
     prolongation_from_children<Target::BOTH>(level);
   else 
     prolongation_from_children<Target::INTERMEDIATES>(level);
 
-  if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
+  if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
 
   if (level == pdata->level_coarse)
   {
-    smoothing_uniform<Target::BOTH>(U_, pdata->Npost, level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"solution"}, ghost_comm_minimal);
+    smoothing_uniform<Target::BOTH>(U_, pdata->Npost, level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"solution"}, ghost_comms.minimal);
   } 
   else 
-    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npost, level, ghost_comm_minimal);
+    smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npost, level, ghost_comms.minimal);
   
-  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_blockwide);
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
 }
 
 
@@ -2119,7 +2119,7 @@ void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level,
  * @param[in] ghost_comm_minimal Ghost communicator for minimal data exchanges during smoothing and residual calculation.
  * @param[in] ghost_comm_blockwide Ghost communicator for block-wide data exchanges at coarser AMR levels.
  */
-void GravitySolver_multigrid::V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide) 
+void GravitySolver_multigrid::V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
 {  
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -2131,18 +2131,18 @@ void GravitySolver_multigrid::V_cycle_amr(UserData& U_, const level_t current_le
 
   if ( current_level == finest_level ) 
   {
-    smoothing_amr_finest(U_, pdata->Npre, current_level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comm_minimal);
+    smoothing_amr_finest(U_, pdata->Npre, current_level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
     residual_amr_finest(current_level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"res"}, ghost_comm_minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"res"}, ghost_comms.minimal);
   } 
   else 
   {
-    smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comm_minimal);
+    smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
     residual_intermediate_amr_correction(current_level);
   }
-  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comm_minimal);
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
   
   if ( current_level == finest_level ) 
     restriction_from_children<Target::BOTH>(current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
@@ -2154,32 +2154,32 @@ void GravitySolver_multigrid::V_cycle_amr(UserData& U_, const level_t current_le
     reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
   else if (isMPILevel)
   {
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comm_blockwide);
-    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comm_minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
   }
 
   initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
 
   if ( std::max(0, finest_level - 3) == current_level ) 
   { // TODO: finest - 2 seems to works aswell for spherical symmetry. Check for more realistic cases
-    smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level - 1, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comm_blockwide);
-  } else V_cycle_amr(U_, current_level - 1, finest_level, ghost_comm_minimal, ghost_comm_blockwide); 
+    smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
+  } else V_cycle_amr(U_, current_level - 1, finest_level, ghost_comms); 
   
   if ( current_level == finest_level ) 
   {
     prolongation_from_children<Target::BOTH>(current_level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comm_minimal);
-    smoothing_amr_finest(U_, pdata->Npost, current_level, ghost_comm_minimal);
-    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    smoothing_amr_finest(U_, pdata->Npost, current_level, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"solution"}, ghost_comms.minimal);
   } 
   else 
   {
     prolongation_from_children<Target::INTERMEDIATES>(current_level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comm_minimal);
-    smoothing_intermediate_amr_correction(U_, pdata->Npost, current_level, ghost_comm_minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    smoothing_intermediate_amr_correction(U_, pdata->Npost, current_level, ghost_comms.minimal);
   }   
-  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comm_blockwide); 
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
 }
 
 /**
@@ -2603,12 +2603,46 @@ void GravitySolver_multigrid::reduce_ghosts_at_level(UserData& U_, const level_t
   }
 };
 
+
+/**
+ * @brief Rearange octants per AMR level.
+*/
+GravitySolver_multigrid::GhostCommPair GravitySolver_multigrid::make_ghost_comms()
+{
+  auto& Uintermediate = pdata->Uintermediate;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const auto iter_space = Uintermediate.getShape();
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+  const level_t global_level_max_found = pdata->global_level_max_found;
+
+  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+  GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal);
+
+  DYABLO_ASSERT_KOKKOS_DEBUG(
+      iter_space.bx == iter_space.by &&
+      iter_space.bx == iter_space.bz &&
+      iter_space.bx % 2u == 0u,
+      "Wrong block shape"
+  );
+
+  ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+  ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
+
+  ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
+  ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
+
+  ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+  ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+
+  return {std::move(ghost_comm_minimal), std::move(ghost_comm_blockwide)};
+}
+
+
 /**
  * @brief Rearange octants per AMR level.
  * 
- * @param[in,out] U_ UserData structure to update
- * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
- * @param[in] scalar_data ScalarSimulationData structure
+ * @param[in] lmesh LightOctree.
 */
 void GravitySolver_multigrid::rearrange_octants_per_level( const LightOctree& lmesh )
 {
@@ -2622,7 +2656,7 @@ void GravitySolver_multigrid::rearrange_octants_per_level( const LightOctree& lm
  * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
  * @param[in] scalar_data ScalarSimulationData structure
 */
-void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostCommunicator& ghost_comm_minimal, ScalarSimulationData& scalar_data )
+void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -2649,7 +2683,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
     initialise_lhs_from_rhs<Target::INTERMEDIATES>(level_coarse); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
-  exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comm_minimal);
+  exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms.minimal);
 }
 
 /**
@@ -2660,7 +2694,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
  * @param[in] ghost_comm_blockwide Wide Ghost communicator used for MPI ghost data exchanges.
  * @param[in] scalar_data ScalarSimulationData structure
 */
-void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data )
+void GravitySolver_multigrid::solve( UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -2679,8 +2713,8 @@ void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghos
   // Truncation error
   operator_uniform(level_coarse);
   restriction_from_children<Target::BOTH>(level_coarse - 1, level_coarse, kokkos_array<int>(Isolution, Iresidual), kokkos_array<int>(Isolution, Irhs));
-  reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comm_blockwide);
-  exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comm_minimal);
+  reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comms.blockwide);
+  exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comms.minimal);
   operator_uniform(level_coarse - 1);
   const real_t truncation = truncation_norm(level_coarse - 1);
   const real_t threshold = epsilon * truncation;
@@ -2689,7 +2723,7 @@ void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghos
   do
   { 
     fill_multigrid_fields<Target::ALL_INTERMEDIATES>(0, level_coarse - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-    V_cycle_uniform(U_, level_coarse, ghost_comm_minimal, ghost_comm_blockwide);
+    V_cycle_uniform(U_, level_coarse, ghost_comms);
     residual_uniform<Target::BOTH>(level_coarse);
     residual = residual_norm(level_coarse);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual, threshold);
@@ -2704,15 +2738,15 @@ void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghos
     compute_coarse_fine_transition(ilevel);
     //fill_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<real_t>(0.));
     prolongation_from_children<Target::BOTH>(ilevel); // TODO: if we keep intermediate levels, maybe just copy?
-    exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comm_minimal);
-    compute_mask(U_, std::max(0, ilevel - 4), ilevel, ghost_comm_minimal, ghost_comm_blockwide);
+    exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comms.minimal);
+    compute_mask(U_, std::max(0, ilevel - 4), ilevel, ghost_comms);
 
     // Truncation
     operator_amr_finest(ilevel);
     fill_multigrid_fields<Target::ALL_INTERMEDIATES>(ilevel - 1, ilevel - 1, kokkos_array<int>(Isolution, Irhs, Iresidual) , kokkos_array<real_t>(0., 0., 0.));
     restriction_from_children<Target::BOTH>(ilevel - 1, ilevel, kokkos_array<int>(Isolution, Iresidual), kokkos_array<int>(Isolution, Irhs));
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"rhs", "solution"}, ghost_comm_blockwide);
-    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"solution"}, ghost_comm_minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"rhs", "solution"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"solution"}, ghost_comms.minimal);
     operator_intermediate_amr_correction(ilevel - 1);
     const real_t truncation = truncation_norm(ilevel - 1);
     const real_t threshold = epsilon * truncation;
@@ -2720,7 +2754,7 @@ void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghos
     do
     { 
       fill_multigrid_fields<Target::ALL>(std::max(0, ilevel - 4), ilevel - 1, kokkos_array<int>(Isolution, Irhs, Iresidual), kokkos_array<real_t>(0., 0., 0.));
-      V_cycle_amr(U_, ilevel, ilevel, ghost_comm_minimal, ghost_comm_blockwide);
+      V_cycle_amr(U_, ilevel, ilevel, ghost_comms);
       residual_amr_finest(ilevel);
       residual = residual_norm(ilevel);
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual, threshold);
@@ -2808,21 +2842,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->Uintermediate = Uintermediate;
  
   // Compute ghost communicators
-  const auto iter_space = Uintermediate.getShape();
-  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm); // 1 because the Laplacian stencil has +-1 only
-  GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal); // Deep copy constructor
-  DYABLO_ASSERT_KOKKOS_DEBUG(
-    iter_space.bx == iter_space.by &&
-    iter_space.bx == iter_space.bz &&
-    iter_space.bx % 2u == 0u,
-    "Wrong block shape"
-  );
-  ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
-  ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
-  ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+  auto ghost_comms = make_ghost_comms();
   
   // Count and list octants per level
   rearrange_octants_per_level(lmesh);
@@ -2830,14 +2850,14 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
 
-  initialise_rhs(U_, ghost_comm_blockwide, scalar_data);
+  initialise_rhs(U_, ghost_comms, scalar_data);
   copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield)); //FIXME use move_field?
-  initialise_solution(U_, ghost_comm_minimal, scalar_data);
+  initialise_solution(U_, ghost_comms, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
 
   // Start Multigrid
   pdata->timers.get("Multigrid").start();
-  solve(U_, ghost_comm_minimal, ghost_comm_blockwide, scalar_data);
+  solve(U_, ghost_comms, scalar_data);
   pdata->timers.get("Multigrid").stop();
   // End multigrid
   // Update force field in U from potential

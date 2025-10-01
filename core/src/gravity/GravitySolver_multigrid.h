@@ -36,6 +36,11 @@ class GravitySolver_multigrid : public GravitySolver{
 public: 
   using level_t = uint8_t;
   using Shape_t = UserData_fields::FieldView_t::Shape_t;
+
+  struct GhostCommPair {
+    GhostCommunicator minimal;
+    GhostCommunicator blockwide;
+  };
   GravitySolver_multigrid(
                 ConfigMap& configMap,
                 ForeachCell& foreach_cell,
@@ -44,6 +49,8 @@ public:
   void update_gravity_field( UserData& U, ScalarSimulationData& scalar_data);
 
   // MPI
+  GhostCommPair make_ghost_comms();
+
   template <Target target, class GhostComm > void exchange_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
   template <Target target, class GhostComm > void reduce_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
 
@@ -66,7 +73,7 @@ public:
   // Mesh
   bool check_parents();
   bool check_neighbors();
-  void compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
+  void compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommPair& ghost_comms);
   template<size_t N> KOKKOS_INLINE_FUNCTION static void accumulate_up_tree(const UserData_fields::FieldAccessor& U, ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const level_t level_stop, const level_t level_start, const Kokkos::Array<real_t, N>& factor_init, const real_t factor_decay, const Kokkos::Array<int, N>& iFields);
   template< typename Array_t > KOKKOS_INLINE_FUNCTION static real_t average_8bigger_neighbors(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, ForeachCell::CellIndex::offset_t offset);
   template< typename Array_t > KOKKOS_INLINE_FUNCTION static real_t get_neighbor_value(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const ForeachCell::CellIndex::offset_t offset);
@@ -82,16 +89,16 @@ public:
   // Multigrid 
 
   void rearrange_octants_per_level( const LightOctree& lmesh );
-  void solve(UserData& U_, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data);
-  void V_cycle_uniform(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
-  void V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
+  void solve(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
+  void V_cycle_uniform(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
+  void V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
   real_t residual_norm(const level_t level);
   real_t truncation_norm(const level_t level);
 
   // Laplacian
   KOKKOS_INLINE_FUNCTION static real_t b(const UserData::FieldAccessor& Uin, const ForeachCell::CellIndex& iCell_Uin, real_t rho_mean, real_t four_Pi_G);
-  void initialise_rhs(UserData& U_, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data);
-  void initialise_solution(UserData& U_, const GhostCommunicator& ghost_comm_minimal, ScalarSimulationData& scalar_data);
+  void initialise_rhs(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
+  void initialise_solution(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
   void operator_amr_finest(const level_t level);
   void operator_uniform(const level_t level);
   void operator_intermediate_amr_correction(const level_t level);  
