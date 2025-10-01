@@ -84,6 +84,7 @@ public:
   template <Target target, typename Integer_t, typename Real_t, size_t N> void fill_multigrid_fields(const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values);
   void gradient_3pt();
   void gradient_5pt();
+  void gradient_7pt();
 
   // Multigrid 
 

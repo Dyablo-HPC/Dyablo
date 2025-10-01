@@ -151,8 +151,8 @@ void GravitySolver_multigrid::gradient_3pt()
       }
       else if (CellIndex::BIGGER == iCell_R.status)
       {
-        real_t phi_R = U.at(iCell, IP[dir]);
         real_t phi_L = phi(iCell_L);
+        real_t phi_R = U.at(iCell, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
         constexpr real_t f_L = 1./3.;
@@ -234,9 +234,9 @@ void GravitySolver_multigrid::gradient_5pt()
       }
       else if (CellIndex::BIGGER == iCell_R.status)
       {
-        real_t phi_R = U.at(iCell, IP[dir]);
-        real_t phi_L = phi(iCell_L);
         real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = U.at(iCell, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -295,6 +295,199 @@ void GravitySolver_multigrid::gradient_5pt()
         constexpr real_t f_R = -2./3.;
         constexpr real_t f_2R = 1./12.;
         U.at(iCell, IG[dir]) = (f_2L * phi_2L + f_L * phi_L + f_R * phi_R + f_2R * phi_2R)/size[dir];
+      }
+    }
+  });
+}
+
+/**
+ * @brief Computes the five-point finite-difference gradient over the entire domain.
+ */
+void GravitySolver_multigrid::gradient_7pt()
+{
+  auto& U = pdata->U;
+  const auto& Uintermediate = pdata->Uintermediate;
+  const auto iter_space = Uintermediate.getShape();
+  const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
+  const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
+  const ForeachCell& foreach_cell = pdata->foreach_cell;
+  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
+  const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
+  constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
+  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
+
+  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
+    KOKKOS_LAMBDA(const CellIndex& iCell)
+  { 
+    const level_t level = cells.getLevel(iCell);
+    const uint32_t nocts1d = 1u << level;
+    const Kokkos::Array<real_t, 3> size = {
+          (xmax-xmin)/(nocts1d * iter_space.bx), 
+          (ymax-ymin)/(nocts1d * iter_space.by), 
+          (zmax-zmin)/(nocts1d * iter_space.bz)
+    };
+    const real_t phi_C = U.at(iCell, Iphi);
+
+    auto phi = [&](const CellIndex& iCell) -> real_t
+    {
+      return (iCell.iOct.isIntermediate) ? Uintermediate.at(iCell, Iphi) : U.at(iCell, Iphi);
+    };
+
+    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    {
+      CellIndex::offset_t offset = {}; offset[dir] = -1;
+      const CellIndex iCell_L = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = -2;
+      const CellIndex iCell_2L = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = -3;
+      const CellIndex iCell_3L = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = 1;
+      const CellIndex iCell_R = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = 2;
+      const CellIndex iCell_2R = iCell.getNeighbor_ghost(offset, iter_space);
+      offset[dir] = 3;
+      const CellIndex iCell_3R = iCell.getNeighbor_ghost(offset, iter_space);
+
+      if (CellIndex::BIGGER == iCell_L.status)
+      {
+        real_t phi_L = U.at(iCell, IP[dir]);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3R = phi(iCell_3R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3R.is_boundary() ) phi_3R = 0.; 
+        constexpr real_t f_L = 192./210.;
+        constexpr real_t f_C = -35./210.;
+        constexpr real_t f_R = -1.;
+        constexpr real_t f_2R = 63./210.;
+        constexpr real_t f_3R = -10./210.;
+        U.at(iCell, IG[dir]) = (f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_R.status)
+      {
+        real_t phi_3L = phi(iCell_3L);
+        real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = U.at(iCell, IP[dir]);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        constexpr real_t f_3L = 10./210.;
+        constexpr real_t f_2L = -63./210.;
+        constexpr real_t f_L = 1.;
+        constexpr real_t f_C = 35./210.;
+        constexpr real_t f_R = -192./210.;
+        U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_2L.status)
+      {
+        real_t phi_2L = U.at(iCell_L, IP[dir]);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3R = phi(iCell_3R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3R.is_boundary() ) phi_3R = 0.; 
+        constexpr real_t f_2L = -256./1260.;
+        constexpr real_t f_L = 945./1260.;
+        constexpr real_t f_C = 210./1260.;
+        constexpr real_t f_R = -1134./1260.;
+        constexpr real_t f_2R = 270./1260.;
+        constexpr real_t f_3R = -35./1260.;
+        U.at(iCell, IG[dir]) = (f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_2R.status)
+      {
+        real_t phi_3L = phi(iCell_3L);
+        real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = U.at(iCell_R, IP[dir]);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        constexpr real_t f_3L = 35./1260.;
+        constexpr real_t f_2L = -270./1260.;
+        constexpr real_t f_L = 1134./1260.;
+        constexpr real_t f_C = -210./1260.;
+        constexpr real_t f_R = -945./1260.;
+        constexpr real_t f_2R = 256./1260.;
+        U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_3L.status)
+      {
+        real_t phi_3L = U.at(iCell_2L, IP[dir]);
+        real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3R = phi(iCell_3R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3R.is_boundary() ) phi_3R = 0.; 
+        constexpr real_t f_3L = 1024./13860.;
+        constexpr real_t f_2L = -3465./13860.;
+        constexpr real_t f_L = 11550./13860.;
+        constexpr real_t f_C = -924./13860.;
+        constexpr real_t f_R = -9900./13860.;
+        constexpr real_t f_2R = 1925./13860.;
+        constexpr real_t f_3R = -210./13860.;
+        U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
+      }
+      else if (CellIndex::BIGGER == iCell_3R.status)
+      {
+        real_t phi_3L = phi(iCell_3L);
+        real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3R = U.at(iCell_2R, IP[dir]);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3R.is_boundary() ) phi_3R = 0.; 
+        constexpr real_t f_3L = 210./13860.;
+        constexpr real_t f_2L = -1925./13860.;
+        constexpr real_t f_L = 9900./13860.;
+        constexpr real_t f_C = 924./13860.;
+        constexpr real_t f_R = -11550./13860.;
+        constexpr real_t f_2R = 3465./13860.;
+        constexpr real_t f_3R = -1024./13860.;
+        U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
+      }
+      else // All cells at same level
+      {
+        real_t phi_3L = phi(iCell_3L);
+        real_t phi_2L = phi(iCell_2L);
+        real_t phi_L = phi(iCell_L);
+        real_t phi_R = phi(iCell_R);
+        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3R = phi(iCell_3R);
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
+        if( BC_ABSORBING == boundarycondition[dir] && iCell_3R.is_boundary() ) phi_3R = 0.; 
+        constexpr real_t f_3L = 1./60.;
+        constexpr real_t f_2L = -9./60.;
+        constexpr real_t f_L = 45./60.;
+        constexpr real_t f_R = -45./60.;
+        constexpr real_t f_2R = 9./60.;
+        constexpr real_t f_3R = -1./60.;
+        U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
       }
     }
   });
@@ -2873,7 +3066,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   if (mpi_rank == 0) printf("Now compute Force\n");
   pdata->timers.get("Force").start();
-  gradient_5pt(); 
+  gradient_7pt(); 
   pdata->timers.get("Force").stop();
 
   // FIXME: This only removes the keys in the map, not the actual data which is still stored in memory
