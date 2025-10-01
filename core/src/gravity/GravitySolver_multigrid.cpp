@@ -458,8 +458,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   auto& U = pdata->U;
   auto& Uintermediate = pdata->Uintermediate;
   const auto iter_space = Uintermediate.getShape();
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   const level_t level_coarse = pdata->level_coarse;
   const level_t global_max_level_found = pdata->global_level_max_found;
   constexpr bool nonGhosts = false;
@@ -1002,8 +1001,7 @@ void GravitySolver_multigrid::compute_mask(UserData& U_, const level_t level_min
 
   if (has_non_mpi_levels)
   {
-    const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-    const real_t mpi_size = mpicomm.MPI_Comm_size();
+    const real_t mpi_size = foreach_cell.get_amr_mesh().getNproc();
     const real_t mask_initial = -1. / mpi_size; // Used to ensure that when reducing over all MPI, we find -1 by default.
     fill_multigrid_fields<Target::INTERMEDIATES>(first_mpi_multigrid_level - 1, first_mpi_multigrid_level - 1, kokkos_array<int>(Imask), kokkos_array<real_t>(mask_initial));
     fill_multigrid_fields<Target::INTERMEDIATES>(level_min, first_mpi_multigrid_level - 2, kokkos_array<int>(Imask), kokkos_array<real_t>(0.));    
@@ -1937,8 +1935,7 @@ void GravitySolver_multigrid::gauss_seidel_intermediate_rb(const level_t level)
 void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
 {
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool isDistributed = mpicomm.MPI_Comm_size() > 1;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
   constexpr bool is_red = true;
   constexpr bool is_black = false;
@@ -1972,8 +1969,7 @@ void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIt
     static_assert(target <= Target::BOTH, "Smoothing uniform can only support LEAVES, INTERMEDIATES or BOTH targets");  
   
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool isDistributed = mpicomm.MPI_Comm_size() > 1;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
   constexpr bool is_red = true;
   constexpr bool is_black = false;
@@ -2009,8 +2005,7 @@ void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIt
 void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
 {
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool isDistributed = mpicomm.MPI_Comm_size() > 1;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
   constexpr bool is_red = true;
   constexpr bool is_black = false;
@@ -2044,8 +2039,7 @@ void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t 
 void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
 {  
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool isDistributed = mpicomm.MPI_Comm_size() > 1;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
   
@@ -2122,8 +2116,7 @@ void GravitySolver_multigrid::V_cycle_uniform(UserData& U_, const level_t level,
 void GravitySolver_multigrid::V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
 {  
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpicomm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool isDistributed = mpicomm.MPI_Comm_size() > 1;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
   const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
 
@@ -2411,8 +2404,7 @@ void GravitySolver_multigrid::count_octants_per_level(const LightOctree& lmesh)
 // Count number of Leaf and Intermediate (+ ghosts) octs in AMR
 {
   const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const int mpi_rank = mpi_comm.MPI_Comm_rank(); 
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank(); 
   const level_t level_max = lmesh.get_level_max();
   const level_t nlevels = level_max + 1;
   Kokkos::View<uint32_t*> octs_per_level_count("octs_per_level", nlevels+1);
@@ -2659,8 +2651,7 @@ void GravitySolver_multigrid::rearrange_octants_per_level( const LightOctree& lm
 void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   const level_t level_coarse = pdata->level_coarse;
   // If not initial step, read potential from last step
   int step = 0;
@@ -2697,8 +2688,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
 void GravitySolver_multigrid::solve( UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   const level_t level_coarse = pdata->level_coarse;
   const level_t global_level_max_found = pdata->global_level_max_found;
   const real_t epsilon = pdata->MG_eps;
@@ -2776,8 +2766,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->timers.get("GravitySolver_multigrid").start();
 
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   auto& amr_mesh = foreach_cell.get_amr_mesh();
   const level_t first_mpi_multigrid_level = pdata->first_mpi_multigrid_level;
 
