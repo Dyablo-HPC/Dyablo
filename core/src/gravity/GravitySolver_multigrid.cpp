@@ -2434,28 +2434,28 @@ void GravitySolver_multigrid::count_octants_per_level(const LightOctree& lmesh)
     KOKKOS_LAMBDA( const uint32_t iOct )
   {
     const level_t level = lmesh.getLevel({iOct, false, false});
-    Kokkos::atomic_fetch_add( &octs_per_level_count(level), 1 );
+    Kokkos::atomic_add( &octs_per_level_count(level), 1 );
   }
   );
   Kokkos::parallel_for( "Count number of intermediate octs per level", Kokkos::RangePolicy<>(0, numIntermediateOcts),
     KOKKOS_LAMBDA( const uint32_t iOct )
   {
     const level_t level = lmesh.getLevel({iOct, false, true});
-    Kokkos::atomic_fetch_add( &octs_intermediate_per_level_count(level), 1 );
+    Kokkos::atomic_add( &octs_intermediate_per_level_count(level), 1 );
   }
   );
   Kokkos::parallel_for( "Count number of ghosts per level", Kokkos::RangePolicy<>(0, numGhosts),
     KOKKOS_LAMBDA( const uint32_t iOct )
   {
     const level_t level = lmesh.getLevel({iOct, true, false});
-    Kokkos::atomic_fetch_add( &ghosts_per_level_count(level), 1 );
+    Kokkos::atomic_add( &ghosts_per_level_count(level), 1 );
   }
   );
   Kokkos::parallel_for( "Count number of intermediate ghosts per level", Kokkos::RangePolicy<>(0, numIntermediateGhosts),
     KOKKOS_LAMBDA( const uint32_t iOct )
   {
     const level_t level = lmesh.getLevel({iOct, true, true});
-    Kokkos::atomic_fetch_add( &ghosts_intermediate_per_level_count(level), 1 );
+    Kokkos::atomic_add( &ghosts_intermediate_per_level_count(level), 1 );
   }
   );
 
@@ -2604,22 +2604,30 @@ void GravitySolver_multigrid::reduce_ghosts_at_level(UserData& U_, const level_t
 };
 
 /**
- * @brief Solves a generic function using the linear Multigrid algorithm
+ * @brief Rearange octants per AMR level.
  * 
  * @param[in,out] U_ UserData structure to update
- * @param[in] scalar_data ScalarSimulationData structure
  * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
- * @param[in] ghost_comm_blockwide Wide Ghost communicator used for MPI ghost data exchanges.
+ * @param[in] scalar_data ScalarSimulationData structure
 */
-void GravitySolver_multigrid::solve( UserData& U_, ScalarSimulationData& scalar_data, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide )
+void GravitySolver_multigrid::rearrange_octants_per_level( const LightOctree& lmesh )
+{
+  count_octants_per_level(lmesh);
+  sort_octants_per_level(lmesh);
+}
+/**
+ * @brief Initialise the solution at the coarse multigrid level.
+ * 
+ * @param[in,out] U_ UserData structure to update
+ * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
+ * @param[in] scalar_data ScalarSimulationData structure
+*/
+void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostCommunicator& ghost_comm_minimal, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = pdata->level_coarse;
-  const level_t global_level_max_found = pdata->global_level_max_found;
-  const real_t epsilon = pdata->MG_eps;
-
   // If not initial step, read potential from last step
   int step = 0;
   try 
@@ -2642,6 +2650,24 @@ void GravitySolver_multigrid::solve( UserData& U_, ScalarSimulationData& scalar_
   }
 
   exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comm_minimal);
+}
+
+/**
+ * @brief Solves a generic function using the linear Multigrid algorithm
+ * 
+ * @param[in,out] U_ UserData structure to update
+ * @param[in] ghost_comm_minimal Minimal Ghost communicator used for MPI ghost data exchanges.
+ * @param[in] ghost_comm_blockwide Wide Ghost communicator used for MPI ghost data exchanges.
+ * @param[in] scalar_data ScalarSimulationData structure
+*/
+void GravitySolver_multigrid::solve( UserData& U_, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data )
+{
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const level_t level_coarse = pdata->level_coarse;
+  const level_t global_level_max_found = pdata->global_level_max_found;
+  const real_t epsilon = pdata->MG_eps;
 
   if (mpi_rank == 0) printf("Coarse Multigrid\n");
 
@@ -2783,7 +2809,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
  
   // Compute ghost communicators
   const auto iter_space = Uintermediate.getShape();
-  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm); // 1 because the Laplacian stencil has +-1 only
   GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal); // Deep copy constructor
   DYABLO_ASSERT_KOKKOS_DEBUG(
     iter_space.bx == iter_space.by &&
@@ -2799,23 +2825,23 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
   
   // Count and list octants per level
-  count_octants_per_level(lmesh);
-  sort_octants_per_level(lmesh);
+  rearrange_octants_per_level(lmesh);
 
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
 
   initialise_rhs(U_, ghost_comm_blockwide, scalar_data);
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield)); //FIXME use move_field?
+  initialise_solution(U_, ghost_comm_minimal, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
 
   // Start Multigrid
   pdata->timers.get("Multigrid").start();
-  solve(U_, scalar_data, ghost_comm_minimal, ghost_comm_blockwide);
+  solve(U_, ghost_comm_minimal, ghost_comm_blockwide, scalar_data);
   pdata->timers.get("Multigrid").stop();
   // End multigrid
   // Update force field in U from potential
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi)); //FIXME use move_field?
 
   if (mpi_rank == 0) printf("Now compute Force\n");
   pdata->timers.get("Force").start();

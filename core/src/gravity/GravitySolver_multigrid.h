@@ -81,7 +81,8 @@ public:
 
   // Multigrid 
 
-  void solve(UserData& U_, ScalarSimulationData& scalar_data, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
+  void rearrange_octants_per_level( const LightOctree& lmesh );
+  void solve(UserData& U_, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data);
   void V_cycle_uniform(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
   void V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommunicator& ghost_comm_minimal, const GhostCommunicator& ghost_comm_blockwide);
   real_t residual_norm(const level_t level);
@@ -90,6 +91,7 @@ public:
   // Laplacian
   KOKKOS_INLINE_FUNCTION static real_t b(const UserData::FieldAccessor& Uin, const ForeachCell::CellIndex& iCell_Uin, real_t rho_mean, real_t four_Pi_G);
   void initialise_rhs(UserData& U_, const GhostCommunicator& ghost_comm_blockwide, ScalarSimulationData& scalar_data);
+  void initialise_solution(UserData& U_, const GhostCommunicator& ghost_comm_minimal, ScalarSimulationData& scalar_data);
   void operator_amr_finest(const level_t level);
   void operator_uniform(const level_t level);
   void operator_intermediate_amr_correction(const level_t level);  

@@ -388,7 +388,7 @@ public:
             iGhost += rank_offset;
             const uint32_t iOct = send_iOct(iGhost);
             const uint8_t level = lmesh.getLevel({iOct, false});
-            Kokkos::atomic_fetch_add(&send_cell_count_per_level_view_device(level, irank), 1);
+            Kokkos::atomic_add(&send_cell_count_per_level_view_device(level, irank), 1);
           });
         }
       }
@@ -510,7 +510,7 @@ public:
             iGhost += rank_offset;
             const uint32_t iOct = send_iOct(iGhost);
             const uint8_t level = lmesh.getLevel({iOct, false, true});
-            Kokkos::atomic_fetch_add(&send_cell_count_per_level_view_device(level, irank), 1);
+            Kokkos::atomic_add(&send_cell_count_per_level_view_device(level, irank), 1);
           });
         }
       }
