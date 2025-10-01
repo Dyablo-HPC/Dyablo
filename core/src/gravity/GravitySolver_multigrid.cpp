@@ -37,7 +37,7 @@ struct GravitySolver_multigrid::Data{
   real_t four_Pi_G_physical;
   real_t MG_eps;
   uint32_t first_mpi_multigrid_level;
-  level_t level_coarse, global_level_max_found;
+  level_t level_coarse, local_level_max_found, global_level_max_found;
   uint32_t Npre, Npost, Ncycles;
 
   Kokkos::View<uint32_t*> octs_per_level;
@@ -78,7 +78,7 @@ GravitySolver_multigrid::GravitySolver_multigrid(
       -1.0, // gravity_constant 4*Pi*G, defined later
       configMap.getValue<real_t>("gravity", "MG_eps", 1E-2),
       configMap.getValue<uint32_t>("gravity", "first_mpi_multigrid_level", 2),
-      4, 4,    // level coarse, global_level_max_found
+      4, 4, 4,    // level coarse, local_level_max_found, global_level_max_found
       configMap.getValue<uint32_t>("gravity", "Npre", 2),
       configMap.getValue<uint32_t>("gravity", "Npost", 1),
       configMap.getValue<uint32_t>("gravity", "Ncycles", 2),
@@ -2632,6 +2632,52 @@ GravitySolver_multigrid::GhostCommPair GravitySolver_multigrid::make_ghost_comms
 
 
 /**
+ * @brief Find max level in octree.
+ * 
+*/
+void GravitySolver_multigrid::find_max_level()
+{
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  // Get min/max levels
+  Kokkos::MinMax<uint32_t>::value_type minmax_result;
+  {
+    const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+    // Min/max AMR level
+    const size_t numOctants = lmesh.getNumOctants();
+    Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
+      KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
+    {
+      const level_t level_tmp = lmesh.getLevel({iOct, false});
+      if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
+      if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
+    }, Kokkos::MinMax<uint32_t>(minmax_result));
+    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
+  }
+
+  const level_t local_level_max_found = minmax_result.max_val;
+  const level_t global_level_max_found = MPI_Allreduce_int_max(local_level_max_found);
+  pdata->local_level_max_found = local_level_max_found;
+  pdata->global_level_max_found = global_level_max_found;
+
+  DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );  
+}
+/**
+ * @brief Rearange octants per AMR level.
+ * 
+ * @param[in,out] amr_mesh AMRmesh.
+*/
+void GravitySolver_multigrid::create_intermediates( AMRmesh& amr_mesh )
+{
+  const level_t first_mpi_multigrid_level = pdata->first_mpi_multigrid_level;
+  // Create intermediate storage in LightOctree
+  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
+  // Create intermediate storage and ghostmap in amr_mesh
+  amr_mesh.init_intermediates(first_mpi_multigrid_level);
+  // Add intermediate ghosts to the LightOctree
+  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
+}
+/**
  * @brief Rearange octants per AMR level.
  * 
  * @param[in] lmesh LightOctree.
@@ -2768,38 +2814,13 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   auto& amr_mesh = foreach_cell.get_amr_mesh();
-  const level_t first_mpi_multigrid_level = pdata->first_mpi_multigrid_level;
 
   pdata->timers.get("Prepare Multigrid").start();
-  // Get min/max levels
-  Kokkos::MinMax<uint32_t>::value_type minmax_result;
-  {
-    const LightOctree& lmesh = amr_mesh.getLightOctree();
-    // Min/max AMR level
-    const size_t numOctants = lmesh.getNumOctants();
-    Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
-      KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
-    {
-      const level_t level_tmp = lmesh.getLevel({iOct, false});
-      if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
-      if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
-    }, Kokkos::MinMax<uint32_t>(minmax_result));
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
-  }
-
-  const level_t local_level_max_found = minmax_result.max_val;
-  const level_t global_level_max_found = MPI_Allreduce_int_max(local_level_max_found);
-  pdata->global_level_max_found = global_level_max_found;
-
-  DYABLO_ASSERT_KOKKOS_DEBUG( first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );
-
-  // Create intermediate storage in LightOctree
-  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
-  // Create intermediate storage and ghostmap in amr_mesh
-  amr_mesh.init_intermediates(first_mpi_multigrid_level);
-  // Add intermediate ghosts to the LightOctree
-  amr_mesh.updateLightOctreeWithIntermediates(first_mpi_multigrid_level);
+  // Find max level in octree
+  find_max_level();
+  const level_t local_level_max_found = pdata->local_level_max_found;
+  // Create intermediate octs
+  create_intermediates(amr_mesh);
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const level_t level_coarse = pdata->level_coarse = lmesh.get_level_min();
 
@@ -2844,11 +2865,9 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   initialise_solution(U_, ghost_comms, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
 
-  // Start Multigrid
   pdata->timers.get("Multigrid").start();
   solve(U_, ghost_comms, scalar_data);
   pdata->timers.get("Multigrid").stop();
-  // End multigrid
   // Update force field in U from potential
   copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi)); //FIXME use move_field?
 

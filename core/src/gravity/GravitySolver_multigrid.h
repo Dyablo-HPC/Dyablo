@@ -48,18 +48,16 @@ public:
   ~GravitySolver_multigrid();
   void update_gravity_field( UserData& U, ScalarSimulationData& scalar_data);
 
-  // MPI
-  GhostCommPair make_ghost_comms();
-
-  template <Target target, class GhostComm > void exchange_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
-  template <Target target, class GhostComm > void reduce_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
-
-  template <typename T, typename... Ts>
+  void find_max_level();
+  template <typename T, typename... Ts> 
   KOKKOS_INLINE_FUNCTION
   static constexpr Kokkos::Array<T, sizeof...(Ts)> kokkos_array(const Ts... vals) {
     return Kokkos::Array<T, sizeof...(Ts)>{static_cast<T>(vals)...};
   }
-  
+  // MPI
+  GhostCommPair make_ghost_comms();
+  template <Target target, class GhostComm > void exchange_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
+  template <Target target, class GhostComm > void reduce_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm); 
   static real_t MPI_Allreduce_scalar( real_t local_v );
   static uint32_t MPI_Allreduce_int_max( uint32_t local_v );
   template< typename T, size_t N > void reduce_nonMPI_levels(const level_t first_mpi_multigrid_level, const Kokkos::Array<T, N>& iFields);
@@ -71,6 +69,7 @@ public:
   template <Target target> const Kokkos::View<uint32_t*> get_subview_octs(const level_t level_min, const level_t level_max) const;
 
   // Mesh
+  void create_intermediates( AMRmesh& amr_mesh );
   bool check_parents();
   bool check_neighbors();
   void compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommPair& ghost_comms);
