@@ -301,7 +301,7 @@ void GravitySolver_multigrid::gradient_5pt()
 }
 
 /**
- * @brief Computes the five-point finite-difference gradient over the entire domain.
+ * @brief Computes the seven-point finite-difference gradient over the entire domain.
  */
 void GravitySolver_multigrid::gradient_7pt()
 {
@@ -3054,7 +3054,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
 
   initialise_rhs(U_, ghost_comms, scalar_data);
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield)); //FIXME use move_field?
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
   initialise_solution(U_, ghost_comms, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
 
@@ -3062,11 +3062,11 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   solve(U_, ghost_comms, scalar_data);
   pdata->timers.get("Multigrid").stop();
   // Update force field in U from potential
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi)); //FIXME use move_field?
+  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0) printf("Now compute Force\n");
   pdata->timers.get("Force").start();
-  gradient_7pt(); 
+  gradient_5pt(); 
   pdata->timers.get("Force").stop();
 
   // FIXME: This only removes the keys in the map, not the actual data which is still stored in memory
