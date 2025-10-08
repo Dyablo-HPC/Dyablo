@@ -11,6 +11,7 @@ namespace dyablo {
 using GlobalArray = typename ForeachCell::CellArray_global;
 using GhostedArray = typename ForeachCell::CellArray_global_ghosted;
 using CellIndex = typename ForeachCell::CellIndex;
+using MG = Multigrid<GravitySolver_multigrid>;
 
 
 /**
@@ -519,7 +520,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   for( level_t level = level_coarse + 1; level <= global_max_level_found; level++ )
     restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
   for( level_t level = level_coarse; level < global_max_level_found; level++ )
-    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms.blockwide);
+    MG::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms.blockwide);
 
   // Compute RHS
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
@@ -1565,14 +1566,13 @@ void GravitySolver_multigrid::gauss_seidel_intermediate_amr_correction_rb(const 
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
   constexpr bool nonGhosts = false;
   constexpr bool Intermediates = true;
-  
-  auto apply_gauss_seidel = KOKKOS_LAMBDA(const CellIndex& iCell) 
-  {
-    gauss_seidel_intermediate_amr_correction(Uintermediate, level, iCell, size, boundarycondition);
-  };
 
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
-  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, apply_gauss_seidel);
+  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, 
+    KOKKOS_LAMBDA(const CellIndex& iCell) 
+  {
+    gauss_seidel_intermediate_amr_correction(Uintermediate, level, iCell, size, boundarycondition);
+  });
 }
 
 /**
@@ -1603,13 +1603,12 @@ void GravitySolver_multigrid::gauss_seidel_leaves_amr_finest_rb(const level_t le
   constexpr bool nonGhost = false;
   constexpr bool Leaves = false;
 
-  auto apply_gauss_seidel = KOKKOS_LAMBDA(const CellIndex& iCell) 
+  const auto octs = get_subview_octs<Target::LEAVES>(level);
+  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhost, Leaves>("Gauss-Seidel", iter_space, octs, 
+    KOKKOS_LAMBDA(const CellIndex& iCell) 
   {
     gauss_seidel_leaves_amr_finest(U, Uintermediate, level, iCell, size, boundarycondition);
-  };
-
-  const auto octs = get_subview_octs<Target::LEAVES>(level);
-  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhost, Leaves>("Gauss-Seidel", iter_space, octs, apply_gauss_seidel);
+  });
 }
 
 /**
@@ -1640,13 +1639,12 @@ void GravitySolver_multigrid::gauss_seidel_leaves_uniform_rb(const level_t level
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
 
-  auto apply_gauss_seidel = KOKKOS_LAMBDA(const CellIndex& iCell) 
+  const auto octs = get_subview_octs<Target::LEAVES>(level);
+  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Leaves>("Gauss-Seidel", iter_space, octs, 
+    KOKKOS_LAMBDA(const CellIndex& iCell)
   {
     gauss_seidel_leaves_uniform(U, Uintermediate, level, iCell, size, boundarycondition);
-  };
-
-  const auto octs = get_subview_octs<Target::LEAVES>(level);
-  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Leaves>("Gauss-Seidel", iter_space, octs, apply_gauss_seidel);
+  });
 }
 
 /**
@@ -1677,13 +1675,12 @@ void GravitySolver_multigrid::gauss_seidel_intermediate_rb(const level_t level)
   constexpr bool nonGhosts = false;
   constexpr bool Intermediates = true;
 
-  auto apply_gauss_seidel = KOKKOS_LAMBDA(const CellIndex& iCell) 
+  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
+  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, 
+    KOKKOS_LAMBDA(const CellIndex& iCell) 
   {
     gauss_seidel_intermediate(U, Uintermediate, level, iCell, size, boundarycondition);
-  };
-
-  const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
-  foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, apply_gauss_seidel);
+  });
 }
 
 /**
@@ -1707,10 +1704,10 @@ void GravitySolver_multigrid::smoothing_intermediate_amr_correction(UserData& U_
   for (uint32_t i(0u); i < nIterations; i++) 
   {
     gauss_seidel_intermediate_amr_correction_rb<is_red>(level);
-    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel) MG::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
 
     gauss_seidel_intermediate_amr_correction_rb<is_black>(level);
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel && i < nIterations - 1u) MG::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -1745,14 +1742,14 @@ void GravitySolver_multigrid::smoothing_uniform(UserData& U_, const uint32_t nIt
     if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH)
       gauss_seidel_intermediate_rb<is_red>(level);
 
-    if (isMPILevel) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel) MG::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
 
     if constexpr (target == Target::LEAVES || target == Target::BOTH)
       gauss_seidel_leaves_uniform_rb<is_black>(level);
     if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH)
       gauss_seidel_intermediate_rb<is_black>(level);
 
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel && i < nIterations - 1u) MG::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -1779,12 +1776,12 @@ void GravitySolver_multigrid::smoothing_amr_finest(UserData& U_, const uint32_t 
     gauss_seidel_leaves_amr_finest_rb<is_red>(level);
     gauss_seidel_intermediate_rb<is_red>(level);
 
-    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel) MG::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
 
     gauss_seidel_leaves_amr_finest_rb<is_black>(level);
     gauss_seidel_intermediate_rb<is_black>(level);
 
-    if (isMPILevel && i < nIterations - 1u) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
+    if (isMPILevel && i < nIterations - 1u) MG::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm_minimal);
   }
 }
 
@@ -1838,87 +1835,6 @@ uint32_t GravitySolver_multigrid::MPI_Allreduce_int_max( uint32_t local_v )
   return res;
 }
 
-/**
- * @brief Reduce data on non-MPI multigrid levels by performing MPI_Allreduce sums.
- * 
- * This function performs a reduction operation on data fields over non-MPI multigrid levels,
- * combining data across processes where applicable.
- * 
- * @tparam T Type of elements in the field array.
- * @tparam N Number of fields to reduce.
- * @param[in] first_nonMPI_multigrid_level The first multigrid level without MPI distribution.
- * @param[in] iFields Array of field indices to be reduced.
- */
-template< typename T, size_t N >
-void GravitySolver_multigrid::reduce_nonMPI_levels(const level_t first_nonMPI_multigrid_level, const Kokkos::Array<T, N>& iFields) 
-{
-  constexpr uint32_t num_vars = N; // number of vars for each cell
-
-  auto& Uintermediate = pdata->Uintermediate;
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const auto iter_space = Uintermediate.getShape();
-  const uint32_t bx=iter_space.bx, by=iter_space.by, bz=iter_space.bz ;
-  const uint32_t nbCellsPerBlock = bx * by * bz;
-  const uint32_t ncells_1d = 1u << first_nonMPI_multigrid_level; // Total number of octants at level (first_mpi_multigrid_level - 1)
-  const uint32_t nbOcts = ncells_1d*ncells_1d*ncells_1d;
-  Kokkos::View<real_t*> deviceArray("deviceArray", nbOcts * nbCellsPerBlock * num_vars);
-
-  Kokkos::parallel_for( "Reduce non-MPI levels", Kokkos::RangePolicy<>(0, nbOcts * nbCellsPerBlock * num_vars),
-    KOKKOS_LAMBDA( const uint32_t index )
-  {
-    const uint32_t idx = index / num_vars;
-    const uint32_t ivar = index % num_vars;
-    const uint32_t iOct = idx / nbCellsPerBlock;
-    const uint32_t iz = iOct/(ncells_1d*ncells_1d);
-    const uint32_t iy = (iOct - iz*ncells_1d*ncells_1d)/ncells_1d;
-    const uint32_t ix = iOct - iy*ncells_1d - iz*ncells_1d*ncells_1d;
-    const auto iOct_cell = lmesh.getiOctIntermediateFromCoordinates(ix, iy, iz, first_nonMPI_multigrid_level);
-
-    // Find cell indices
-    const uint32_t index_local = idx%nbCellsPerBlock;
-    const uint32_t k = index_local/(bx*by);
-    const uint32_t j = (index_local - k*bx*by)/bx;
-    const uint32_t i = index_local - j*bx - k*bx*by;
-
-    // Finalise
-    const CellIndex iCell {iOct_cell, i, j, k, bx, by, bz};
-    deviceArray(index) = Uintermediate.at(iCell, iFields[ivar]);
-  });
-
-  #ifdef MPI_IS_CUDA_AWARE 
-    Kokkos::fence();
-    mpi_comm.MPI_Allreduce(deviceArray.data(), deviceArray.data(), nbOcts * nbCellsPerBlock * num_vars, MpiComm::MPI_Op_t::SUM);
-    Kokkos::fence();
-  #else
-    auto hostArray = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), deviceArray);
-    mpi_comm.MPI_Allreduce(hostArray.data(), hostArray.data(), nbOcts * nbCellsPerBlock * num_vars, MpiComm::MPI_Op_t::SUM);
-    Kokkos::deep_copy(deviceArray, hostArray);
-  #endif
-
-  Kokkos::parallel_for( "Reduce non-MPI levels", Kokkos::RangePolicy<>(0, nbOcts * nbCellsPerBlock * num_vars),
-    KOKKOS_LAMBDA( const uint32_t index )
-  {
-    const uint32_t idx = index / num_vars;
-    const uint32_t ivar = index % num_vars;
-    const uint32_t iOct = idx / nbCellsPerBlock;
-    const uint32_t iz = iOct/(ncells_1d*ncells_1d);
-    const uint32_t iy = (iOct - iz*ncells_1d*ncells_1d)/ncells_1d;
-    const uint32_t ix = iOct - iy*ncells_1d - iz*ncells_1d*ncells_1d;
-    auto iOct_cell = lmesh.getiOctIntermediateFromCoordinates(ix, iy, iz, first_nonMPI_multigrid_level);
-
-    // Find cell indices
-    const uint32_t index_local = idx%nbCellsPerBlock;
-    const uint32_t k = index_local/(bx*by);
-    const uint32_t j = (index_local - k*bx*by)/bx;
-    const uint32_t i = index_local - j*bx - k*bx*by;
-
-    // Finalise
-    const CellIndex iCell {iOct_cell, i, j, k, bx,by,bz, CellIndex::LOCAL_TO_BLOCK};
-    Uintermediate.at(iCell, iFields[ivar]) = deviceArray(index);
-  });
-}
 
 /**
  * @brief Sort and count Leaf and Intermediate (+ ghosts) octants per AMR level.
@@ -2169,44 +2085,6 @@ const Kokkos::View<uint32_t*> GravitySolver_multigrid::get_subview_octs(const le
 }
 
 //} // namespace
-template <Target target, class GhostComm >
-void GravitySolver_multigrid::exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
-{
-  std::vector<UserData::FieldAccessor::FieldInfo> field_info;
-  for(uint8_t i(0); i < exchange_vars.size(); i++)
-    field_info.push_back( {exchange_vars[i],i} );
-
-  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
-  {
-    auto Uexchange = U_.getAccessor(field_info);
-    ghost_comm.exchange_ghosts_at_level( U_.getAccessor(field_info), level );
-  }
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
-  {
-    auto Uexchange = U_.getAccessor_intermediate(field_info);
-    ghost_comm.exchange_intermediate_ghosts_at_level( Uexchange, level );
-  }
-};
-
-template <Target target, class GhostComm >
-void GravitySolver_multigrid::reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
-{
-  std::vector<UserData::FieldAccessor::FieldInfo> field_info;
-  for(uint8_t i(0); i < exchange_vars.size(); i++)
-    field_info.push_back( {exchange_vars[i],i} );
-  
-  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
-  {
-    auto Uexchange = U_.getAccessor(field_info);
-    ghost_comm.reduce_ghosts_at_level( Uexchange, level );
-   
-  }
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
-  {
-    auto Uexchange = U_.getAccessor_intermediate(field_info);
-    ghost_comm.reduce_intermediate_ghosts_at_level( Uexchange, level );
-  }
-};
 
 
 /**
@@ -2333,7 +2211,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
     initialise_lhs_from_rhs<Target::INTERMEDIATES>(level_coarse); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
-  exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms.minimal);
+  MG::exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms.minimal);
 }
 
 

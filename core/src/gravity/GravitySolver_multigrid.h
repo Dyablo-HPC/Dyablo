@@ -37,11 +37,8 @@ public:
   void find_max_level();
   // MPI
   GhostCommPair make_ghost_comms();
-  template <Target target, class GhostComm > void exchange_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
-  template <Target target, class GhostComm > void reduce_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm); 
   static real_t MPI_Allreduce_scalar( real_t local_v );
   static uint32_t MPI_Allreduce_int_max( uint32_t local_v );
-  template< typename T, size_t N > void reduce_nonMPI_levels(const level_t first_mpi_multigrid_level, const Kokkos::Array<T, N>& iFields);
   
   // Octants per level
   void count_octants_per_level(const LightOctree& lmesh);

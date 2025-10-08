@@ -42,6 +42,9 @@ public:
   bool check_parents();
   bool check_neighbors();
 
+  template< typename T, size_t N > void reduce_nonMPI_levels(const level_t first_mpi_multigrid_level, const Kokkos::Array<T, N>& iFields);
+
+
   void compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommPair& ghost_comms);
   template< typename Array_t > KOKKOS_INLINE_FUNCTION static real_t average_8bigger_neighbors(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, ForeachCell::CellIndex::offset_t offset);
   template< typename Array_t > KOKKOS_INLINE_FUNCTION static real_t get_neighbor_value(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const ForeachCell::CellIndex::offset_t offset);
@@ -49,6 +52,8 @@ public:
   template< typename Array_t > KOKKOS_INLINE_FUNCTION static real_t prolongation_from_children_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level_p, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space); 
   template <Target target> void prolongation_from_children(const level_t level);
 
+  template <Target target, class GhostComm > static void exchange_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm);
+  template <Target target, class GhostComm > static void reduce_ghosts_at_level(UserData& U_, const uint8_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm); 
 private:
   Theory_impl& m_theory;
   std::shared_ptr<Data> pdata;
@@ -89,8 +94,8 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   // Truncation error
   m_theory.operator_uniform(level_coarse);
   m_theory.template restriction_from_children<Target::BOTH>(level_coarse - 1, level_coarse, kokkos_array<int>(Isolution, Iresidual), kokkos_array<int>(Isolution, Irhs));
-  m_theory.template reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comms.blockwide);
-  m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comms.minimal);
+  reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comms.blockwide);
+  exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comms.minimal);
   m_theory.operator_uniform(level_coarse - 1);
   const real_t truncation = truncation_norm(level_coarse - 1);
   const real_t threshold = epsilon * truncation;
@@ -114,15 +119,15 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
     compute_coarse_fine_transition(ilevel);
     //fill_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<real_t>(0.));
     prolongation_from_children<Target::BOTH>(ilevel); // TODO: if we keep intermediate levels, maybe just copy?
-    m_theory.template exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comms.minimal);
+    exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comms.minimal);
     compute_mask(U_, std::max(0, ilevel - 4), ilevel, ghost_comms);
 
     // Truncation
     m_theory.operator_amr_finest(ilevel);
     m_theory.template fill_multigrid_fields<Target::ALL_INTERMEDIATES>(ilevel - 1, ilevel - 1, kokkos_array<int>(Isolution, Irhs, Iresidual) , kokkos_array<real_t>(0., 0., 0.));
     m_theory.template restriction_from_children<Target::BOTH>(ilevel - 1, ilevel, kokkos_array<int>(Isolution, Iresidual), kokkos_array<int>(Isolution, Irhs));
-    m_theory.template reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"rhs", "solution"}, ghost_comms.blockwide);
-    m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"solution"}, ghost_comms.minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"rhs", "solution"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"solution"}, ghost_comms.minimal);
     m_theory.operator_intermediate_amr_correction(ilevel - 1);
     const real_t truncation = truncation_norm(ilevel - 1);
     const real_t threshold = epsilon * truncation;
@@ -164,17 +169,17 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, 
   if (level == pdata->level_coarse)
   {
     m_theory.template smoothing_uniform<Target::BOTH>(U_, pdata->Npre, level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
     m_theory.template residual_uniform<Target::BOTH>(level);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"res"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"res"}, ghost_comms.minimal);
   } 
   else 
   {
     m_theory.template smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
     m_theory.template residual_uniform<Target::INTERMEDIATES>(level);
   }
-  if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
 
   if (level == pdata->level_coarse) 
     m_theory.template restriction_from_children<Target::BOTH>(level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
@@ -182,11 +187,11 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, 
     m_theory.template restriction_from_children<Target::INTERMEDIATES>(level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
 
   if (isFirstMPILevel) 
-    m_theory.reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
+    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
   else if (isMPILevel)
   {
-    m_theory.template reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
   }
 
   m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
@@ -194,7 +199,7 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, 
   if (level == 1) 
   {
     m_theory.template smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
   }
   else V_cycle_uniform(U_, level - 1, ghost_comms);
     
@@ -203,17 +208,17 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, 
   else 
     prolongation_from_children<Target::INTERMEDIATES>(level);
 
-  if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
+  if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
 
   if (level == pdata->level_coarse)
   {
     m_theory.template smoothing_uniform<Target::BOTH>(U_, pdata->Npost, level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, level, {"solution"}, ghost_comms.minimal);
   } 
   else 
     m_theory.template smoothing_uniform<Target::INTERMEDIATES>(U_, pdata->Npost, level, ghost_comms.minimal);
   
-  if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
 }
 
 
@@ -244,17 +249,17 @@ void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, const level_t current_lev
   if ( current_level == finest_level ) 
   {
     m_theory.smoothing_amr_finest(U_, pdata->Npre, current_level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
     m_theory.residual_amr_finest(current_level);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"res"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"res"}, ghost_comms.minimal);
   } 
   else 
   {
     m_theory.smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
     m_theory.residual_intermediate_amr_correction(current_level);
   }
-  if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
   
   if ( current_level == finest_level ) 
     m_theory.template restriction_from_children<Target::BOTH>(current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
@@ -263,11 +268,11 @@ void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, const level_t current_lev
 
 
   if (isFirstMPILevel) 
-    m_theory.template reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
+    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
   else if (isMPILevel)
   {
-    m_theory.template reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
   }
 
   m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
@@ -275,23 +280,106 @@ void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, const level_t current_lev
   if ( std::max(0, finest_level - 3) == current_level ) 
   { // TODO: finest - 2 seems to works aswell for spherical symmetry. Check for more realistic cases
     m_theory.smoothing_intermediate_amr_correction(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
   } else V_cycle_amr(U_, current_level - 1, finest_level, ghost_comms); 
   
   if ( current_level == finest_level ) 
   {
     prolongation_from_children<Target::BOTH>(current_level);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
     m_theory.smoothing_amr_finest(U_, pdata->Npost, current_level, ghost_comms.minimal);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::LEAVES>(U_, current_level, {"solution"}, ghost_comms.minimal);
   } 
   else 
   {
     prolongation_from_children<Target::INTERMEDIATES>(current_level);
-    if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
+    if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
     m_theory.smoothing_intermediate_amr_correction(U_, pdata->Npost, current_level, ghost_comms.minimal);
   }   
-  if (isMPILevel) m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
+  if (isMPILevel) exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
+}
+
+/**
+ * @brief Reduce data on non-MPI multigrid levels by performing MPI_Allreduce sums.
+ * 
+ * This function performs a reduction operation on data fields over non-MPI multigrid levels,
+ * combining data across processes where applicable.
+ * 
+ * @tparam T Type of elements in the field array.
+ * @tparam N Number of fields to reduce.
+ * @param[in] first_nonMPI_multigrid_level The first multigrid level without MPI distribution.
+ * @param[in] iFields Array of field indices to be reduced.
+ */
+template<class Theory_impl>
+template< typename T, size_t N >
+void Multigrid<Theory_impl>::reduce_nonMPI_levels(const level_t first_nonMPI_multigrid_level, const Kokkos::Array<T, N>& iFields) 
+{
+  constexpr uint32_t num_vars = N; // number of vars for each cell
+
+  auto& Uintermediate = pdata->Uintermediate;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+  const auto iter_space = Uintermediate.getShape();
+  const uint32_t bx=iter_space.bx, by=iter_space.by, bz=iter_space.bz ;
+  const uint32_t nbCellsPerBlock = bx * by * bz;
+  const uint32_t ncells_1d = 1u << first_nonMPI_multigrid_level; // Total number of octants at level (first_mpi_multigrid_level - 1)
+  const uint32_t nbOcts = ncells_1d*ncells_1d*ncells_1d;
+  Kokkos::View<real_t*> deviceArray("deviceArray", nbOcts * nbCellsPerBlock * num_vars);
+
+  Kokkos::parallel_for( "Reduce non-MPI levels", Kokkos::RangePolicy<>(0, nbOcts * nbCellsPerBlock * num_vars),
+    KOKKOS_LAMBDA( const uint32_t index )
+  {
+    const uint32_t idx = index / num_vars;
+    const uint32_t ivar = index % num_vars;
+    const uint32_t iOct = idx / nbCellsPerBlock;
+    const uint32_t iz = iOct/(ncells_1d*ncells_1d);
+    const uint32_t iy = (iOct - iz*ncells_1d*ncells_1d)/ncells_1d;
+    const uint32_t ix = iOct - iy*ncells_1d - iz*ncells_1d*ncells_1d;
+    const auto iOct_cell = lmesh.getiOctIntermediateFromCoordinates(ix, iy, iz, first_nonMPI_multigrid_level);
+
+    // Find cell indices
+    const uint32_t index_local = idx%nbCellsPerBlock;
+    const uint32_t k = index_local/(bx*by);
+    const uint32_t j = (index_local - k*bx*by)/bx;
+    const uint32_t i = index_local - j*bx - k*bx*by;
+
+    // Finalise
+    const CellIndex iCell {iOct_cell, i, j, k, bx, by, bz};
+    deviceArray(index) = Uintermediate.at(iCell, iFields[ivar]);
+  });
+
+  #ifdef MPI_IS_CUDA_AWARE 
+    Kokkos::fence();
+    mpi_comm.MPI_Allreduce(deviceArray.data(), deviceArray.data(), nbOcts * nbCellsPerBlock * num_vars, MpiComm::MPI_Op_t::SUM);
+    Kokkos::fence();
+  #else
+    auto hostArray = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), deviceArray);
+    mpi_comm.MPI_Allreduce(hostArray.data(), hostArray.data(), nbOcts * nbCellsPerBlock * num_vars, MpiComm::MPI_Op_t::SUM);
+    Kokkos::deep_copy(deviceArray, hostArray);
+  #endif
+
+  Kokkos::parallel_for( "Reduce non-MPI levels", Kokkos::RangePolicy<>(0, nbOcts * nbCellsPerBlock * num_vars),
+    KOKKOS_LAMBDA( const uint32_t index )
+  {
+    const uint32_t idx = index / num_vars;
+    const uint32_t ivar = index % num_vars;
+    const uint32_t iOct = idx / nbCellsPerBlock;
+    const uint32_t iz = iOct/(ncells_1d*ncells_1d);
+    const uint32_t iy = (iOct - iz*ncells_1d*ncells_1d)/ncells_1d;
+    const uint32_t ix = iOct - iy*ncells_1d - iz*ncells_1d*ncells_1d;
+    auto iOct_cell = lmesh.getiOctIntermediateFromCoordinates(ix, iy, iz, first_nonMPI_multigrid_level);
+
+    // Find cell indices
+    const uint32_t index_local = idx%nbCellsPerBlock;
+    const uint32_t k = index_local/(bx*by);
+    const uint32_t j = (index_local - k*bx*by)/bx;
+    const uint32_t i = index_local - j*bx - k*bx*by;
+
+    // Finalise
+    const CellIndex iCell {iOct_cell, i, j, k, bx,by,bz, CellIndex::LOCAL_TO_BLOCK};
+    Uintermediate.at(iCell, iFields[ivar]) = deviceArray(index);
+  });
 }
 
 /**
@@ -625,7 +713,7 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
   // Proces non-MPI levels if needed
   if (has_non_mpi_levels)
   {
-    m_theory.template reduce_nonMPI_levels(first_mpi_multigrid_level - 1, kokkos_array<int>(Imask));
+    reduce_nonMPI_levels(first_mpi_multigrid_level - 1, kokkos_array<int>(Imask));
     if (level_min + 1 < first_mpi_multigrid_level)
     {
       const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(first_mpi_multigrid_level - 1);
@@ -639,8 +727,8 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
   // MPI Communications at each level
   for (level_t level(level_max - 1); level >= level_min_mpi; level--) 
   {
-    m_theory.template reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.blockwide);
-    m_theory.template exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.minimal); 
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"mask"}, ghost_comms.minimal); 
   }
 }
 
@@ -721,5 +809,46 @@ real_t Multigrid<Theory_impl>::average_8bigger_neighbors(const Array_t& U, const
   }
   return result; 
 }
+
+template<class Theory_impl>
+template <Target target, class GhostComm >
+void Multigrid<Theory_impl>::exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
+{
+  std::vector<UserData::FieldAccessor::FieldInfo> field_info;
+  for(uint8_t i(0); i < exchange_vars.size(); i++)
+    field_info.push_back( {exchange_vars[i],i} );
+
+  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+  {
+    auto Uexchange = U_.getAccessor(field_info);
+    ghost_comm.exchange_ghosts_at_level( U_.getAccessor(field_info), level );
+  }
+  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+  {
+    auto Uexchange = U_.getAccessor_intermediate(field_info);
+    ghost_comm.exchange_intermediate_ghosts_at_level( Uexchange, level );
+  }
+};
+
+template<class Theory_impl>
+template <Target target, class GhostComm >
+void Multigrid<Theory_impl>::reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
+{
+  std::vector<UserData::FieldAccessor::FieldInfo> field_info;
+  for(uint8_t i(0); i < exchange_vars.size(); i++)
+    field_info.push_back( {exchange_vars[i],i} );
+  
+  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+  {
+    auto Uexchange = U_.getAccessor(field_info);
+    ghost_comm.reduce_ghosts_at_level( Uexchange, level );
+   
+  }
+  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+  {
+    auto Uexchange = U_.getAccessor_intermediate(field_info);
+    ghost_comm.reduce_intermediate_ghosts_at_level( Uexchange, level );
+  }
+};
 
 } //namespace dyablo 
