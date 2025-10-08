@@ -476,10 +476,7 @@ KOKKOS_INLINE_FUNCTION
 real_t Multigrid<Theory_impl>::get_neighbor_value(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const CellIndex::offset_t offset)
 {
   const CellIndex iCell_n = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
-  if (iCell_n.iOct.isIntermediate)
-    return Uintermediate.at( iCell_n, Isolution );
-
-  return U.at( iCell_n, Isolution );
+  return iCell_n.iOct.isIntermediate ? Uintermediate.at( iCell_n, Isolution ) : U.at( iCell_n, Isolution ); 
 }
 
 /**
@@ -596,7 +593,6 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
-  auto& theory = m_theory;
 
   // Initialise mask
   m_theory.template fill_multigrid_fields<Target::ALL>(level_max, level_max, kokkos_array<int>(Imask), kokkos_array<real_t>(1));

@@ -121,11 +121,6 @@ void GravitySolver_multigrid::gradient_3pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
-    auto phi = [&](const CellIndex& iCell) -> real_t
-    {
-      return (iCell.iOct.isIntermediate) ? Uintermediate.at(iCell, Iphi) : U.at(iCell, Iphi);
-    };
-
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       CellIndex::offset_t offset = {}; offset[dir] = -1;
@@ -136,7 +131,7 @@ void GravitySolver_multigrid::gradient_3pt()
       if (CellIndex::BIGGER == iCell_L.status)
       {
         real_t phi_L = U.at(iCell, IP[dir]);
-        real_t phi_R = phi(iCell_R);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
         constexpr real_t f_L = 4./3.;
@@ -146,7 +141,7 @@ void GravitySolver_multigrid::gradient_3pt()
       }
       else if (CellIndex::BIGGER == iCell_R.status)
       {
-        real_t phi_L = phi(iCell_L);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
         real_t phi_R = U.at(iCell, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -157,8 +152,8 @@ void GravitySolver_multigrid::gradient_3pt()
       }
       else // All cells at same level
       {
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
         constexpr real_t f_L = 0.5;
@@ -197,11 +192,6 @@ void GravitySolver_multigrid::gradient_5pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
-    auto phi = [&](const CellIndex& iCell) -> real_t
-    {
-      return (iCell.iOct.isIntermediate) ? Uintermediate.at(iCell, Iphi) : U.at(iCell, Iphi);
-    };
-
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       CellIndex::offset_t offset = {}; offset[dir] = -1;
@@ -216,8 +206,8 @@ void GravitySolver_multigrid::gradient_5pt()
       if (CellIndex::BIGGER == iCell_L.status)
       {
         real_t phi_L = U.at(iCell, IP[dir]);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
@@ -229,8 +219,8 @@ void GravitySolver_multigrid::gradient_5pt()
       }
       else if (CellIndex::BIGGER == iCell_R.status)
       {
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
         real_t phi_R = U.at(iCell, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
@@ -244,9 +234,9 @@ void GravitySolver_multigrid::gradient_5pt()
       else if (CellIndex::BIGGER == iCell_2L.status)
       {
         real_t phi_2L = U.at(iCell_L, IP[dir]);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -260,9 +250,9 @@ void GravitySolver_multigrid::gradient_5pt()
       }
       else if (CellIndex::BIGGER == iCell_2R.status)
       {
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
         real_t phi_2R = U.at(iCell_R, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
@@ -277,10 +267,10 @@ void GravitySolver_multigrid::gradient_5pt()
       }
       else // All cells at same level
       {
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -323,11 +313,6 @@ void GravitySolver_multigrid::gradient_7pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
-    auto phi = [&](const CellIndex& iCell) -> real_t
-    {
-      return (iCell.iOct.isIntermediate) ? Uintermediate.at(iCell, Iphi) : U.at(iCell, Iphi);
-    };
-
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       CellIndex::offset_t offset = {}; offset[dir] = -1;
@@ -346,9 +331,9 @@ void GravitySolver_multigrid::gradient_7pt()
       if (CellIndex::BIGGER == iCell_L.status)
       {
         real_t phi_L = U.at(iCell, IP[dir]);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
-        real_t phi_3R = phi(iCell_3R);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
+        real_t phi_3R = get_field_value(U, Uintermediate, iCell_3R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2R.is_boundary() ) phi_2R = 0.; 
@@ -362,9 +347,9 @@ void GravitySolver_multigrid::gradient_7pt()
       }
       else if (CellIndex::BIGGER == iCell_R.status)
       {
-        real_t phi_3L = phi(iCell_3L);
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
+        real_t phi_3L = get_field_value(U, Uintermediate, iCell_3L, Iphi);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
         real_t phi_R = U.at(iCell, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
@@ -380,10 +365,10 @@ void GravitySolver_multigrid::gradient_7pt()
       else if (CellIndex::BIGGER == iCell_2L.status)
       {
         real_t phi_2L = U.at(iCell_L, IP[dir]);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
-        real_t phi_3R = phi(iCell_3R);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
+        real_t phi_3R = get_field_value(U, Uintermediate, iCell_3R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -399,10 +384,10 @@ void GravitySolver_multigrid::gradient_7pt()
       }
       else if (CellIndex::BIGGER == iCell_2R.status)
       {
-        real_t phi_3L = phi(iCell_3L);
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
+        real_t phi_3L = get_field_value(U, Uintermediate, iCell_3L, Iphi);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
         real_t phi_2R = U.at(iCell_R, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
@@ -420,11 +405,11 @@ void GravitySolver_multigrid::gradient_7pt()
       else if (CellIndex::BIGGER == iCell_3L.status)
       {
         real_t phi_3L = U.at(iCell_2L, IP[dir]);
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
-        real_t phi_3R = phi(iCell_3R);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
+        real_t phi_3R = get_field_value(U, Uintermediate, iCell_3R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0.;
@@ -441,11 +426,11 @@ void GravitySolver_multigrid::gradient_7pt()
       }
       else if (CellIndex::BIGGER == iCell_3R.status)
       {
-        real_t phi_3L = phi(iCell_3L);
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
+        real_t phi_3L = get_field_value(U, Uintermediate, iCell_3L, Iphi);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
         real_t phi_3R = U.at(iCell_2R, IP[dir]);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
@@ -464,12 +449,12 @@ void GravitySolver_multigrid::gradient_7pt()
       }
       else // All cells at same level
       {
-        real_t phi_3L = phi(iCell_3L);
-        real_t phi_2L = phi(iCell_2L);
-        real_t phi_L = phi(iCell_L);
-        real_t phi_R = phi(iCell_R);
-        real_t phi_2R = phi(iCell_2R);
-        real_t phi_3R = phi(iCell_3R);
+        real_t phi_3L = get_field_value(U, Uintermediate, iCell_3L, Iphi);
+        real_t phi_2L = get_field_value(U, Uintermediate, iCell_2L, Iphi);
+        real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Iphi);
+        real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Iphi);
+        real_t phi_2R = get_field_value(U, Uintermediate, iCell_2R, Iphi);
+        real_t phi_3R = get_field_value(U, Uintermediate, iCell_3R, Iphi);
         if( BC_ABSORBING == boundarycondition[dir] && iCell_3L.is_boundary() ) phi_3L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_2L.is_boundary() ) phi_2L = 0.;
         if( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0.;
@@ -898,6 +883,296 @@ void GravitySolver_multigrid::fill_multigrid_fields(const level_t min_level, con
   }
 }
 
+template<typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::get_field_value(const Array_t& U, const Array_t& Uintermediate, const CellIndex& iCell, const VarIndex var_index)
+{
+  return iCell.iOct.isIntermediate ? Uintermediate.at(iCell, var_index) : U.at(iCell, var_index);
+}
+
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::operator_uniform_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
+{
+  constexpr real_t f_L = 1.0;
+  constexpr real_t f_C = -2.0;
+  constexpr real_t f_R = 1.0;
+  const real_t phi_C = get_field_value(U, Uintermediate, iCell, Isolution);
+
+  real_t result(0.);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_L.level_diff() >= 0, "Cannot have smaller neighbor" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_R.level_diff() >= 0, "Cannot have smaller neighbor" );
+    real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+    real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0;
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0;
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) / (size[dir] * size[dir]);
+  }
+  return result;
+}
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::operator_leaves_amr_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
+{
+  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
+  const real_t phi_C = U.at(iCell, Isolution);
+  real_t result(0.);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_L.level_diff() >= 0, "Cannot have smaller neighbor" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_R.level_diff() >= 0, "Cannot have smaller neighbor" );
+    real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
+    if (CellIndex::BIGGER == iCell_L.status)
+    {
+      phi_L = U.at(iCell, IP[dir]);
+      phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+      f_L = 8.0/3.0;
+      f_C = -4.0;
+      f_R = 4.0/3.0;
+    }
+    else if (CellIndex::BIGGER == iCell_R.status)
+    {
+      phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+      phi_R = U.at(iCell, IP[dir]);
+      f_L = 4.0/3.0;
+      f_C = -4.0;
+      f_R = 8.0/3.0;
+    }
+    else
+    {
+      phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+      phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+      f_L = 1.0;
+      f_C = -2.0;
+      f_R = 1.0;
+    }
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0;
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0;
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) / (size[dir] * size[dir]);
+  }
+  return result;
+}
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::operator_intermediate_amr_correction_kernel(const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) 
+{
+  real_t result(0.);
+  const real_t phi_C = Uintermediate.at(iCell, Isolution);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    real_t a(1.0), b(1.0), phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    if (!iCell_L.iOct.isIntermediate)
+    {
+      f_L = 8.0/3.0;
+      f_C = -4.0;
+      f_R = 4.0/3.0;
+      phi_L = 0.0;
+      phi_R = Uintermediate.at(iCell_R, Isolution);
+    }
+    else if (!iCell_R.iOct.isIntermediate)
+    {
+      f_L = 4.0/3.0;
+      f_C = -4.0;
+      f_R = 8.0/3.0;
+      phi_L = Uintermediate.at(iCell_L, Isolution);
+      phi_R = 0.0;
+    }
+    else
+    {
+      const real_t neighbor_mask_L = Uintermediate.at(iCell_L, Imask);
+      const real_t neighbor_mask_R = Uintermediate.at(iCell_R, Imask);
+      if (neighbor_mask_L <= 0.) 
+      {
+        a = mask / (mask - neighbor_mask_L);
+        phi_L = 0.0;
+      } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
+      else 
+      {
+        a = 1.0;
+        phi_L = Uintermediate.at(iCell_L, Isolution);
+      }
+      if (neighbor_mask_R <= 0.) 
+      {
+        b = mask / (mask - neighbor_mask_R);
+        phi_R = 0.0;
+      } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
+      else 
+      {
+        b = 1.0;
+        phi_R = Uintermediate.at(iCell_R, Isolution);
+      }
+      f_L = 2.0 / (a * (a + b));
+      f_R = 2.0 / (b * (a + b));
+      f_C = -2.0 / (a * b);
+    }
+    if (boundarycondition[dir] == BC_ABSORBING && iCell_L.is_boundary()) phi_L = 0.;
+    if (boundarycondition[dir] == BC_ABSORBING && iCell_R.is_boundary()) phi_R = 0.;
+
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) / (size[dir] * size[dir]);
+  }
+  return result;
+}
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::update_uniform_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
+{
+  constexpr real_t f_L = 1.0;
+  constexpr real_t f_C = -2.0;
+  constexpr real_t f_R = 1.0;
+
+  real_t neighbors(0.), stencil_diag_coeff(0.);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_L.level_diff() >= 0, "Cannot have smaller neighbor" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_R.level_diff() >= 0, "Cannot have smaller neighbor" );
+    real_t phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+    real_t phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0;
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0;
+    neighbors += (f_L*phi_L + f_R*phi_R) / (size[dir] * size[dir]);
+    stencil_diag_coeff += f_C / (size[dir] * size[dir]);
+  }
+
+  const real_t rhs = get_field_value(U, Uintermediate, iCell, Irhs);
+  return (rhs - neighbors) / stencil_diag_coeff;
+}
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::update_leaves_amr_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
+{
+  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
+
+  real_t neighbors(0.), stencil_diag_coeff(0.);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_L.level_diff() >= 0, "Cannot have smaller neighbor" );
+    DYABLO_ASSERT_KOKKOS_DEBUG( iCell_R.level_diff() >= 0, "Cannot have smaller neighbor" );
+    real_t phi_L(0), phi_R(0.), f_L(0.), f_R(0.), f_C(0.);
+    if (CellIndex::BIGGER == iCell_L.status)
+    {
+      phi_L = U.at(iCell, IP[dir]);
+      phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+      f_L = 8.0/3.0;
+      f_C = -4.0;
+      f_R = 4.0/3.0;
+    }
+    else if (CellIndex::BIGGER == iCell_R.status)
+    {
+      phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+      phi_R = U.at(iCell, IP[dir]);
+      f_L = 4.0/3.0;
+      f_C = -4.0;
+      f_R = 8.0/3.0;
+    }
+    else
+    {
+      phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
+      phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
+      f_L = 1.0;
+      f_C = -2.0;
+      f_R = 1.0;
+    }
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_L.is_boundary() ) phi_L = 0;
+    if ( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0;
+    neighbors += (f_L*phi_L + f_R*phi_R) / (size[dir] * size[dir]);
+    stencil_diag_coeff += f_C / (size[dir] * size[dir]);
+  }
+  const real_t rhs = U.at(iCell, Irhs);
+  return (rhs - neighbors) / stencil_diag_coeff;
+}
+
+template <typename Array_t>
+KOKKOS_INLINE_FUNCTION
+real_t GravitySolver_multigrid::update_intermediate_amr_correction_kernel(const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) 
+{
+  real_t neighbors(0.), stencil_diag_coeff(0.);
+  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  {
+    real_t a(1.0), b(1.0), phi_L(0.), phi_R(0.), f_L(0.), f_R(0.), f_C(0.);
+    CellIndex::offset_t offset = {}; offset[dir] = -1;
+    const CellIndex iCell_L = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    offset[dir] = 1;
+    const CellIndex iCell_R = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    if (!iCell_L.iOct.isIntermediate)
+    {
+      f_L = 8.0/3.0;
+      f_C = -4.0;
+      f_R = 4.0/3.0;
+      phi_L = 0.0;
+      phi_R = Uintermediate.at(iCell_R, Isolution);
+    }
+    else if (!iCell_R.iOct.isIntermediate)
+    {
+      f_L = 4.0/3.0;
+      f_C = -4.0;
+      f_R = 8.0/3.0;
+      phi_L = Uintermediate.at(iCell_L, Isolution);
+      phi_R = 0.0;
+    }
+    else
+    {
+      const real_t neighbor_mask_L = Uintermediate.at(iCell_L, Imask);
+      const real_t neighbor_mask_R = Uintermediate.at(iCell_R, Imask);
+      if (neighbor_mask_L <= 0.) 
+      {
+        a = mask / (mask - neighbor_mask_L);
+        phi_L = 0.0;
+      } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
+      else 
+      {
+        a = 1.0;
+        phi_L = Uintermediate.at(iCell_L, Isolution);
+      }
+      if (neighbor_mask_R <= 0.) 
+      {
+        b = mask / (mask - neighbor_mask_R);
+        phi_R = 0.0;
+      } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
+      else 
+      {
+        b = 1.0;
+        phi_R = Uintermediate.at(iCell_R, Isolution);
+      }
+      f_L = 2.0 / (a * (a + b));
+      f_R = 2.0 / (b * (a + b));
+      f_C = -2.0 / (a * b);
+    }
+    if (boundarycondition[dir] == BC_ABSORBING && iCell_L.is_boundary()) phi_L = 0.;
+    if (boundarycondition[dir] == BC_ABSORBING && iCell_R.is_boundary()) phi_R = 0.;
+
+    neighbors += (f_L*phi_L + f_R*phi_R) / (size[dir] * size[dir]);
+    stencil_diag_coeff += f_C / (size[dir] * size[dir]);
+  }
+  const real_t rhs = Uintermediate.at(iCell, Irhs);
+  return (rhs - neighbors) / stencil_diag_coeff;
+}
 /**
  * @brief Compute the uniform operator (discrete Laplacian) on solution fields at a given level.
  * 
@@ -927,7 +1202,6 @@ void GravitySolver_multigrid::operator_uniform(const level_t level)
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  const real_t factor = 2.0/(size[IX]*size[IX]) + 2.0/(size[IY]*size[IY]) + 2.0/(size[IZ]*size[IZ]);
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
@@ -936,64 +1210,16 @@ void GravitySolver_multigrid::operator_uniform(const level_t level)
   foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Operator", iter_space, octs,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t neighbors(0.);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t contrib_L(0.), contrib_R(0.);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-      neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-    }
-    const real_t laplacian_solution = neighbors - U.at(iCell, Isolution) * factor;
-    U.at(iCell, Iresidual) = laplacian_solution;
+    const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    U.at(iCell, Iresidual) = operator_value;
   });
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Operator", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t neighbors(0.);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t contrib_L(0.), contrib_R(0.);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-      neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-    }
-    const real_t laplacian_solution = neighbors - Uintermediate.at(iCell, Isolution) * factor;
-    Uintermediate.at(iCell, Iresidual) = laplacian_solution;
+    const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    Uintermediate.at(iCell, Iresidual) = operator_value;
   });
-}
-
-/**
- * @brief Compute contribution from a neighbor cell for the intermediate uniform operator.
- * 
- * Retrieves the value of the neighboring cell in a specified direction and side, considering
- * intermediate cells and boundary conditions, to contribute to the discrete Laplacian calculation.
- * 
- * @tparam Array_t The array type used for field access.
- * 
- * @param[in] U The solution data array for leaf cells.
- * @param[in] Uintermediate The solution data array for intermediate cells.
- * @param[in] level Multigrid level.
- * @param[in] iCell The current cell index from which to get the neighbor.
- * @param[in] iter_space The iteration space shape defining the grid.
- * @param[in] side The side offset direction (-1 or +1) along the component direction.
- * @param[out] contrib The output contribution value from the neighbor cell.
- * @param[in] dir The direction (component) along which the neighbor is considered (IX, IY, or IZ).
- * @param[in] boundarycondition Array of boundary condition types for each spatial direction.
- */
-template< typename Array_t >
-KOKKOS_INLINE_FUNCTION
-void GravitySolver_multigrid::get_contrib_uniform(Array_t& U, Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const int side, real_t& contrib, const ComponentIndex3D dir, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
-{
-  CellIndex::offset_t offset = {}; offset[dir] = side;
-  const CellIndex iCell_X = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
-  DYABLO_ASSERT_KOKKOS_DEBUG( iCell_X.level_diff() >= 0, "Intermediate cell cannot have smaller intermediate neighbor" );
-  if (!iCell_X.iOct.isIntermediate) 
-    contrib = U.at(iCell_X, Isolution);
-  else 
-    contrib = Uintermediate.at(iCell_X, Isolution);
-  if ( BC_ABSORBING == boundarycondition[dir] && iCell_X.is_boundary() ) contrib = 0;
 }
 
 /**
@@ -1025,11 +1251,9 @@ void GravitySolver_multigrid::residual_uniform(const level_t level)
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  const real_t factor = 2.0/(size[IX]*size[IX]) + 2.0/(size[IY]*size[IY]) + 2.0/(size[IZ]*size[IZ]);
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
-
 
   if constexpr (target == Target::LEAVES || target == Target::BOTH) 
   {
@@ -1037,16 +1261,8 @@ void GravitySolver_multigrid::residual_uniform(const level_t level)
     foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Residual", iter_space,  octs,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
-      real_t neighbors(0.);
-      for ( ComponentIndex3D dir : {IX,IY,IZ} )
-      {
-        real_t contrib_L(0.), contrib_R(0.);
-        get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-        get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-        neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-      }
-      const real_t laplacian_solution = neighbors - U.at(iCell, Isolution) * factor;
-      U.at(iCell, Iresidual) = U.at(iCell, Irhs) - laplacian_solution;
+      const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+      U.at(iCell, Iresidual) = U.at(iCell, Irhs) - operator_value;
     });
   }
   if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
@@ -1055,61 +1271,11 @@ void GravitySolver_multigrid::residual_uniform(const level_t level)
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Residual", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
-      real_t neighbors(0.);
-      for ( ComponentIndex3D dir : {IX,IY,IZ} )
-      {
-        real_t contrib_L(0.), contrib_R(0.);
-        get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-        get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-        neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-      }
-      const real_t laplacian_solution = neighbors - Uintermediate.at(iCell, Isolution) * factor;
-      Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - laplacian_solution;
+      const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+      Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - operator_value;
     });
   }
 }
-
-/**
- * @brief Compute weight and contribution for intermediate AMR correction.
- * 
- * Calculates the weight and contribution from a neighbor intermediate cell,
- * used for adaptive mesh refinement corrections.
- * 
- * @tparam Array_t Type of the data array.
- * 
- * @param[in] Uintermediate Data array for intermediate cells.
- * @param[in] level Multigrid level.
- * @param[in] iCell The current cell index.
- * @param[in] iter_space The iteration space shape.
- * @param[in] side Direction to look for the neighbor (-1 or +1).
- * @param[out] w Computed weight for the neighbor cell contribution.
- * @param[out] contrib Computed contribution from the neighbor cell.
- * @param[in] dir The spatial direction (IX, IY, IZ).
- * @param[in] boundarycondition Boundary conditions for each spatial direction.
- * @param[in] mask Mask value at the current cell.
- */
-template< typename Array_t >
-KOKKOS_INLINE_FUNCTION
-void GravitySolver_multigrid::get_weight_and_contrib_intermediate_amr_correction(Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const int side, real_t& w, real_t& contrib, const ComponentIndex3D dir, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) 
-{
-  CellIndex::offset_t offset = {}; offset[dir] = side;
-  const CellIndex iCell_X = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
-
-  if (!iCell_X.iOct.isIntermediate) 
-    w = 0.5;
-  else
-  {
-    const real_t neighbor_mask = Uintermediate.at(iCell_X, Imask);
-    if (neighbor_mask <= 0.) 
-    {
-      w = mask / (mask - neighbor_mask);
-    } //else if (neighbor_mask < 1) w = 1;  // First-order reconstruction 
-    else 
-      contrib = Uintermediate.at(iCell_X, Isolution);
-  }
-  if (boundarycondition[dir] == BC_ABSORBING && iCell_X.is_boundary()) contrib = 0.;
-}
-
 
 /**
  * @brief Apply intermediate AMR correction for Laplacian operator at a given grid level.
@@ -1140,19 +1306,8 @@ void GravitySolver_multigrid::operator_intermediate_amr_correction(const level_t
     const real_t mask = Uintermediate.at(iCell, Imask);
     if (mask <= 0.) return;
 
-    real_t laplacian_solution(0.);
-    const real_t central_solution = Uintermediate.at(iCell, Isolution);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-      get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition, mask);
-      get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition, mask);
-      const real_t f_L = 2.0 / (a * (a + b));
-      const real_t f_R = 2.0 / (b * (a + b));
-      const real_t f_C = 2.0 / (a * b);
-      laplacian_solution += (f_L*contrib_L + f_R*contrib_R - f_C*central_solution) / (size[dir] * size[dir]);
-    }
-    Uintermediate.at(iCell, Iresidual) = laplacian_solution;
+    const real_t operator_value = operator_intermediate_amr_correction_kernel(Uintermediate, level, iCell, size, iter_space, boundarycondition, mask);
+    Uintermediate.at(iCell, Iresidual) = operator_value;
   });
 }
 
@@ -1185,62 +1340,9 @@ void GravitySolver_multigrid::residual_intermediate_amr_correction(const level_t
     const real_t mask = Uintermediate.at(iCell, Imask);
     if (mask <= 0.0) return;
 
-    real_t laplacian_solution(0.);
-    const real_t central_solution = Uintermediate.at(iCell, Isolution);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-      get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition, mask);
-      get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition, mask);
-      const real_t f_L = 2.0 / (a * (a + b));
-      const real_t f_R = 2.0 / (b * (a + b));
-      const real_t f_C = 2.0 / (a * b);
-      laplacian_solution += (f_L*contrib_L + f_R*contrib_R - f_C*central_solution) / (size[dir] * size[dir]);
-    }
-    Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - laplacian_solution;
+    const real_t operator_value = operator_intermediate_amr_correction_kernel(Uintermediate, level, iCell, size, iter_space, boundarycondition, mask);
+    Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - operator_value;
   });
-}
-
-
-/**
- * @brief Compute weight and contribution for AMR finest level.
- * 
- * Calculates the weight and solution contribution from neighbor cells
- * on the finest level.
- * 
- * @tparam Array_t The array type for U and Uintermediate.
- * 
- * @param[in,out] U The solution array for leaf cells.
- * @param[in,out] Uintermediate The solution array for intermediate cells.
- * @param[in] level Multigrid level.
- * @param[in] iCell The current cell index.
- * @param[in] iter_space The iteration space shape.
- * @param[in] side The direction side (-1 or +1) for the neighbor cell.
- * @param[out] w The weight computed for the neighbor contribution.
- * @param[out] contrib The contribution from the neighbor cell.
- * @param[in] dir The direction index (IX, IY, or IZ).
- * @param[in] boundarycondition Boundary conditions per direction.
- */
-template< typename Array_t >
-KOKKOS_INLINE_FUNCTION
-void GravitySolver_multigrid::get_weight_and_contrib_amr_finest(Array_t& U, Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const int side, real_t& w, real_t& contrib, const ComponentIndex3D dir, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
-{
-  CellIndex::offset_t offset = {}; offset[dir] = side;
-  const CellIndex iCell_X = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
-  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-  if (CellIndex::BIGGER == iCell_X.status) 
-  {
-    contrib = U.at(iCell, IP[dir]);
-    w = 0.5;
-  }
-  else 
-  {
-    if (iCell_X.iOct.isIntermediate) 
-      contrib = Uintermediate.at(iCell_X, Isolution);
-    else 
-      contrib = U.at(iCell_X, Isolution);
-  }
-  if ( BC_ABSORBING == boundarycondition[dir] && iCell_X.is_boundary() ) contrib = 0.;
 }
 
 /**
@@ -1267,7 +1369,6 @@ void GravitySolver_multigrid::operator_amr_finest(const level_t level)
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  const real_t factor = 2.0/(size[IX]*size[IX]) + 2.0/(size[IY]*size[IY]) + 2.0/(size[IZ]*size[IZ]);
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
@@ -1276,34 +1377,15 @@ void GravitySolver_multigrid::operator_amr_finest(const level_t level)
   foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Residual", iter_space, octs,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t laplacian_solution(0.);
-    const real_t central_solution = U.at(iCell, Isolution);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-      get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition);
-      get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition);
-      const real_t f_L = 2.0 / (a * (a + b));
-      const real_t f_R = 2.0 / (b * (a + b));
-      const real_t f_C = 2.0 / (a * b);
-      laplacian_solution += (f_L*contrib_L + f_R*contrib_R - f_C*central_solution) / (size[dir] * size[dir]);
-    }
-    U.at(iCell, Iresidual) = laplacian_solution;
+    const real_t operator_value = operator_leaves_amr_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    U.at(iCell, Iresidual) = operator_value;
   });
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Residual", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t neighbors(0.);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t contrib_L(0.), contrib_R(0.);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-      neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-    }
-    const real_t laplacian_solution = neighbors - Uintermediate.at(iCell, Isolution) * factor;
-    Uintermediate.at(iCell, Iresidual) = laplacian_solution;
+    const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    Uintermediate.at(iCell, Iresidual) = operator_value;
   });
 }
 
@@ -1327,7 +1409,6 @@ void GravitySolver_multigrid::residual_amr_finest(const level_t level)
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  const real_t factor = 2.0/(size[IX]*size[IX]) + 2.0/(size[IY]*size[IY]) + 2.0/(size[IZ]*size[IZ]);
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
@@ -1336,34 +1417,15 @@ void GravitySolver_multigrid::residual_amr_finest(const level_t level)
   foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Residual", iter_space, octs,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t laplacian_solution(0.);
-    const real_t central_solution = U.at(iCell, Isolution);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-      get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition);
-      get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition);
-      const real_t f_L = 2.0 / (a * (a + b));
-      const real_t f_R = 2.0 / (b * (a + b));
-      const real_t f_C = 2.0 / (a * b);
-      laplacian_solution += (f_L*contrib_L + f_R*contrib_R - f_C*central_solution) / (size[dir] * size[dir]);
-    }
-    U.at(iCell, Iresidual) = U.at(iCell, Irhs) - laplacian_solution;
+    const real_t operator_value = operator_leaves_amr_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    U.at(iCell, Iresidual) = U.at(iCell, Irhs) - operator_value;
   });
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Residual", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    real_t neighbors(0.);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
-    {
-      real_t contrib_L(0.), contrib_R(0.);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-      get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-      neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-    }
-    const real_t laplacian_solution = neighbors - Uintermediate.at(iCell, Isolution) * factor;
-    Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - laplacian_solution;
+    const real_t operator_value = operator_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+    Uintermediate.at(iCell, Iresidual) = Uintermediate.at(iCell, Irhs) - operator_value;
   });
 }
 
@@ -1386,32 +1448,14 @@ template< typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void GravitySolver_multigrid::gauss_seidel_intermediate_amr_correction(Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
 {
+  constexpr real_t w_relax(1.25);
   const real_t mask = Uintermediate.at(iCell, Imask);
   if (mask <= 0.) return;
   
   const auto iter_space = Uintermediate.getShape();
-  Kokkos::Array<real_t, 3> f_C;
-  real_t neighbors(0.);
-  constexpr real_t w_relax(1.25);
-  for ( const ComponentIndex3D dir : {IX,IY,IZ} )
-  {
-    real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-    get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition, mask);
-    get_weight_and_contrib_intermediate_amr_correction(Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition, mask);
-    const real_t f_L = 2.0 / (a * (a + b));
-    const real_t f_R = 2.0 / (b * (a + b));
-    f_C[dir] = 2.0 / (a * b);
-    neighbors += (f_L * contrib_L + f_R * contrib_R) / (size[dir] * size[dir]);                   
-  }
-
-  const real_t sol = Uintermediate.at(iCell, Isolution);
-  const real_t rhs = Uintermediate.at(iCell, Irhs);
-  const real_t denom =
-    f_C[IX] / (size[IX] * size[IX]) +
-    f_C[IY] / (size[IY] * size[IY]) +
-    f_C[IZ] / (size[IZ] * size[IZ]);
-
-  Uintermediate.at(iCell, Isolution) += w_relax * ( (neighbors - rhs) / denom - sol);
+  const real_t solution_update = update_intermediate_amr_correction_kernel(Uintermediate, level, iCell, size, iter_space, boundarycondition, mask);
+  const real_t solution_old = Uintermediate.at(iCell, Isolution);
+  Uintermediate.at(iCell, Isolution) += w_relax * ( solution_update - solution_old);
 }
 
 /**
@@ -1435,29 +1479,11 @@ KOKKOS_INLINE_FUNCTION
 void GravitySolver_multigrid::gauss_seidel_leaves_amr_finest(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
 {
   const auto iter_space = Uintermediate.getShape();
-  Kokkos::Array<real_t, 3> f_C;
   constexpr real_t w_relax(1.25);
-  real_t neighbors(0.);
-  
-  for ( const ComponentIndex3D dir : {IX,IY,IZ} )
-  {
-    real_t a(1.0), b(1.0), contrib_L(0.), contrib_R(0.);
-    get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, -1, a, contrib_L, dir, boundarycondition);
-    get_weight_and_contrib_amr_finest(U, Uintermediate, level, iCell, iter_space, +1, b, contrib_R, dir, boundarycondition);
-    const real_t f_L = 2.0 / (a * (a + b));
-    const real_t f_R = 2.0 / (b * (a + b));
-    f_C[dir] = 2.0 / (a * b);
-    neighbors += (f_L * contrib_L + f_R * contrib_R) / (size[dir] * size[dir]);             
-  }
 
-  const real_t rhs = U.at(iCell, Irhs);
-  const real_t sol = U.at(iCell, Isolution);
-  const real_t denom =
-    f_C[IX] / (size[IX] * size[IX]) +
-    f_C[IY] / (size[IY] * size[IY]) +
-    f_C[IZ] / (size[IZ] * size[IZ]);
-
-  U.at(iCell, Isolution) += w_relax * ( (neighbors - rhs) / denom - sol);
+  const real_t solution_update = update_leaves_amr_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+  const real_t solution_old = U.at(iCell, Isolution);
+  U.at(iCell, Isolution) += w_relax * ( solution_update - solution_old);
 }
 
 /**
@@ -1482,23 +1508,9 @@ void GravitySolver_multigrid::gauss_seidel_leaves_uniform(Array_t& U, Array_t& U
 {
   const auto iter_space = Uintermediate.getShape();
   constexpr real_t w_relax(1.25);
-  real_t neighbors(0.);
-
-  for ( const ComponentIndex3D dir : {IX,IY,IZ} )
-  {
-    real_t contrib_L(0.), contrib_R(0.);
-    get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-    get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-    neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);             
-  }
-  const real_t rhs = U.at(iCell, Irhs);
-  const real_t sol = U.at(iCell, Isolution);
-  const real_t denom =
-    2.0 / (size[IX] * size[IX]) +
-    2.0 / (size[IY] * size[IY]) +
-    2.0 / (size[IZ] * size[IZ]);
-
-  U.at(iCell, Isolution) += w_relax * ( (neighbors - rhs) / denom - sol);
+  const real_t solution_update = update_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+  const real_t solution_old = U.at(iCell, Isolution);
+  U.at(iCell, Isolution) += w_relax * ( solution_update - solution_old);
 }
 
 /**
@@ -1521,22 +1533,10 @@ KOKKOS_INLINE_FUNCTION
 void GravitySolver_multigrid::gauss_seidel_intermediate(Array_t& U, Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) 
 {
   const auto iter_space = Uintermediate.getShape();
-  real_t neighbors(0.);
   constexpr real_t w_relax(1.25);
-  for ( ComponentIndex3D dir : {IX,IY,IZ} )
-  {
-    real_t contrib_L(0.), contrib_R(0.);
-    get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, -1, contrib_L, dir, boundarycondition);
-    get_contrib_uniform(U, Uintermediate, level, iCell, iter_space, +1, contrib_R, dir, boundarycondition);
-    neighbors += (contrib_L + contrib_R) / (size[dir] * size[dir]);
-  }
-  const real_t rhs = Uintermediate.at(iCell, Irhs);
-  const real_t sol = Uintermediate.at(iCell, Isolution);
-  const real_t denom =
-    2.0 / (size[IX] * size[IX]) +
-    2.0 / (size[IY] * size[IY]) +
-    2.0 / (size[IZ] * size[IZ]);
-  Uintermediate.at(iCell, Isolution) += w_relax * ( (neighbors - rhs) / denom - sol );
+  const real_t solution_update = update_uniform_kernel(U, Uintermediate, level, iCell, size, iter_space, boundarycondition);
+  const real_t solution_old = Uintermediate.at(iCell, Isolution);
+  Uintermediate.at(iCell, Isolution) += w_relax * ( solution_update - solution_old );
 }
 
 /**
