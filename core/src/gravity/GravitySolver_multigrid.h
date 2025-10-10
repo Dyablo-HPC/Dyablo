@@ -63,35 +63,13 @@ public:
   // Laplacian needed
   void initialise_solution(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
   void initialise_rhs(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
-  void operator_amr_finest(const level_t level);
-  void operator_uniform(const level_t level);
-  void operator_intermediate_amr_correction(const level_t level);  
   template <Target target> void initialise_lhs_from_rhs(const level_t level);
-  void residual_amr_finest(const level_t level);
-  template <Target target> void residual_uniform(const level_t level);
-  void residual_intermediate_amr_correction(const level_t level); 
-  void smoothing_intermediate_amr_correction(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal);
-  template <Target target> void smoothing_uniform(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal);                 
-  void smoothing_amr_finest(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal);
-
-
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t operator_uniform_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t operator_leaves_amr_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t operator_intermediate_amr_correction_kernel(const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask); 
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t update_uniform_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition);
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t update_leaves_amr_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition);
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static real_t update_intermediate_amr_correction_kernel(const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask);
+ 
+  KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> uniform_stencil_coeff();
+  template <bool isCoarserOnLeft> KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> nonuniform_stencil_coeff();
+  KOKKOS_INLINE_FUNCTION static Kokkos::Array<real_t,3> asymmetric_stencil_coeff(const real_t& a, const real_t& b);
   // Laplacian internal
-  template<typename Array_t> KOKKOS_INLINE_FUNCTION static real_t get_field_value(const Array_t& U, const Array_t& Uintermediate, const CellIndex& iCell, const VarIndex var_index);
   KOKKOS_INLINE_FUNCTION static real_t b(const UserData::FieldAccessor& Uin, const ForeachCell::CellIndex& iCell_Uin, real_t rho_mean, real_t four_Pi_G);
-  template< bool is_red > void gauss_seidel_intermediate_amr_correction_rb(const level_t level); 
-  template< bool is_red > void gauss_seidel_leaves_amr_finest_rb(const level_t level); 
-  template< bool is_red > void gauss_seidel_leaves_uniform_rb(const level_t level);
-  template< bool is_red > void gauss_seidel_intermediate_rb(const level_t level);
-  template< typename Array_t > KOKKOS_INLINE_FUNCTION static void gauss_seidel_intermediate_amr_correction(Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
-  template< typename Array_t > KOKKOS_INLINE_FUNCTION static void gauss_seidel_leaves_amr_finest(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
-  template< typename Array_t > KOKKOS_INLINE_FUNCTION static void gauss_seidel_leaves_uniform(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition);
-  template< typename Array_t > KOKKOS_INLINE_FUNCTION static void gauss_seidel_intermediate(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
   struct Data;
 private:
   std::shared_ptr<Data> pdata;

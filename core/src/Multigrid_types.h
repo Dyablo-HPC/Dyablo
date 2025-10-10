@@ -14,6 +14,13 @@ enum class Target {
     ALL,
 };
 
+enum KernelMode {
+  UNIFORM,
+  AMR_FINEST,
+  INTERMEDIATE_CORRECTION,
+  COUNT
+};
+
 enum VarIndex_MG
 {
   Irho, Igx, Igy, Igz, Iphi,
