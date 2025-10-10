@@ -1124,14 +1124,15 @@ void Multigrid<Theory_impl>::relax_kernel(Array_t& U, Array_t& Uintermediate, co
   solution_update = update_kernel<kernel_mode>(U, Uintermediate, level, iCell, size, iter_space, boundarycondition, mask);
   if constexpr (isIntermediate)
   {
-    const real_t solution_old = Uintermediate.at(iCell, Isolution);
-    Uintermediate.at(iCell, Isolution) += w_relax * ( solution_update - solution_old);
+    real_t& solution = Uintermediate.at(iCell, Isolution);
+    const real_t solution_diff = solution_update - solution;
+    solution += w_relax * solution_diff;
   }
   else
   {
-    const real_t solution_old = U.at(iCell, Isolution); // TODO: use auto& solution_old = U.at(iCell, Isolution) for a single .at ? 
-    const real_t solution_diff = solution_update - solution_old;
-    U.at(iCell, Isolution) += w_relax * solution_diff;
+    real_t& solution = U.at(iCell, Isolution);
+    const real_t solution_diff = solution_update - solution;
+    solution += w_relax * solution_diff;
   }
 }
 
