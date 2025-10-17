@@ -526,13 +526,13 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    U.at(iCell, Irhs) = b(U, iCell, rho_mean, four_Pi_G);
+    U.at(iCell, Irhs) = four_Pi_G*(U.at(iCell, Irho)-rho_mean);;
   });
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, global_max_level_found);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Set RHS of Laplacian, based on rho", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   {
-    Uintermediate.at( iCell, Irhs ) = b(Uintermediate, iCell, rho_mean, four_Pi_G);
+    Uintermediate.at( iCell, Irhs ) = four_Pi_G*(Uintermediate.at(iCell, Irho)-rho_mean);;
   }); 
 }
 
@@ -889,8 +889,8 @@ constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::uniform_stencil_coeff
 {
   return Kokkos::Array<real_t,3>{1.0, -2.0, 1.0};
 }
-template <bool isCoarserOnLeft>
 
+template <bool isCoarserOnLeft>
 KOKKOS_INLINE_FUNCTION
 constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::nonuniform_stencil_coeff() 
 {
@@ -923,24 +923,6 @@ KOKKOS_INLINE_FUNCTION
 uint32_t nbOcts_before_level(const uint32_t level)
 {
   return ((1u << (3u*level)) - 1u) / 7u;
-}
-
-/**
- * @brief Right hand term of the Poisson equation in the non-cosmological case.
- * 
- * The right hand side of the Poisson equation for gravity in the non-cosmological case
- * is 4 * pi * G * rho.
- * 
- * @param[in] Uin Array to read the density from.
- * @param[in] iCell_Uin Cell index where to read the density.
- * @param[in] rho_mean Average value of rho in the box for periodic cases.
- * @param[in] four_Pi_G Value of 4 * pi * G.
- * @return real_t The right-hand side term value at the given cell.
- */
-KOKKOS_INLINE_FUNCTION
-real_t GravitySolver_multigrid::b(const UserData::FieldAccessor& Uin, const CellIndex& iCell_Uin, real_t rho_mean, real_t four_Pi_G)
-{
-  return four_Pi_G*(Uin.at(iCell_Uin, Irho)-rho_mean);
 }
 
 real_t GravitySolver_multigrid::MPI_Allreduce_scalar( real_t local_v )

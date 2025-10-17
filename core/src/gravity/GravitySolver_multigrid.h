@@ -41,6 +41,7 @@ public:
   static uint32_t MPI_Allreduce_int_max( uint32_t local_v );
   
   // Octants per level
+  void rearrange_octants_per_level( const LightOctree& lmesh );
   void count_octants_per_level(const LightOctree& lmesh);
   void sort_octants_per_level(const LightOctree& lmesh);
   template <Target target> const Kokkos::View<uint32_t*> get_subview_octs(const level_t level) const;
@@ -56,20 +57,14 @@ public:
   void gradient_5pt();
   void gradient_7pt();
 
-  // Multigrid 
-
-  void rearrange_octants_per_level( const LightOctree& lmesh );
-
-  // Laplacian needed
+  // Laplacian specifics for Multigrid
   void initialise_solution(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
   void initialise_rhs(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data);
   template <Target target> void initialise_lhs_from_rhs(const level_t level);
- 
   KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> uniform_stencil_coeff();
   template <bool isCoarserOnLeft> KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> nonuniform_stencil_coeff();
   KOKKOS_INLINE_FUNCTION static Kokkos::Array<real_t,3> asymmetric_stencil_coeff(const real_t& a, const real_t& b);
-  // Laplacian internal
-  KOKKOS_INLINE_FUNCTION static real_t b(const UserData::FieldAccessor& Uin, const ForeachCell::CellIndex& iCell_Uin, real_t rho_mean, real_t four_Pi_G);
+
   struct Data;
 private:
   std::shared_ptr<Data> pdata;
