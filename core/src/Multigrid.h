@@ -105,12 +105,19 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse);
   m_theory.template restriction_from_children<Target::BOTH>(level_coarse - 1, level_coarse, kokkos_array<int>(Isolution, Iresidual), kokkos_array<int>(Isolution, Irhs));
-  reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comms.blockwide);
-  exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comms.minimal);
+  if (pdata->first_mpi_multigrid_level == level_coarse)
+    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Isolution, Irhs));
+  else
+  {
+    reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"rhs", "solution"}, ghost_comms.blockwide);
+    exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level_coarse - 1, {"solution"}, ghost_comms.minimal);
+  }
   operator_stencil<KernelMode::UNIFORM>(level_coarse - 1);
-  const real_t truncation = truncation_norm(level_coarse - 1);
+  real_t truncation = truncation_norm(level_coarse - 1);
+  if (pdata->first_mpi_multigrid_level == level_coarse)
+    truncation /= Kokkos::sqrt(foreach_cell.get_amr_mesh().getNproc());
   const real_t threshold = epsilon * truncation;
-  //printf("threshold %.5e = %.5e * %.5e\n", threshold, epsilon, truncation);
+  if (mpi_rank == 0) printf("threshold %.5e = %.5e * %.5e\n", threshold, epsilon, truncation);
 
   do
   { 
