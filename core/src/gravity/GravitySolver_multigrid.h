@@ -37,8 +37,6 @@ public:
   void find_max_level();
   // MPI
   GhostCommPair make_ghost_comms();
-  static real_t MPI_Allreduce_scalar( real_t local_v );
-  static uint32_t MPI_Allreduce_int_max( uint32_t local_v );
   
   // Octants per level
   void rearrange_octants_per_level( const LightOctree& lmesh );

@@ -117,7 +117,6 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   if (pdata->first_mpi_multigrid_level == level_coarse)
     truncation /= Kokkos::sqrt(foreach_cell.get_amr_mesh().getNproc());
   const real_t threshold = epsilon * truncation;
-  if (mpi_rank == 0) printf("threshold %.5e = %.5e * %.5e\n", threshold, epsilon, truncation);
 
   do
   { 
@@ -135,7 +134,6 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   for (level_t ilevel = level_coarse+1; ilevel <= global_level_max_found; ilevel++) 
   {
     compute_coarse_fine_transition(ilevel);
-    //fill_multigrid_fields<Target::ALL>(ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<real_t>(0.));
     prolongation_from_children<Target::BOTH>(ilevel); // TODO: if we keep intermediate levels, maybe just copy?
     exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comms.minimal);
     compute_mask(U_, std::max(0, ilevel - 4), ilevel, ghost_comms);
@@ -419,6 +417,7 @@ real_t Multigrid<Theory_impl>::residual_norm(const level_t level)
   const auto& Uintermediate = pdata->Uintermediate;
   const auto iter_space = Uintermediate.getShape();
   const ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   real_t residual_sqr_leaves(0.), residual_sqr_intermediate(0.);
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
@@ -441,7 +440,7 @@ real_t Multigrid<Theory_impl>::residual_norm(const level_t level)
 
   real_t residual_sqr = residual_sqr_leaves + residual_sqr_intermediate;
   //printf("residual_sqr_leafs = %e residual_sqr_intermediate = %e\n", residual_sqr_leaves, residual_sqr_intermediate);
-  residual_sqr = Theory_impl::MPI_Allreduce_scalar(residual_sqr);
+  mpi_comm.MPI_Allreduce( &residual_sqr, &residual_sqr, 1, MpiComm::MPI_Op_t::SUM );
   return Kokkos::sqrt(residual_sqr);
 }
 
@@ -462,6 +461,7 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level)
 {
   const auto& Uintermediate = pdata->Uintermediate;
   const ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   real_t truncation_sqr(0.);
   constexpr bool nonGhosts = false;
   constexpr bool Intermediates = true;
@@ -472,7 +472,7 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level)
     const real_t truncation_tmp = Uintermediate.at(iCell, Irhs) - Uintermediate.at(iCell, Iresidual);
     update_residual_sqr += truncation_tmp * truncation_tmp;
   }, Kokkos::Sum<real_t>(truncation_sqr));
-  truncation_sqr = Theory_impl::MPI_Allreduce_scalar(truncation_sqr);
+  mpi_comm.MPI_Allreduce( &truncation_sqr, &truncation_sqr, 1, MpiComm::MPI_Op_t::SUM );
   return Kokkos::sqrt(truncation_sqr);
 }
 

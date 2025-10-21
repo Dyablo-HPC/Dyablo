@@ -481,6 +481,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   auto& U = pdata->U;
   auto& Uintermediate = pdata->Uintermediate;
   const auto iter_space = Uintermediate.getShape();
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
   const level_t level_coarse = pdata->level_coarse;
   const level_t global_max_level_found = pdata->global_level_max_found;
@@ -507,7 +508,8 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
     update_rhomean += rhoi * size[IX] * size[IY] * size[IZ];
   }, Kokkos::Sum<real_t>(rho_mean));
   const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
-  rho_mean = MPI_Allreduce_scalar(rho_mean) / Vtot;
+  mpi_comm.MPI_Allreduce( &rho_mean, &rho_mean, 1, MpiComm::MPI_Op_t::SUM );
+  rho_mean /= Vtot;
   if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
 
   const bool cosmo_run = pdata->cosmo_run;
@@ -925,20 +927,6 @@ uint32_t nbOcts_before_level(const uint32_t level)
   return ((1u << (3u*level)) - 1u) / 7u;
 }
 
-real_t GravitySolver_multigrid::MPI_Allreduce_scalar( real_t local_v )
-{
-  real_t res;
-  MPI_Allreduce( &local_v, &res, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD );
-  return res;
-}
-
-uint32_t GravitySolver_multigrid::MPI_Allreduce_int_max( uint32_t local_v )
-{
-  uint32_t res;
-  MPI_Allreduce( &local_v, &res, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD );
-  return res;
-}
-
 
 /**
  * @brief Sort and count Leaf and Intermediate (+ ghosts) octants per AMR level.
@@ -1233,6 +1221,7 @@ GhostCommPair GravitySolver_multigrid::make_ghost_comms()
 void GravitySolver_multigrid::find_max_level()
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   // Get min/max levels
   Kokkos::MinMax<uint32_t>::value_type minmax_result;
   {
@@ -1250,10 +1239,8 @@ void GravitySolver_multigrid::find_max_level()
     DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
   }
 
-  const level_t local_level_max_found = minmax_result.max_val;
-  const level_t global_level_max_found = MPI_Allreduce_int_max(local_level_max_found);
-  pdata->local_level_max_found = local_level_max_found;
-  pdata->global_level_max_found = global_level_max_found;
+  pdata->local_level_max_found = minmax_result.max_val;
+  mpi_comm.MPI_Allreduce( &(pdata->local_level_max_found), &(pdata->global_level_max_found), 1, MpiComm::MPI_Op_t::MAX );
 
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );  
 }
