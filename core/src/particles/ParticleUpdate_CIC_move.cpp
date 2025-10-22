@@ -113,14 +113,16 @@ public:
         }
       };
 
-      apply_g_contrib( {0              ,0              ,0              });
-      apply_g_contrib( {part_offset[IX],0              ,0              });
-      apply_g_contrib( {0              ,part_offset[IY],0              });
-      apply_g_contrib( {part_offset[IX],part_offset[IY],0              });
-      apply_g_contrib( {0              ,0              ,part_offset[IZ]});
-      apply_g_contrib( {part_offset[IX],0              ,part_offset[IZ]});
-      apply_g_contrib( {0              ,part_offset[IY],part_offset[IZ]});
-      apply_g_contrib( {part_offset[IX],part_offset[IY],part_offset[IZ]});
+      for (int k = 0; k < ndim - 1; k++)
+      for (int j = 0; j < 2; j++)
+      for (int i = 0; i < 2; i++)
+      {
+        apply_g_contrib({
+          static_cast<int16_t>(i*part_offset[IX]), 
+          static_cast<int16_t>(j*part_offset[IY]), 
+          static_cast<int16_t>(k*part_offset[IZ])
+        });
+      }
 
       Pdata.at( iPart, IVX ) += dt * gx;
       Pdata.at( iPart, IVY ) += dt * gy;
