@@ -528,13 +528,13 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    U.at(iCell, Irhs) = four_Pi_G*(U.at(iCell, Irho)-rho_mean);;
+    U.at(iCell, Irhs) = four_Pi_G*(U.at(iCell, Irho)-rho_mean);
   });
   const auto octs_intermediate = get_subview_octs<Target::INTERMEDIATES>(level_coarse, global_max_level_found);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Set RHS of Laplacian, based on rho", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   {
-    Uintermediate.at( iCell, Irhs ) = four_Pi_G*(Uintermediate.at(iCell, Irho)-rho_mean);;
+    Uintermediate.at( iCell, Irhs ) = four_Pi_G*(Uintermediate.at(iCell, Irho)-rho_mean);
   }); 
 }
 
@@ -1376,6 +1376,11 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0) printf("Now compute Force\n");
+
+  GhostCommunicator_full_blocks ghost_comm_full_blocks(amr_mesh, U.getShape(), -1);
+  auto Uexchange = U_.getAccessor({{"gphi", Iphi}});
+  ghost_comm_full_blocks.exchange_ghosts(Uexchange);
+
   pdata->timers.get("Force").start();
   gradient_5pt(); 
   pdata->timers.get("Force").stop();
