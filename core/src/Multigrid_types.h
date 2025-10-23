@@ -15,9 +15,4 @@ enum VarIndex_MG
   Ifield, Isolution, Irhs, Iresidual, Imask, Iphix, Iphiy, Iphiz,
 };
 
-struct GhostCommPair {
-    GhostCommunicator minimal;
-    GhostCommunicator blockwide;
-};
-
 } // namespace dyablo

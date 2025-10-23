@@ -34,16 +34,8 @@ public:
   ~GravitySolver_multigrid();
   void update_gravity_field( UserData& U, ScalarSimulationData& scalar_data);
 
-  void find_max_level();
-  // MPI
-  GhostCommPair make_ghost_comms();
-
   // Mesh
   void create_intermediates( AMRmesh& amr_mesh );
-  template<size_t N> KOKKOS_INLINE_FUNCTION static void accumulate_up_tree(const UserData_fields::FieldAccessor& U, ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const level_t level_stop, const level_t level_start, const Kokkos::Array<real_t, N>& factor_init, const real_t factor_decay, const Kokkos::Array<int, N>& iFields);
-  template< Target target, typename Integer_t, size_t N > void restriction_from_children(const level_t level_stop, const level_t level_start, const Kokkos::Array<Integer_t, N>& iFields_children, const Kokkos::Array<Integer_t, N>& iFields_parents);
-  template <Target target, typename T, size_t N> void copy_multigrid_fields(const level_t level_min, const level_t level_max, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst);
-  template <Target target, typename Integer_t, typename Real_t, size_t N> void fill_multigrid_fields(const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values);
   void gradient_3pt();
   void gradient_5pt();
   void gradient_7pt();

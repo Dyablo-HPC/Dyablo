@@ -512,9 +512,9 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
 
   // Compute rho on intermediate levels
   for( level_t level = level_coarse + 1; level <= global_max_level_found; level++ )
-    restriction_from_children<Target::LEAVES>(level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
+    mesh_utils::restriction_from_children<Target::LEAVES>(foreach_cell, U, Uintermediate, pdata->octree_by_level, level_coarse, level, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
   for( level_t level = level_coarse; level < global_max_level_found; level++ )
-    MG::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms.blockwide);
+    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms.blockwide);
 
   // Compute RHS
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space,
@@ -605,278 +605,6 @@ void GravitySolver_multigrid::initialise_lhs_from_rhs(const level_t level)
   }
 };
 
-/**
- * @brief Performs multigrid restriction from finer to coarser grid levels.
- * 
- * This method transfers data from finer (child) cells to coarser (parent) cells across
- * the specified multigrid levels using the restriction operator. It accumulates contributions 
- * from child cells into their corresponding parent cells. Only non-ghost cells are considered
- * for restriction.
- * 
- * The restriction operation supports applying to leaf, intermediate, or both types of cells, 
- * determined by the `target` template parameter.
- * 
- * @tparam target Specifies the target cell types to apply the restriction to 
- *         (LEAVES, INTERMEDIATES, or BOTH).
- * @tparam Integer_t The type used for indexing field components.
- * @tparam N The number of field components being restricted.
- * 
- * @param level_stop The coarsest grid level (restriction target).
- * @param level_start The finest grid level (restriction source).
- * @param iFields_children Array of field indices to restrict from (fine level).
- * @param iFields_parents Array of field indices to restrict to (coarse level).
- */
-template< Target target, typename Integer_t, size_t N >
-void GravitySolver_multigrid::restriction_from_children(const level_t level_stop, const level_t level_start, const Kokkos::Array<Integer_t, N>& iFields_children, const Kokkos::Array<Integer_t, N>& iFields_parents) 
-{
-  if constexpr (target > Target::BOTH)
-    static_assert(target <= Target::BOTH, "Restriction only supports LEAVES, INTERMEDIATES or BOTH targets");
-
-  auto& U = pdata->U;
-  auto& Uintermediate = pdata->Uintermediate;
-  const auto iter_space = Uintermediate.getShape();
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  constexpr real_t inv_ns = 1./8.; 
-  constexpr bool nonGhosts = false;
-  constexpr bool Leaves = false;
-  constexpr bool Intermediates = true;
-
-  if constexpr (target == Target::LEAVES || target == Target::BOTH)
-  {
-    const auto octs = pdata->octree_by_level.get_subview_octs<Target::LEAVES>(level_start);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>( "Restrict", iter_space, octs,
-      KOKKOS_LAMBDA( CellIndex& iCell)
-    {
-      Kokkos::Array<real_t, N> factor_init;
-      for (size_t i(0ul); i < N; i++)
-        factor_init[i] = U.at(iCell, iFields_children[i]) * inv_ns;
-
-      accumulate_up_tree(Uintermediate, iCell, iter_space, level_stop, level_start, factor_init, inv_ns, iFields_parents);
-    }); 
-  }
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
-  {
-    const auto octs_intermediate = pdata->octree_by_level.get_subview_octs<Target::INTERMEDIATES>(level_start);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Restrict", iter_space, octs_intermediate,
-      KOKKOS_LAMBDA( CellIndex& iCell)
-    {
-      Kokkos::Array<real_t, N> factor_init;
-      for (size_t i(0ul); i < N; i++)
-        factor_init[i] = Uintermediate.at(iCell, iFields_children[i]) * inv_ns;
-
-      accumulate_up_tree(Uintermediate, iCell, iter_space, level_stop, level_start, factor_init, inv_ns, iFields_parents);
-    }); 
-  }
-}
-
-/**
- * @brief Propagates and accumulates values up the multigrid tree hierarchy.
- * 
- * Starting from a fine cell, this function recursively walks up the multigrid tree 
- * to its coarser ancestors (up to a specified level), applying a decaying contribution 
- * to corresponding fields in each parent cell. It uses atomic additions to safely accumulate 
- * values in parallel computations.
- * 
- * This function is typically used during restriction operations.
- * 
- * @tparam N The number of fields to process.
- * 
- * @param U[in,out] Field accessor used to read and update field values.
- * @param iCell[in,out] The current cell index (will be updated as it walks up the tree).
- * @param iter_space[in] The iteration space that defines the shape of the grid.
- * @param level_stop[in] The target (coarsest) level to stop accumulation.
- * @param level_start[in] The starting (finest) level to begin accumulation.
- * @param factor_init[in] Initial contribution values for each field.
- * @param factor_decay[in] The factor by which contributions decay at each level.
- * @param iFields[in] Array of field indices corresponding to each value in `factor_init`.
- */
-template <size_t N>
-KOKKOS_INLINE_FUNCTION
-void GravitySolver_multigrid::accumulate_up_tree(
-    const UserData_fields::FieldAccessor& U,
-    CellIndex& iCell,
-    const Shape_t& iter_space,
-    const level_t level_stop,
-    const level_t level_start,
-    const Kokkos::Array<real_t, N>& factor_init,
-    const real_t factor_decay,
-    const Kokkos::Array<int, N>& iFields)
-{
-  CellIndex iCell_p;
-  Kokkos::Array<real_t, N> factor = factor_init;
-  for (level_t level_diff(0); level_diff < level_start - level_stop; level_diff++)
-  {
-    iCell_p = iCell.getParent(iter_space);
-    for (size_t i(0ul); i < N; i++)
-    {
-      Kokkos::atomic_add(&U.at(iCell_p, iFields[i]), factor[i]);
-      factor[i] *= factor_decay;
-    }
-    iCell = std::move(iCell_p);
-  }
-}
-
-/**
- * @brief Copies multiple field components from source to destination across multigrid levels.
- * 
- * This method transfers data between specified field components (e.g., solution, residual)
- * within a range of multigrid levels. Copy operations are selectively applied to different
- * categories of grid cells (leaves, intermediates, ghosts) based on the `target` template parameter.
- * 
- * @tparam target Specifies which cell types (e.g., leaves, intermediates, ghosts) to process.
- * @tparam T The type used to index field components.
- * @tparam N The number of field components to copy.
- * @param level_min The minimum grid level to include.
- * @param level_max The maximum grid level to include.
- * @param iFields_src Array of field indices from which to copy.
- * @param iFields_dst Array of field indices to which to copy.
- */
-template <Target target, typename T, size_t N>
-void GravitySolver_multigrid::copy_multigrid_fields(const level_t level_min, const level_t level_max, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst)
-{
-  auto& U = pdata->U;
-  auto& Uintermediate = pdata->Uintermediate;
-  const auto iter_space = Uintermediate.getShape();
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  constexpr bool nonGhosts = false;
-  constexpr bool Ghosts = true;
-  constexpr bool Leaves = false;
-  constexpr bool Intermediates = true;
-
-  if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
-  {
-    const auto octs = pdata->octree_by_level.get_subview_octs<Target::LEAVES>(level_min, level_max);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Fill leaves", iter_space, octs,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        U.at(iCell, iFields_dst[i]) = U.at(iCell, iFields_src[i]);
-    });
-  }
-  
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
-  {
-    const auto octs_intermediate = pdata->octree_by_level.get_subview_octs<Target::INTERMEDIATES>(level_min, level_max);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Fill intermediates", iter_space, octs_intermediate,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        Uintermediate.at(iCell, iFields_dst[i]) = Uintermediate.at(iCell, iFields_src[i]);
-    });
-  }
-
-  if constexpr (target == Target::GHOST_LEAVES || target == Target::BOTH_GHOSTS || target == Target::ALL_LEAVES || target == Target::ALL) 
-  {
-    const auto octs = pdata->octree_by_level.get_subview_octs<Target::GHOST_LEAVES>(level_min, level_max);
-    foreach_cell.foreach_cell_in_octants<Ghosts, Leaves>("Fill ghost leaves", iter_space, octs,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        U.at(iCell, iFields_dst[i]) = U.at(iCell, iFields_src[i]);
-    });
-  }
-
-  if constexpr (target == Target::GHOST_INTERMEDIATES || target == Target::BOTH_GHOSTS || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
-  {
-    const auto octs_intermediate = pdata->octree_by_level.get_subview_octs<Target::GHOST_INTERMEDIATES>(level_min, level_max);
-    foreach_cell.foreach_cell_in_octants<Ghosts, Intermediates>("Fill ghost intermediates", iter_space, octs_intermediate,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        Uintermediate.at(iCell, iFields_dst[i]) = Uintermediate.at(iCell, iFields_src[i]);
-    });
-  }
-
-};
-
-
-/**
- * @brief Fill specified multigrid fields with given values over a range of grid levels.
- * 
- * This templated function sets the values of selected fields on either leaf cells,
- * intermediate cells, or their ghost counterparts, within a specified level range.
- * 
- * The function supports multiple target cell sets defined by the `target` template parameter:
- * - LEAVES: Regular leaf cells
- * - INTERMEDIATES: Intermediate cells
- * - GHOST_LEAVES: Ghost cells associated with leaves
- * - GHOST_INTERMEDIATES: Ghost cells associated with intermediates
- * - BOTH and BOTH_GHOSTS: Combinations of the above
- * - ALL, ALL_LEAVES, ALL_INTERMEDIATES: Convenience aliases to cover multiple categories
- * 
- * For each targeted cell set and level range, the corresponding fields indexed by `iFields`
- * are set to the corresponding values from `values`.
- * 
- * @tparam target       The target cell type(s) to fill (e.g., LEAVES, INTERMEDIATES, BOTH, etc.)
- * @tparam Integer_t    Integer type for field indices
- * @tparam Real_t       Numeric type for field values
- * @tparam N            Number of fields to fill
- * 
- * @param[in] min_level Minimum grid level to fill (inclusive)
- * @param[in] max_level Maximum grid level to fill (inclusive)
- * @param[in] iFields   Array of field indices specifying which fields to fill
- * @param[in] values    Array of values corresponding to each field index
- * 
- * @note This function modifies the internal data arrays `pdata->U` and `pdata->Uintermediate` 
- *       directly by writing the specified values.
- */
-template <Target target, typename Integer_t, typename Real_t, size_t N>
-void GravitySolver_multigrid::fill_multigrid_fields(const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values)
-{
-  auto& U = pdata->U;
-  auto& Uintermediate = pdata->Uintermediate;
-  const auto iter_space = Uintermediate.getShape();
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
-  constexpr bool nonGhosts = false;
-  constexpr bool Ghosts = true;
-  constexpr bool Leaves = false;
-  constexpr bool Intermediates = true;
-
-  if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
-  {
-    const auto octs = pdata->octree_by_level.get_subview_octs<Target::LEAVES>(min_level, max_level);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Fill leaves", iter_space, octs,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        U.at(iCell, iFields[i]) = values[i];
-    });
-  }
-  
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
-  {
-    const auto octs_intermediate = pdata->octree_by_level.get_subview_octs<Target::INTERMEDIATES>(min_level, max_level);
-    foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Fill intermediates", iter_space, octs_intermediate,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        Uintermediate.at(iCell, iFields[i]) = values[i];
-    });
-  }
-
-  if constexpr (target == Target::GHOST_LEAVES || target == Target::BOTH_GHOSTS || target == Target::ALL_LEAVES || target == Target::ALL) 
-  {
-    const auto octs = pdata->octree_by_level.get_subview_octs<Target::GHOST_LEAVES>(min_level, max_level);
-    foreach_cell.foreach_cell_in_octants<Ghosts, Leaves>("Fill ghost leaves", iter_space, octs,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        U.at(iCell, iFields[i]) = values[i];
-    });
-  }
-
-  if constexpr (target == Target::GHOST_INTERMEDIATES || target == Target::BOTH_GHOSTS || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
-  {
-    const auto octs_intermediate = pdata->octree_by_level.get_subview_octs<Target::GHOST_INTERMEDIATES>(min_level, max_level);
-    foreach_cell.foreach_cell_in_octants<Ghosts, Intermediates>("Fill ghost intermediates", iter_space, octs_intermediate,
-      KOKKOS_LAMBDA(const CellIndex & iCell)
-    {
-      for (size_t i(0ul); i < N; i++)
-        Uintermediate.at(iCell, iFields[i]) = values[i];
-    });
-  }
-}
 
 KOKKOS_INLINE_FUNCTION 
 constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::uniform_stencil_coeff()
@@ -921,72 +649,6 @@ uint32_t nbOcts_before_level(const uint32_t level)
 
 //} // namespace
 
-
-/**
- * @brief Rearange octants per AMR level.
-*/
-GhostCommPair GravitySolver_multigrid::make_ghost_comms()
-{
-  auto& Uintermediate = pdata->Uintermediate;
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const auto iter_space = Uintermediate.getShape();
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const level_t global_level_max_found = pdata->global_level_max_found;
-
-  GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
-  GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal);
-
-  DYABLO_ASSERT_KOKKOS_DEBUG(
-      iter_space.bx == iter_space.by &&
-      iter_space.bx == iter_space.bz &&
-      iter_space.bx % 2u == 0u,
-      "Wrong block shape"
-  );
-
-  ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
-  ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
-
-  ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
-
-  ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
-  ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
-
-  return {std::move(ghost_comm_minimal), std::move(ghost_comm_blockwide)};
-}
-
-
-/**
- * @brief Find max level in octree.
- * 
-*/
-void GravitySolver_multigrid::find_max_level()
-{
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  // Get min/max levels
-  Kokkos::MinMax<uint32_t>::value_type minmax_result;
-  {
-    const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-    // Min/max AMR level
-    const size_t numOctants = lmesh.getNumOctants();
-    Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
-      KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
-    {
-      const level_t level_tmp = lmesh.getLevel({iOct, false});
-      if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
-      if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
-    }, Kokkos::MinMax<uint32_t>(minmax_result));
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
-    DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
-  }
-
-  pdata->local_level_max_found = minmax_result.max_val;
-  mpi_comm.MPI_Allreduce( &(pdata->local_level_max_found), &(pdata->global_level_max_found), 1, MpiComm::MPI_Op_t::MAX );
-
-  DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= pdata->level_coarse, "Full coarse level cannot be common to all processes" );  
-}
 /**
  * @brief Rearange octants per AMR level.
  * 
@@ -1031,11 +693,11 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
     initialise_lhs_from_rhs<Target::BOTH>(level_coarse);
   else
   {
-    copy_multigrid_fields<Target::LEAVES>(level_coarse, level_coarse, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
+    mesh_utils::copy_fields<Target::LEAVES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level_coarse, level_coarse, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
     initialise_lhs_from_rhs<Target::INTERMEDIATES>(level_coarse); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
-  MG::exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms.minimal);
+  mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms.minimal);
 }
 
 
@@ -1056,12 +718,15 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   pdata->timers.get("Prepare Multigrid").start();
   // Find max level in octree
-  find_max_level();
-  const level_t local_level_max_found = pdata->local_level_max_found;
+  auto max_levels = mesh_utils::find_max_levels(foreach_cell);
+  pdata->global_level_max_found = max_levels.global;
+  const level_t local_level_max_found = pdata->local_level_max_found = max_levels.local;
+
   // Create intermediate octs
   create_intermediates(amr_mesh);
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const level_t level_coarse = pdata->level_coarse = lmesh.get_level_min();
+  DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= level_coarse, "Full coarse level cannot be common to all processes" );  
 
 
   // FIXME: Currently, we need to use Uintermediate.getShape() instead of U.getShape(), as the latter is not updated with new lmesh.
@@ -1091,13 +756,13 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->Uintermediate = Uintermediate;
  
   // Compute ghost communicators
-  auto ghost_comms = make_ghost_comms();
+  auto ghost_comms = mesh_utils::make_ghost_comms(foreach_cell, Uintermediate.getShape(), pdata->global_level_max_found);
   
   // Count and list octants per level
   pdata->octree_by_level = OctreeByLevel(lmesh, mpi_rank); 
 
   initialise_rhs(U_, ghost_comms, scalar_data);
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
+  mesh_utils::copy_fields<Target::ALL>(foreach_cell, U, Uintermediate, pdata->octree_by_level, level_coarse, local_level_max_found, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
   initialise_solution(U_, ghost_comms, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
 
@@ -1106,7 +771,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   mg.solve(U_, ghost_comms);
   pdata->timers.get("Multigrid").stop();
   // Update force field in U from potential
-  copy_multigrid_fields<Target::ALL>(level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
+  mesh_utils::copy_fields<Target::ALL>(foreach_cell, U, Uintermediate, pdata->octree_by_level, level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0) printf("Now compute Force\n");
 

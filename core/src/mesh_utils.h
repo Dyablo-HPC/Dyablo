@@ -14,6 +14,11 @@ class ConfigMap;
 
 namespace dyablo {
 
+struct GhostCommPair {
+  GhostCommunicator minimal;
+  GhostCommunicator blockwide;
+};
+
 enum class Target {
   LEAVES,
   INTERMEDIATES,
@@ -306,5 +311,476 @@ private:
   Kokkos::View<uint32_t*> ghosts_intermediate_per_level_count;
 };
 
+namespace mesh_utils
+{
+
+  /**
+ * @brief Propagates and accumulates values up the multigrid tree hierarchy.
+ * 
+ * Starting from a fine cell, this function recursively walks up the multigrid tree 
+ * to its coarser ancestors (up to a specified level), applying a decaying contribution 
+ * to corresponding fields in each parent cell. It uses atomic additions to safely accumulate 
+ * values in parallel computations.
+ * 
+ * This function is typically used during restriction operations.
+ * 
+ * @tparam N The number of fields to process.
+ * 
+ * @param U[in,out] Field accessor used to read and update field values.
+ * @param iCell[in,out] The current cell index (will be updated as it walks up the tree).
+ * @param iter_space[in] The iteration space that defines the shape of the grid.
+ * @param level_stop[in] The target (coarsest) level to stop accumulation.
+ * @param level_start[in] The starting (finest) level to begin accumulation.
+ * @param factor_init[in] Initial contribution values for each field.
+ * @param factor_decay[in] The factor by which contributions decay at each level.
+ * @param iFields[in] Array of field indices corresponding to each value in `factor_init`.
+ */
+  template <size_t N>
+  KOKKOS_INLINE_FUNCTION
+  void accumulate_up_tree(
+      const UserData_fields::FieldAccessor& U,
+      CellIndex& iCell,
+      const Shape_t& iter_space,
+      const level_t level_stop,
+      const level_t level_start,
+      const Kokkos::Array<real_t, N>& factor_init,
+      const real_t factor_decay,
+      const Kokkos::Array<int, N>& iFields)
+  {
+    CellIndex iCell_p;
+    Kokkos::Array<real_t, N> factor = factor_init;
+    for (level_t level_diff(0); level_diff < level_start - level_stop; level_diff++)
+    {
+      iCell_p = iCell.getParent(iter_space);
+      for (size_t i(0ul); i < N; i++)
+      {
+        Kokkos::atomic_add(&U.at(iCell_p, iFields[i]), factor[i]);
+        factor[i] *= factor_decay;
+      }
+      iCell = std::move(iCell_p);
+    }
+  }
+
+  /**
+ * @brief Performs multigrid restriction from finer to coarser grid levels.
+ * 
+ * This method transfers data from finer (child) cells to coarser (parent) cells across
+ * the specified multigrid levels using the restriction operator. It accumulates contributions 
+ * from child cells into their corresponding parent cells. Only non-ghost cells are considered
+ * for restriction.
+ * 
+ * The restriction operation supports applying to leaf, intermediate, or both types of cells, 
+ * determined by the `target` template parameter.
+ * 
+ * @tparam target Specifies the target cell types to apply the restriction to 
+ *         (LEAVES, INTERMEDIATES, or BOTH).
+ * @tparam Integer_t The type used for indexing field components.
+ * @tparam N The number of field components being restricted.
+ * 
+ * @param level_stop The coarsest grid level (restriction target).
+ * @param level_start The finest grid level (restriction source).
+ * @param iFields_children Array of field indices to restrict from (fine level).
+ * @param iFields_parents Array of field indices to restrict to (coarse level).
+ */
+  template< Target target, typename Array, typename Integer_t, size_t N >
+  void restriction_from_children(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level_stop, const level_t level_start, const Kokkos::Array<Integer_t, N>& iFields_children, const Kokkos::Array<Integer_t, N>& iFields_parents) 
+  {
+    if constexpr (target > Target::BOTH)
+      static_assert(target <= Target::BOTH, "Restriction only supports LEAVES, INTERMEDIATES or BOTH targets");
+
+    const auto iter_space = Uintermediate.getShape();
+    constexpr real_t inv_ns = 1./8.; 
+    constexpr bool nonGhosts = false;
+    constexpr bool Leaves = false;
+    constexpr bool Intermediates = true;
+
+    if constexpr (target == Target::LEAVES || target == Target::BOTH)
+    {
+      const auto octs = octree_by_level.get_subview_octs<Target::LEAVES>(level_start);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>( "Restrict", iter_space, octs,
+        KOKKOS_LAMBDA( CellIndex& iCell)
+      {
+        Kokkos::Array<real_t, N> factor_init;
+        for (size_t i(0ul); i < N; i++)
+          factor_init[i] = U.at(iCell, iFields_children[i]) * inv_ns;
+
+        accumulate_up_tree(Uintermediate, iCell, iter_space, level_stop, level_start, factor_init, inv_ns, iFields_parents);
+      }); 
+    }
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+    {
+      const auto octs_intermediate = octree_by_level.get_subview_octs<Target::INTERMEDIATES>(level_start);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Restrict", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA( CellIndex& iCell)
+      {
+        Kokkos::Array<real_t, N> factor_init;
+        for (size_t i(0ul); i < N; i++)
+          factor_init[i] = Uintermediate.at(iCell, iFields_children[i]) * inv_ns;
+
+        accumulate_up_tree(Uintermediate, iCell, iter_space, level_stop, level_start, factor_init, inv_ns, iFields_parents);
+      }); 
+    }
+  }
+
+
+  /**
+   * @brief Copies multiple field components from source to destination across multigrid levels.
+   * 
+   * This method transfers data between specified field components (e.g., solution, residual)
+   * within a range of multigrid levels. Copy operations are selectively applied to different
+   * categories of grid cells (leaves, intermediates, ghosts) based on the `target` template parameter.
+   * 
+   * @tparam target Specifies which cell types (e.g., leaves, intermediates, ghosts) to process.
+   * @tparam T The type used to index field components.
+   * @tparam N The number of field components to copy.
+   * @param level_min The minimum grid level to include.
+   * @param level_max The maximum grid level to include.
+   * @param iFields_src Array of field indices from which to copy.
+   * @param iFields_dst Array of field indices to which to copy.
+   */
+  template <Target target, typename Array, typename T, size_t N>
+  void copy_fields(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level_min, const level_t level_max, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst)
+  {
+    const auto iter_space = Uintermediate.getShape();
+    constexpr bool nonGhosts = false;
+    constexpr bool Ghosts = true;
+    constexpr bool Leaves = false;
+    constexpr bool Intermediates = true;
+
+    if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
+    {
+      const auto octs = octree_by_level.get_subview_octs<Target::LEAVES>(level_min, level_max);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Fill leaves", iter_space, octs,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          U.at(iCell, iFields_dst[i]) = U.at(iCell, iFields_src[i]);
+      });
+    }
+    
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
+    {
+      const auto octs_intermediate = octree_by_level.get_subview_octs<Target::INTERMEDIATES>(level_min, level_max);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Fill intermediates", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          Uintermediate.at(iCell, iFields_dst[i]) = Uintermediate.at(iCell, iFields_src[i]);
+      });
+    }
+
+    if constexpr (target == Target::GHOST_LEAVES || target == Target::BOTH_GHOSTS || target == Target::ALL_LEAVES || target == Target::ALL) 
+    {
+      const auto octs = octree_by_level.get_subview_octs<Target::GHOST_LEAVES>(level_min, level_max);
+      foreach_cell.foreach_cell_in_octants<Ghosts, Leaves>("Fill ghost leaves", iter_space, octs,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          U.at(iCell, iFields_dst[i]) = U.at(iCell, iFields_src[i]);
+      });
+    }
+
+    if constexpr (target == Target::GHOST_INTERMEDIATES || target == Target::BOTH_GHOSTS || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
+    {
+      const auto octs_intermediate = octree_by_level.get_subview_octs<Target::GHOST_INTERMEDIATES>(level_min, level_max);
+      foreach_cell.foreach_cell_in_octants<Ghosts, Intermediates>("Fill ghost intermediates", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          Uintermediate.at(iCell, iFields_dst[i]) = Uintermediate.at(iCell, iFields_src[i]);
+      });
+    }
+
+  };
+
+
+  /**
+   * @brief Fill specified multigrid fields with given values over a range of grid levels.
+   * 
+   * This templated function sets the values of selected fields on either leaf cells,
+   * intermediate cells, or their ghost counterparts, within a specified level range.
+   * 
+   * The function supports multiple target cell sets defined by the `target` template parameter:
+   * - LEAVES: Regular leaf cells
+   * - INTERMEDIATES: Intermediate cells
+   * - GHOST_LEAVES: Ghost cells associated with leaves
+   * - GHOST_INTERMEDIATES: Ghost cells associated with intermediates
+   * - BOTH and BOTH_GHOSTS: Combinations of the above
+   * - ALL, ALL_LEAVES, ALL_INTERMEDIATES: Convenience aliases to cover multiple categories
+   * 
+   * For each targeted cell set and level range, the corresponding fields indexed by `iFields`
+   * are set to the corresponding values from `values`.
+   * 
+   * @tparam target       The target cell type(s) to fill (e.g., LEAVES, INTERMEDIATES, BOTH, etc.)
+   * @tparam Integer_t    Integer type for field indices
+   * @tparam Real_t       Numeric type for field values
+   * @tparam N            Number of fields to fill
+   * 
+   * @param[in] min_level Minimum grid level to fill (inclusive)
+   * @param[in] max_level Maximum grid level to fill (inclusive)
+   * @param[in] iFields   Array of field indices specifying which fields to fill
+   * @param[in] values    Array of values corresponding to each field index
+   * 
+   * @note This function modifies the internal data arrays `pdata->U` and `pdata->Uintermediate` 
+   *       directly by writing the specified values.
+   */
+  template <Target target, typename Array, typename Integer_t, typename Real_t, size_t N>
+  void fill_fields(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values)
+  {
+    const auto iter_space = Uintermediate.getShape();
+    const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
+    constexpr bool nonGhosts = false;
+    constexpr bool Ghosts = true;
+    constexpr bool Leaves = false;
+    constexpr bool Intermediates = true;
+
+    if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
+    {
+      const auto octs = octree_by_level.get_subview_octs<Target::LEAVES>(min_level, max_level);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Fill leaves", iter_space, octs,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          U.at(iCell, iFields[i]) = values[i];
+      });
+    }
+    
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
+    {
+      const auto octs_intermediate = octree_by_level.get_subview_octs<Target::INTERMEDIATES>(min_level, max_level);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Fill intermediates", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          Uintermediate.at(iCell, iFields[i]) = values[i];
+      });
+    }
+
+    if constexpr (target == Target::GHOST_LEAVES || target == Target::BOTH_GHOSTS || target == Target::ALL_LEAVES || target == Target::ALL) 
+    {
+      const auto octs = octree_by_level.get_subview_octs<Target::GHOST_LEAVES>(min_level, max_level);
+      foreach_cell.foreach_cell_in_octants<Ghosts, Leaves>("Fill ghost leaves", iter_space, octs,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          U.at(iCell, iFields[i]) = values[i];
+      });
+    }
+
+    if constexpr (target == Target::GHOST_INTERMEDIATES || target == Target::BOTH_GHOSTS || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
+    {
+      const auto octs_intermediate = octree_by_level.get_subview_octs<Target::GHOST_INTERMEDIATES>(min_level, max_level);
+      foreach_cell.foreach_cell_in_octants<Ghosts, Intermediates>("Fill ghost intermediates", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA(const CellIndex & iCell)
+      {
+        for (size_t i(0ul); i < N; i++)
+          Uintermediate.at(iCell, iFields[i]) = values[i];
+      });
+    }
+  }
+
+  /**
+ * @brief Retrieve the solution value from a neighboring cell.
+ * 
+ * This function returns the solution value of a neighboring cell 
+ * for a given intermediate cell. It first attempts to access the neighbor 
+ * using intermediate data. If the neighbor lies on a different level, 
+ * it retrieves the solution from the main data array instead.
+ * 
+ * @tparam Array_t Type of the data arrays.
+ * 
+ * @param U[in] Main data array containing solution values.
+ * @param Uintermediate[in] Intermediate data array containing solution values for finer resolutions.
+ * @param iCell[in] Index of the current cell for which the neighbor is being queried.
+ * @param iter_space[in] The spatial domain describing the valid index region.
+ * @param offset[in] Offset used to determine the relative position of the neighbor.
+ * 
+ * @return The solution value at the neighboring cell.
+ */
+  template< typename Array_t, typename Integer_t >
+  KOKKOS_INLINE_FUNCTION
+  real_t get_neighbor_value(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const CellIndex::offset_t offset, const Integer_t Ifield)
+  {
+    const CellIndex iCell_n = iCell.getNeighbor_ghost_at_level(level, offset, iter_space);
+    return iCell_n.iOct.isIntermediate ? Uintermediate.at( iCell_n, Ifield ) : U.at( iCell_n, Ifield ); 
+  }
+
+  /**
+   * @brief Perform first-order prolongation (interpolation) from parent cells.
+   * 
+   * @tparam target Specifies whether to apply the prolongation to LEAVES, INTERMEDIATES, BOTH, or ALL relevant cell types.
+   * 
+   * @param level The level from which the child (fine) cells will receive interpolated data from their parent (coarser) cells.
+   */
+  template< typename Array_t, typename Integer_t >
+  KOKKOS_INLINE_FUNCTION
+  real_t prolongation_from_children_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const Integer_t Ifield) 
+  {
+    constexpr real_t f0(27.0 / 64.0);
+    constexpr real_t f1(9.0 / 64.0);
+    constexpr real_t f2(3.0 / 64.0);
+    constexpr real_t f3(1.0 / 64.0);
+
+    const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
+    const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
+    const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
+    const level_t level_p = level - 1;
+    // Get coarse cell values to interpolate from
+    CellIndex iCell_p = iCell.getParent(iter_space);
+    iCell_p.status = CellIndex::LOCAL_TO_BLOCK;
+    const real_t tmp000 = Uintermediate.at( iCell_p, Isolution );
+    const real_t tmp001 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {0, 0, shift_z}, Ifield);
+    const real_t tmp010 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {0, shift_y, 0}, Ifield);
+    const real_t tmp100 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {shift_x, 0, 0}, Ifield);
+    const real_t tmp011 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {0, shift_y, shift_z}, Ifield);
+    const real_t tmp101 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {shift_x, 0, shift_z}, Ifield);
+    const real_t tmp110 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {shift_x, shift_y, 0}, Ifield);
+    const real_t tmp111 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {shift_x, shift_y, shift_z}, Ifield);
+    // Interpolate
+    const real_t result =  f0*tmp000
+        + f1 * (tmp001 + tmp010 + tmp100)
+        + f2 * (tmp011 + tmp101 + tmp110)
+        + f3 * tmp111;
+    return result;
+  }
+
+  /**
+   * @brief Perform first-order prolongation (interpolation) from parent cells.
+   * 
+   * @tparam target Specifies whether to apply the prolongation to LEAVES, INTERMEDIATES, BOTH, or ALL relevant cell types.
+   * 
+   * @param level The level from which the child (fine) cells will receive interpolated data from their parent (coarser) cells.
+   */
+  template <Target target, typename Array, typename Integer_t>
+  void prolongation_from_children(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level, const Integer_t Ifield) 
+  {
+    const auto iter_space = Uintermediate.getShape();
+    constexpr bool nonGhosts = false;
+    constexpr bool Leaves = false;
+    constexpr bool Intermediates = true;
+
+    if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
+    {
+      const auto octs = octree_by_level.template get_subview_octs<Target::LEAVES>(level);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>( "Prolongation", iter_space, octs,
+        KOKKOS_LAMBDA( const CellIndex& iCell)
+      {
+        const real_t result = prolongation_from_children_kernel(U, Uintermediate, level, iCell, iter_space, Ifield);
+        U.at(iCell, Ifield) += result;
+      }); 
+    }
+
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
+    {
+      const auto octs_intermediate = octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
+      foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Prolongation", iter_space, octs_intermediate,
+        KOKKOS_LAMBDA( const CellIndex& iCell)
+      {
+        const real_t result = prolongation_from_children_kernel(U, Uintermediate, level, iCell, iter_space, Ifield);
+        Uintermediate.at(iCell, Ifield) += result;
+      }); 
+    }
+  }
+
+  template <Target target, class GhostComm >
+  void exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
+  {
+    std::vector<UserData::FieldAccessor::FieldInfo> field_info;
+    for(uint8_t i(0); i < exchange_vars.size(); i++)
+      field_info.push_back( {exchange_vars[i],i} );
+
+    if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+    {
+      auto Uexchange = U_.getAccessor(field_info);
+      ghost_comm.exchange_ghosts_at_level( U_.getAccessor(field_info), level );
+    }
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+    {
+      auto Uexchange = U_.getAccessor_intermediate(field_info);
+      ghost_comm.exchange_intermediate_ghosts_at_level( Uexchange, level );
+    }
+  };
+
+  template <Target target, class GhostComm >
+  void reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
+  {
+    std::vector<UserData::FieldAccessor::FieldInfo> field_info;
+    for(uint8_t i(0); i < exchange_vars.size(); i++)
+      field_info.push_back( {exchange_vars[i],i} );
+    
+    if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+    {
+      auto Uexchange = U_.getAccessor(field_info);
+      ghost_comm.reduce_ghosts_at_level( Uexchange, level );
+    
+    }
+    if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+    {
+      auto Uexchange = U_.getAccessor_intermediate(field_info);
+      ghost_comm.reduce_intermediate_ghosts_at_level( Uexchange, level );
+    }
+  };
+  
+  inline GhostCommPair make_ghost_comms(ForeachCell& foreach_cell, const Shape_t& iter_space, const level_t global_level_max_found)
+  {
+    const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+    const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+
+    GhostCommunicator ghost_comm_minimal(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+    GhostCommunicator ghost_comm_blockwide(ghost_comm_minimal);
+
+    DYABLO_ASSERT_KOKKOS_DEBUG(
+        iter_space.bx == iter_space.by &&
+        iter_space.bx == iter_space.bz &&
+        iter_space.bx % 2u == 0u,
+        "Wrong block shape"
+    );
+    // FIXME: Right now, provides partial comms for minimal leaves, and minimal/blockwide for intermediates 
+    ghost_comm_minimal.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, 1, mpi_comm);
+    ghost_comm_blockwide.init_intermediates(foreach_cell.get_amr_mesh(), iter_space, iter_space.bx, mpi_comm);
+
+    ghost_comm_minimal.sort_ghosts_by_levels(lmesh, global_level_max_found);
+    ghost_comm_blockwide.sort_ghosts_by_levels(lmesh, global_level_max_found);
+
+    ghost_comm_minimal.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+    ghost_comm_blockwide.sort_intermediate_ghosts_by_levels(lmesh, global_level_max_found);
+
+    return {std::move(ghost_comm_minimal), std::move(ghost_comm_blockwide)};
+  }
+
+  /**
+   * @brief Find max level in octree.
+   * 
+  */
+  struct maxLevels {
+    level_t local;
+    level_t global;
+  };
+  inline maxLevels find_max_levels(ForeachCell& foreach_cell)
+  {
+    const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+    // Get min/max levels
+    Kokkos::MinMax<uint32_t>::value_type minmax_result;
+    {
+      const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+      // Min/max AMR level
+      const size_t numOctants = lmesh.getNumOctants();
+      Kokkos::parallel_reduce ( " Get min/max level in AMR " , Kokkos::RangePolicy<>(0, numOctants) ,
+        KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<uint32_t>::value_type& minmax_result_tmp ) 
+      {
+        const level_t level_tmp = lmesh.getLevel({iOct, false});
+        if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
+        if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
+      }, Kokkos::MinMax<uint32_t>(minmax_result));
+      DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= lmesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
+      DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == lmesh.get_level_min(), "Min level found in AMR different from coarse level" );
+    }
+
+    const level_t local_level_max_found = minmax_result.max_val;
+    level_t global_level_max_found;
+    mpi_comm.MPI_Allreduce( &local_level_max_found, &global_level_max_found, 1, MpiComm::MPI_Op_t::MAX );
+    return {local_level_max_found, global_level_max_found};
+  }
+}
 
 } //namespace dyablo 
