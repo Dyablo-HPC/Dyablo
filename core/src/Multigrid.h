@@ -8,7 +8,7 @@
 #include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator.h"
 #include "Multigrid_types.h"
-
+#include "mesh_utils.h"
 
 class Timers;
 class ConfigMap;
@@ -423,14 +423,14 @@ real_t Multigrid<Theory_impl>::residual_norm(const level_t level)
   constexpr bool Leaves = false;
   constexpr bool Intermediates = true;
 
-  const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+  const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
   foreach_cell.reduce_cell_in_octants<nonGhosts, Leaves>("Compute residual norm", iter_space, octs,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_residual_sqr)
   {
     const real_t residual_tmp = U.at(iCell, Iresidual);
     update_residual_sqr += residual_tmp * residual_tmp;
   }, Kokkos::Sum<real_t>(residual_sqr_leaves));
-  const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+  const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
   foreach_cell.reduce_cell_in_octants<nonGhosts, Intermediates>("Compute residual norm", iter_space, octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_residual_sqr)
   {
@@ -465,7 +465,7 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level)
   real_t truncation_sqr(0.);
   constexpr bool nonGhosts = false;
   constexpr bool Intermediates = true;
-  const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+  const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
   foreach_cell.reduce_cell_in_octants<nonGhosts, Intermediates>("Compute residual norm", Uintermediate.getShape(), octs_intermediate,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_residual_sqr)
   {
@@ -501,7 +501,7 @@ bool Multigrid<Theory_impl>::check_parents()
 
   for (level_t ilevel(1); ilevel <= level_max; ilevel++)
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(ilevel);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(ilevel);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Set solution to zero", iter_space, octs,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -511,7 +511,7 @@ bool Multigrid<Theory_impl>::check_parents()
       [[maybe_unused]] const bool cond = ( (lc[IX] >> 1u) == lcp[IX] && (lc[IY] >> 1u) == lcp[IY] && (lc[IZ] >> 1u) == lcp[IZ] );
       DYABLO_ASSERT_KOKKOS_DEBUG( cond, "Inconsistency in Child/Parent logical coords" );
     });
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(ilevel);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(ilevel);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Set solution to zero", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -646,7 +646,7 @@ void Multigrid<Theory_impl>::prolongation_from_children(const level_t level)
 
   if constexpr (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL) 
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>( "Prolongation", iter_space, octs,
       KOKKOS_LAMBDA( const CellIndex& iCell)
     {
@@ -657,7 +657,7 @@ void Multigrid<Theory_impl>::prolongation_from_children(const level_t level)
 
   if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL) 
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Prolongation", iter_space, octs_intermediate,
       KOKKOS_LAMBDA( const CellIndex& iCell)
     {
@@ -714,14 +714,14 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
   }
 
   // Compute mask on leaves
-  const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level_max);
+  const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level_max);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>( "Mask on domain", iter_space, octs,
     KOKKOS_LAMBDA( CellIndex& iCell)
   {
     Theory_impl::accumulate_up_tree(Uintermediate, iCell, iter_space, level_min_mpi - 1, level_max, kokkos_array<real_t>(2.0 * inv_ns), inv_ns, kokkos_array<int>(Imask));
   });
   // Compute mask on intermediate cells
-  const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level_max);
+  const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level_max);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Mask on domain", iter_space, octs_intermediate,
     KOKKOS_LAMBDA( CellIndex& iCell)
   {
@@ -734,7 +734,7 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
     reduce_nonMPI_levels(first_mpi_multigrid_level - 1, kokkos_array<int>(Imask));
     if (level_min + 1 < first_mpi_multigrid_level)
     {
-      const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(first_mpi_multigrid_level - 1);
+      const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(first_mpi_multigrid_level - 1);
       foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>( "Mask on domain", iter_space, octs_intermediate,
         KOKKOS_LAMBDA( CellIndex& iCell)
       {
@@ -765,7 +765,7 @@ void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level)
   constexpr bool nonGhosts = false;
   constexpr bool Leaves = false;
 
-  const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+  const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
   foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Gravity_mg::compute_coarse_fine_transition", iter_space, octs,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
@@ -902,7 +902,7 @@ void Multigrid<Theory_impl>::residual(const level_t level)
 
   if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR_FINEST)
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Residual", iter_space, octs,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -913,7 +913,7 @@ void Multigrid<Theory_impl>::residual(const level_t level)
 
   if constexpr (kernel_mode == KernelMode::INTERMEDIATE_CORRECTION)
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Residual", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -925,7 +925,7 @@ void Multigrid<Theory_impl>::residual(const level_t level)
   }
   else
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Residual", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -975,7 +975,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level)
 
   if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR_FINEST)
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Leaves>("Operator", iter_space, octs,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -986,7 +986,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level)
 
   if constexpr (kernel_mode == KernelMode::INTERMEDIATE_CORRECTION)
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Operator", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -998,7 +998,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level)
   }
   else 
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_cell_in_octants<nonGhosts, Intermediates>("Operator", iter_space, octs_intermediate,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1075,13 +1075,13 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level)
 
   if constexpr (KernelMode::UNIFORM == kernel_mode)
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
     foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Leaves>("Gauss-Seidel", iter_space, octs, 
       KOKKOS_LAMBDA(const CellIndex& iCell)
     {
       relax_kernel<KernelMode::UNIFORM>(U, Uintermediate, level, iCell, size, boundarycondition);
     });
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, 
       KOKKOS_LAMBDA(const CellIndex& iCell) 
     {
@@ -1090,13 +1090,13 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level)
   }
   else if constexpr (KernelMode::AMR_FINEST == kernel_mode)
   {
-    const auto octs = m_theory.template get_subview_octs<Target::LEAVES>(level);
+    const auto octs = pdata->octree_by_level.template get_subview_octs<Target::LEAVES>(level);
     foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Leaves>("Gauss-Seidel", iter_space, octs, 
       KOKKOS_LAMBDA(const CellIndex& iCell) 
     {
       relax_kernel<KernelMode::AMR_FINEST>(U, Uintermediate, level, iCell, size, boundarycondition);
     });
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, 
       KOKKOS_LAMBDA(const CellIndex& iCell) 
     {
@@ -1105,7 +1105,7 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level)
   }
   else if constexpr (KernelMode::INTERMEDIATE_CORRECTION == kernel_mode)
   {
-    const auto octs_intermediate = m_theory.template get_subview_octs<Target::INTERMEDIATES>(level);
+    const auto octs_intermediate = pdata->octree_by_level.template get_subview_octs<Target::INTERMEDIATES>(level);
     foreach_cell.foreach_gauss_seidel_cell_in_octants<is_red, nonGhosts, Intermediates>("Gauss-Seidel", iter_space, octs_intermediate, 
       KOKKOS_LAMBDA(const CellIndex& iCell) 
     {

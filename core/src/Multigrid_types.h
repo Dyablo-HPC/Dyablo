@@ -2,18 +2,6 @@
 
 namespace dyablo {
 
-enum class Target {
-    LEAVES,
-    INTERMEDIATES,
-    BOTH,
-    GHOST_LEAVES,
-    GHOST_INTERMEDIATES,
-    BOTH_GHOSTS,
-    ALL_LEAVES,
-    ALL_INTERMEDIATES,
-    ALL,
-};
-
 enum KernelMode {
   UNIFORM,
   AMR_FINEST,

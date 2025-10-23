@@ -8,7 +8,7 @@
 #include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator.h"
 #include "Multigrid.h"
-
+#include "mesh_utils.h"
 
 
 class Timers;
@@ -37,13 +37,6 @@ public:
   void find_max_level();
   // MPI
   GhostCommPair make_ghost_comms();
-  
-  // Octants per level
-  void rearrange_octants_per_level( const LightOctree& lmesh );
-  void count_octants_per_level(const LightOctree& lmesh);
-  void sort_octants_per_level(const LightOctree& lmesh);
-  template <Target target> const Kokkos::View<uint32_t*> get_subview_octs(const level_t level) const;
-  template <Target target> const Kokkos::View<uint32_t*> get_subview_octs(const level_t level_min, const level_t level_max) const;
 
   // Mesh
   void create_intermediates( AMRmesh& amr_mesh );
