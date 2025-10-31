@@ -1,6 +1,7 @@
 #include "InitialConditions_base.h"
 #include "utils/io/FortranBinaryReader.h"
 #include "utils/units/Units.h"
+#include "ionization/Ionization_utils.h"
 
 namespace dyablo {
 
@@ -22,10 +23,13 @@ public:
         Timers& timers )
   : 
     foreach_cell(foreach_cell),
+    n_tiles(configMap.getValue<real_t>("cosmology", "n_tiles", 1)),
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.4)),
     smallr(configMap.getValue<real_t>("hydro", "smallr", 1e-10)),
     smallc(configMap.getValue<real_t>("hydro", "smallc", 1e-10)),
-    smallp(configMap.getValue<real_t>("hydro", "smallp", 1e-10))
+    smallp(configMap.getValue<real_t>("hydro", "smallp", 1e-10)),
+    c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
+    xe_start(configMap.getValue<real_t>("rad", "xe_start", 1.2e-3))
   {
     {
       const AMRmesh& pmesh = foreach_cell.get_amr_mesh();
@@ -62,12 +66,12 @@ public:
     auto code_time = Units::code_units().getUnit(Units::s());
     auto code_length = Units::code_units().getUnit(Units::m());
 
-    DYABLO_ASSERT_HOST_RELEASE( 0 == header.nx%foreach_cell.blockSize()[IX], "Block size (x) is not compatible with grafic file" );
-    DYABLO_ASSERT_HOST_RELEASE( 0 == header.ny%foreach_cell.blockSize()[IY], "Block size (y) is not compatible with grafic file" );
-    DYABLO_ASSERT_HOST_RELEASE( 0 == header.nz%foreach_cell.blockSize()[IZ], "Block size (z) is not compatible with grafic file" );
-    set_or_check( "amr", "coarse_oct_resolution_x", header.nx/foreach_cell.blockSize()[IX] );
-    set_or_check( "amr", "coarse_oct_resolution_y", header.ny/foreach_cell.blockSize()[IY] );
-    set_or_check( "amr", "coarse_oct_resolution_z", header.nz/foreach_cell.blockSize()[IZ] );
+    DYABLO_ASSERT_HOST_RELEASE( 0 == (n_tiles*header.nx)%foreach_cell.blockSize()[IX], "Block size (x) is not compatible with grafic file" );
+    DYABLO_ASSERT_HOST_RELEASE( 0 == (n_tiles*header.ny)%foreach_cell.blockSize()[IY], "Block size (y) is not compatible with grafic file" );
+    DYABLO_ASSERT_HOST_RELEASE( 0 == (n_tiles*header.nz)%foreach_cell.blockSize()[IZ], "Block size (z) is not compatible with grafic file" );
+    set_or_check( "amr", "coarse_oct_resolution_x", n_tiles*header.nx/foreach_cell.blockSize()[IX] );
+    set_or_check( "amr", "coarse_oct_resolution_y", n_tiles*header.ny/foreach_cell.blockSize()[IY] );
+    set_or_check( "amr", "coarse_oct_resolution_z", n_tiles*header.nz/foreach_cell.blockSize()[IZ] );
     this->xmin = header.xo * Units::Mpc().convert_to( code_length );
     set_or_check( "mesh", "xmin", this->xmin );
     this->ymin = header.yo * Units::Mpc().convert_to( code_length );
@@ -84,7 +88,9 @@ public:
 
     auto H0_u = header.H0 * Units::km() / Units::s() / Units::Mpc(); // Hubble constant from grafic
     this->H0 = H0_u.convert_to( 1/code_time );
+    set_or_check( "cosmology", "H0", this->H0 );
 
+    /*
     {
       using Inv_Time = decltype( 1/Units::s() );
       real_t H0_ini = configMap.getValue_in_code_unit<Inv_Time>("cosmology", "H0");
@@ -94,14 +100,15 @@ public:
           << "grafic file : `" << this->H0 << "`"
            );
     }
+    */
 
     real_t dx = (header.dx * Units::Mpc()).convert_to(code_length);
     set_or_check( "cosmology", "dx", dx );
-    this->xmax = xmin + header.nx * dx;
+    this->xmax = xmin + n_tiles*header.nx * dx;
     set_or_check( "mesh", "xmax", xmax  );
-    this->ymax = ymin + header.ny * dx;
+    this->ymax = ymin + n_tiles*header.ny * dx;
     set_or_check( "mesh", "ymax", ymax  );
-    this->zmax = zmin + header.nz * dx;
+    this->zmax = zmin + n_tiles*header.nz * dx;
     set_or_check( "mesh", "zmax", zmax  );
 
     real_t four_pi_G = configMap.getValue<real_t>("gravity", "4_Pi_G", 4 * M_PI * Units::constant_to_code_units(Units::NEWTON_G()));
@@ -118,6 +125,8 @@ public:
       set_or_check("amr", "mass_coarsen", mass0*mass_coarsen_factor);
       set_or_check("amr", "mass_refine", mass0*mass_refine_factor);
     }
+
+    set_or_check( "cosmology", "ctilde", c_rad * astart);
 
     real_t cosmo_z = 1. / astart - 1.;
     auto temp_u = 317.5 * Units::Kelvin() * (cosmo_z * cosmo_z) / (151.0 * 151.0);
@@ -182,24 +191,32 @@ public:
         uint32_t iy = (c[IY] - ymin) / s[IY];
         uint32_t iz = (c[IZ] - zmin) / s[IZ];
 
-        U_field.at( iCell, Ifield ) = grafic_field_device(ix,iy,iz);
+        U_field.at( iCell, Ifield ) = grafic_field_device(ix % nx, iy % ny, iz % nz);
       });
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "rho_HII", "src"});
     fill_field( "ic_deltab", "rho" );
     fill_field( "ic_velbx", "rho_vx" );
     fill_field( "ic_velby", "rho_vy" );
     fill_field( "ic_velbz", "rho_vz" );
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, Irho_HII, Isrc};
+
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
         {"e_tot", IE},
         {"rho_vx", IU},
         {"rho_vy", IV},
-        {"rho_vz", IW}
+        {"rho_vz", IW},
+        {"e_rad",  IDR},
+        {"fx_rad", IUR},
+        {"fy_rad", IVR},
+        {"fz_rad", IWR},
+        {"rho_HII", Irho_HII},
+        {"src", Isrc},
+
     });
 
     // Parameters
@@ -208,6 +225,7 @@ public:
     real_t astart = this->astart;
     real_t smallp = this->smallp;
     real_t rhoc = this->rhoc;
+    real_t xe_start = this->xe_start;
     real_t temp = this->temp;
 
     auto grafic_vel = Units::km() / Units::s();
@@ -236,7 +254,9 @@ public:
       real_t rho_w = rho * w;
 
       auto cosmo_rhob = rho_tot * omegab / (astart * astart * astart) * code_density;
-      auto cosmo_pressure_u = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - Units::YHE()) / Units::PROTON_MASS() * (1. + Units::yHE())) * Units::KBOLTZ() * (temp * Units::Kelvin());
+      //auto cosmo_pressure_u = (gamma0 - 1.0) * 1.5 * (cosmo_rhob * (1. - Units::YHE()) / Units::PROTON_MASS() * (1. + Units::yHE())) * Units::KBOLTZ() * (temp * Units::Kelvin());
+      auto cosmo_pressure_u = (gamma0 - 1.0) * 1.5 * (cosmo_rhob / Units::PROTON_MASS()) * Units::KBOLTZ() * (temp * Units::Kelvin());
+
       real_t cosmo_pressure = cosmo_pressure_u.convert_to( code_pressure );
       real_t p = fmax( cosmo_pressure * (astart * astart * astart * astart * astart), smallp );
       real_t e_tot = rho*u2/2.0 + p/(gamma0-1.0);
@@ -247,6 +267,14 @@ public:
       Uinout.at( iCell, IU ) = rho_u;
       Uinout.at( iCell, IV ) = rho_v;
       Uinout.at( iCell, IW ) = rho_w;
+
+      // Rad
+      Uinout.at( iCell, IDR ) = 1e-50;
+      Uinout.at( iCell, IUR ) = 0.0;
+      Uinout.at( iCell, IVR ) = 0.0;
+      Uinout.at( iCell, IWR ) = 0.0;
+      Uinout.at( iCell, Irho_HII ) = xe_start * rho;
+      Uinout.at( iCell, Isrc ) = 0.0;
     });
 
   }
@@ -285,12 +313,14 @@ private:
   real_t astart, omegam;
   real_t H0;
   real_t rhoc;
-  
+  int32_t n_tiles;
+
   // Hydro params
   real_t gamma0;
   real_t smallr,smallc,smallp;
-
   real_t temp;
+  real_t c_rad;
+  real_t xe_start;
 };
 
 } //namespace dyablo
