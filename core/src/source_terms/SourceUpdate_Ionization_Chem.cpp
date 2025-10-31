@@ -1,0 +1,260 @@
+#include "SourceUpdate_base.h"
+#include "ionization/Ionization_utils.h"
+
+namespace dyablo{
+
+namespace{
+  enum VarIndex_Chem{ Irho, Ie_tot, Irho_vx, Irho_vy, Irho_vz, Ie_rad, Ifx_rad, Ify_rad, Ifz_rad, Irho_HII, Isrc };
+}
+
+
+/**
+ * @brief Ionization 'Chem' source term
+ */
+class SourceUpdate_Ionization_Chem : public SourceUpdate
+{
+private:
+  ForeachCell& foreach_cell;
+  Timers& timers;
+
+  real_t gamma0;
+  real_t subcycling_frac_change;
+  real_t ndot;
+  real_t sigma_n_c;
+  real_t sigma_e_c;
+  real_t typical_energy;
+  real_t small_erad;
+  real_t c_rad;
+  real_t temperature_bb;
+
+  using Volume_over_time = decltype( Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
+  using Joule_Volume_over_time = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
+  using PhotonRate = decltype( Units::mol()/Units::s()/Units::kg());
+  using PhotonDensity = decltype(Units::mol()/Units::m3());
+  using AtomDensity = PhotonDensity;
+  using EnergyUnit = Units::Energy;
+
+public:
+  SourceUpdate_Ionization_Chem(
+        ConfigMap& configMap,
+        ForeachCell& foreach_cell,
+        Timers& timers )
+  : foreach_cell(foreach_cell),
+    timers(timers),
+
+    gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
+    subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
+    ndot(configMap.getValue_in_code_unit<PhotonRate>("rad", "ndot", 1e56)),  // photons/s/kg
+    small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
+    c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
+    temperature_bb(configMap.getValue_in_code_unit<Units::Temperature>("rad", "temp_black_body", 1e5))
+  {
+    // Compute sigma_n, sigma_e and typical energy in code units
+    auto s = computeSigma(this->temperature_bb);
+    this->sigma_n_c = (s.sn * Units::m2()).convert_to(Units::code_units().getUnit<Units::Area>()) * this->c_rad;
+    this->sigma_e_c = (s.se * Units::m2()).convert_to(Units::code_units().getUnit<Units::Area>()) * this->c_rad;
+    this->typical_energy = (s.etyp * Units::eV()).convert_to(Units::code_units().getUnit<Units::Energy>());
+  }
+
+  void update( UserData &U, ScalarSimulationData& scalar_data)
+  {
+    ForeachCell& foreach_cell = this->foreach_cell;
+
+    timers.get("SourceUpdate_Ionization_Chem").start();
+
+    UserData::FieldAccessor Uout = U.getAccessor( 
+      {
+        {"rho_next",    Irho    }, 
+        {"e_tot_next",  Ie_tot  }, 
+        {"rho_vx_next", Irho_vx },
+        {"rho_vy_next", Irho_vy },
+        {"rho_vz_next", Irho_vz }, 
+        {"e_rad_next",  Ie_rad  }, 
+        {"fx_rad_next", Ifx_rad },
+        {"fy_rad_next", Ify_rad },
+        {"fz_rad_next", Ifz_rad }, 
+        {"rho_HII",     Irho_HII},
+        {"src", Isrc},
+      });
+
+    real_t dt = scalar_data.get<real_t>("dt");
+    real_t aexp = scalar_data.get<real_t>("aexp");
+
+    real_t sigma_n_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_n_c, aexp);  // Area * velocity = volume/time
+    real_t sigma_e_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_e_c, aexp);  // Area * velocity = volume/time
+    real_t typical_energy = Units::physical_to_supercomoving<Units::Energy>(this->typical_energy, aexp);
+
+    real_t ctilde = Units::physical_to_supercomoving<Units::Velocity>(this->c_rad, aexp);
+    real_t small_erad = this->small_erad;
+
+    real_t gamma0 = this->gamma0;
+    real_t subcycling_frac_change = this->subcycling_frac_change;;
+    real_t ndot = this->ndot;
+
+    real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
+    real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
+
+    auto code_mass = Units::code_units().getUnit(Units::kg());
+    auto code_length = Units::code_units().getUnit<Units::Length>();
+    auto N_unit = Units::atom() / (code_length*code_length*code_length); 
+    auto code_density = Units::code_units().getUnit<Units::Density>();
+    auto code_atom_density = Units::code_units().getUnit<AtomDensity>();
+    auto code_temperature = Units::code_units().getUnit<Units::Temperature>();
+    Volume_over_time code_volume_over_time = Units::code_units().getUnit<Volume_over_time>();
+    Joule_Volume_over_time code_joule_volume_over_time = Units::code_units().getUnit<Joule_Volume_over_time>();
+    EnergyUnit code_energy = Units::code_units().getUnit<Units::Energy>();
+
+    ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
+
+    foreach_cell.foreach_cell( "SourceUpdate_Ionization_Chem", Uout.getShape(), 
+      KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell_Uout) 
+    {
+      [[maybe_unused]] auto size = cells.getCellSize(iCell_Uout);
+      DYABLO_ASSERT_KOKKOS_DEBUG( size[IX] == size[IY] && size[IX] == size[IZ], "Only square cells supported" );
+      real_t V = size[IX]*size[IY]*size[IZ];
+
+      // Local Gaz density
+      real_t rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho);
+
+      // Local atom number density
+      auto nH_u = rho*code_density / Units::PROTON_MASS() * Units::atom();
+      real_t nH = nH_u.convert_to( N_unit );  // atom / length^3
+
+      // Local photon number density
+      real_t N = (Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) * code_atom_density).convert_to(N_unit);
+      real_t N_new = N;
+
+      // Local Flux
+      real_t FX_old = Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad);
+      real_t FY_old = Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad);
+      real_t FZ_old = Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad);
+      real_t FX_new = FX_old;
+      real_t FY_new = FY_old;
+      real_t FZ_new = FZ_old;
+
+      // Local ionisation fraction
+      real_t x_old = Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII)/Uout.at(iCell_Uout, VarIndex_Chem::Irho);
+      real_t xnew = x_old;
+
+      // Derive pressure
+      real_t e_tot = Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot);
+      real_t rho_u = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vx);
+      real_t rho_v = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vy);
+      real_t rho_w = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vz);
+      real_t e_cin = 0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho;
+      real_t pressure = (e_tot - e_cin)*(gamma0-1.0);
+
+      real_t e_tot_new = e_tot;
+
+      // Derive temperature
+      real_t temp_old = pressure /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
+      real_t temp_new = temp_old;
+
+      // Local timeStep
+      real_t dt_local = dt;
+      real_t time_sum = 0;
+      int nb_iter = 0;
+
+      // local source (mass density of stars already in code units)
+      real_t stell_mass = Uout.at(iCell_Uout, VarIndex_Chem::Isrc)/Units::Msun().convert_to(code_mass); // in kg
+
+      // Sub-cycling. We stop when we reach the expected time step
+      while( time_sum<dt && nb_iter <1000){
+
+        // Increase the photons number density due to sources
+        N = N + (dt_local * ndot * stell_mass * code_atom_density).convert_to(N_unit);
+        //N = N + (dt_local*ndot/V * code_atom_density).convert_to(N_unit);  // stromgren
+
+        //if(stell_mass>0)
+        //printf("N source add : %e %e %e %e %e %e\n", N, ndot, stell_mass, dt_local, dt_local * ndot * stell_mass, (dt_local * ndot * stell_mass * code_atom_density).convert_to(N_unit));
+
+        temp_old = (temp_old * code_temperature).convert_to(Units::K());
+        real_t beta   = get_beta_cu_comoving(temp_old, code_volume_over_time, aexp);
+        real_t alpha  = get_alpha_a_cu_comoving(temp_old, code_volume_over_time, aexp);
+        real_t alphab = get_alpha_b_cu_comoving(temp_old, code_volume_over_time, aexp);
+
+        // Compute new ionisation fraction
+        xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N, dt_local);
+
+        // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
+        //N_new = N + beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
+        N_new = (N + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
+     
+        // Avoid negative values
+        if(N_new<0) N_new = small_erad;
+
+        // Update fluxes
+        real_t fact = 1.0 + sigma_n_c*nH*dt_local*(1-xnew); //fact is dimensionless
+        FX_new = FX_old/fact;
+        FY_new = FY_old/fact;
+        FZ_new = FZ_old/fact;
+
+        real_t F = sqrt(FX_new*FX_new + FY_new*FY_new + FZ_new*FZ_new);
+        real_t Fred = F/(ctilde*N_new);
+
+        if(Fred > 1.0){
+          FX_new = FX_new/F*ctilde*N_new;
+          FY_new = FY_new/F*ctilde*N_new;
+          FZ_new = FZ_new/F*ctilde*N_new;
+        }
+
+        // Compute cooling/heating effects and derive new temperature
+        const real_t c_rate = cooling_rate_density_cu_comoving(temp_old, nH, xnew, code_joule_volume_over_time, aexp);
+        const real_t h_rate = heating_rate_cu_comoving(nH, xnew, N, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
+
+        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu);
+        temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
+
+        // printf("temp : %f %f %f %f %f\n", temp_old, temp_new, xnew, h_rate, c_rate);
+        
+        // Check if the temperature varies more than x%
+        real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old);
+
+      if(temp_variation >= subcycling_frac_change){
+          dt_local /= 2;
+        }
+        else{
+          temp_old = temp_new;
+          x_old = xnew;
+          N = N_new;
+          FX_old = FX_new;
+          FY_old = FY_new;
+          FZ_old = FZ_new;
+          
+          time_sum += dt_local;
+
+          if(temp_variation < subcycling_frac_change/2)
+              dt_local *= 2;
+
+          // Adjust the last time step to not exceed the total time step
+          if(time_sum + dt_local > dt)
+            dt_local = dt - time_sum; 
+        } 
+          nb_iter++;
+
+      } // end while
+
+      // Update e_tot value
+      real_t pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1+xnew) * kboltz_cu * temp_new;
+      e_tot_new = e_cin + pressure_new/(gamma0-1.0);
+
+      // Store results
+      Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) = (N_new * N_unit).convert_to(code_atom_density); 
+      Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad) = FX_new;
+      Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad) = FY_new;
+      Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad) = FZ_new;
+      Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII) = xnew * rho;
+      Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot) = e_tot_new;
+
+    });
+
+    timers.get("SourceUpdate_Ionization_Chem").stop();
+  }
+};
+
+
+} // namespace dyablo
+
+FACTORY_REGISTER( dyablo::SourceUpdateFactory, 
+                  dyablo::SourceUpdate_Ionization_Chem, 
+                  "SourceUpdate_Ionization_Chem" );
