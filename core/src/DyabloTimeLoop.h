@@ -771,7 +771,7 @@ public:
 
       if( rad_updater )
       {
-        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next"});
+        U.new_fields({"e_rad_next", "fx_rad_next", "fy_rad_next", "fz_rad_next", "src_next"});
         rad_updater->update( U, m_scalar_data );
       }
 
@@ -805,6 +805,7 @@ public:
         U.move_field( "fx_rad", "fx_rad_next" );
         U.move_field( "fy_rad", "fy_rad_next" );
         U.move_field( "fz_rad", "fz_rad_next" );
+        U.move_field( "src", "src_next" );
       }
     }
 
@@ -912,7 +913,7 @@ private:
   std::unique_ptr<HyperbolicUpdate> rad_updater;
   bool has_mhd, is_glm; // TODO : remove this
   int ghost_count; // TODO : remove this
-  std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density, particle_spawn, particle_source_term;
+  std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density, particle_spawn, particle_source_term, particle_update_src;
   std::unique_ptr<MapUserData> mapUserData;
   std::unique_ptr<IOManager> io_manager, io_manager_checkpoint;
   std::unique_ptr<GravitySolver> gravity_solver;
