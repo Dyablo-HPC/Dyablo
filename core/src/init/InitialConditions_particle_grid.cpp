@@ -162,8 +162,10 @@ public:
     U.new_ParticleAttribute(particle_array_name, "vy");
     U.new_ParticleAttribute(particle_array_name, "vz");
     U.new_ParticleAttribute(particle_array_name, "mass");
+    U.new_ParticleAttribute(particle_array_name, "birth_time");
+
     
-    enum VarIndex_particle_grid { IVX, IVY, IVZ, IMASS, IRHO };
+    enum VarIndex_particle_grid { IVX, IVY, IVZ, IMASS, IBIRTH, IRHO};
       
 
     {
@@ -172,7 +174,7 @@ public:
                                         { {"vx", IVX}, 
                                           {"vy", IVY},
                                           {"vz", IVZ},
-                                          {"mass", IMASS} });
+                                          {"mass", IMASS}, {"birth_time", IBIRTH} });
       auto Uin = U.getAccessor( { {"rho", IRHO},
                                   {"rho_vx", IVX}, 
                                   {"rho_vy", IVY},
@@ -188,6 +190,8 @@ public:
         ForeachCell::CellIndex iCell = cells.getCellFromPos( pos );
 
         Pout.at( iPart, IMASS ) = mass;
+        Pout.at( iPart, IBIRTH ) = -1.0;
+
 
         real_t rho = Uin.at(iCell, IRHO);
         real_t u = Uin.at(iCell, IVX) / rho;
