@@ -45,11 +45,11 @@ public:
   template< typename T, size_t N > void reduce_nonMPI_levels(const level_t first_mpi_multigrid_level, const Kokkos::Array<T, N>& iFields);
 
   template <KernelMode kernel_mode> void smoothing(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal);                 
-  template<KernelMode kernel_mode> void operator_stencil(const level_t level);
-  template<KernelMode kernel_mode> void residual(const level_t level); 
-  template< KernelMode kernel_mode > void gauss_seidel(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal);
-  template< KernelMode kernel_mode, bool is_red > void gauss_seidel_color(const level_t level);
-  template< KernelMode kernel_mode, bool isIntermediate_ = (kernel_mode == KernelMode::INTERMEDIATE_CORRECTION), typename Array_t > KOKKOS_INLINE_FUNCTION static void relax_kernel(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
+  template <KernelMode kernel_mode> void operator_stencil(const level_t level);
+  template <KernelMode kernel_mode> void residual(const level_t level); 
+  template <KernelMode kernel_mode> void gauss_seidel(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal);
+  template <KernelMode kernel_mode, bool is_red> void gauss_seidel_color(const level_t level);
+  template <KernelMode kernel_mode, bool isIntermediate_ = (kernel_mode == KernelMode::INTERMEDIATE_CORRECTION), typename Array_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array_t& U, Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition); 
   template <KernelMode kernel_mode, typename Array_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask = 0.);
   template <KernelMode kernel_mode, typename Array_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask = 0.); 
   template <KernelMode kernel_mode, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const Array_t& U, const Array_t& Uintermediate, const level_t level, const ForeachCell::CellIndex& iCell, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const ComponentIndex3D dir, const real_t mask = 0.); 
@@ -166,8 +166,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
  * 
  * @param[in] U_ Reference to the user data containing solution and residual arrays.
  * @param[in] level The current multigrid level on which to perform the V-cycle.
- * @param[in] ghost_comm_minimal Ghost communicator for minimal data exchanges during smoothing and residual calculation.
- * @param[in] ghost_comm_blockwide Ghost communicator for block-wide data exchanges at coarser levels.
+ * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
 template<class Theory_impl>
 void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
@@ -244,8 +243,7 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, const level_t level, 
  * @param[in] U_ Reference to the user data containing solution and residual arrays.
  * @param[in] current_level The current multigrid AMR level to process.
  * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comm_minimal Ghost communicator for minimal data exchanges during smoothing and residual calculation.
- * @param[in] ghost_comm_blockwide Ghost communicator for block-wide data exchanges at coarser AMR levels.
+ * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
 template<class Theory_impl>
 void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
@@ -519,6 +517,18 @@ bool Multigrid<Theory_impl>::check_parents()
   }
   return true;
 }
+
+/**
+ * @brief Verify access to neighbors cells.
+ * 
+ * This method iterates over all leaf and intermediate cells in the data 
+ * structure and, attempts to 
+ * retrieve their neighbors cell index. The purpose is primarily to check that 
+ * neighboring indexing works correctly without errors. No actual data modification 
+ * occurs.
+ * 
+ * @return Always returns true, indicating completion of the check.
+ */
 template<class Theory_impl>
 bool Multigrid<Theory_impl>::check_neighbors()
 {
@@ -568,8 +578,7 @@ bool Multigrid<Theory_impl>::check_neighbors()
  * @param U_               The user data object containing solution fields.
  * @param level_min        The minimum grid level on which to compute the mask.
  * @param level_max        The maximum grid level on which to compute the mask.
- * @param ghost_comm_minimal   Ghost communicator for minimal communication between MPI ranks.
- * @param ghost_comm_blockwide Ghost communicator for block-wide communication between MPI ranks.
+ * @param ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
 template<class Theory_impl>
 void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min, const level_t level_max, const GhostCommPair& ghost_comms)
@@ -637,6 +646,8 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
 
 /**
  * @brief Interpolates all the contributions at a fine-coarse grid boundary using coarser neighbors.
+ *
+ * @param[in] level The multigrid level at which we compute the transition.
  */
 template<class Theory_impl>
 void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level)
@@ -676,6 +687,7 @@ void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level)
  * 
  * @param[in] U               Data array
  * @param[in] Uintermediate   Intermediate data array
+ * @param[in] level           The multigrid level
  * @param[in] iCell           Index of the fine-level cell at which to reconstruct the value.
  * @param[in] iter_space      Grid shape used to compute neighbor positions and bounds.
  * @param[in] offset          Directional offset that determines which neighboring cells to consider.
@@ -721,9 +733,6 @@ real_t Multigrid<Theory_impl>::average_8bigger_neighbors(const Array_t& U, const
  * @tparam target The target grid cells to operate on (LEAVES, INTERMEDIATES, or BOTH).
  * 
  * @param[in] level The grid level.
- * @param[in] U The data array to read solution and RHS values from (leaf cells).
- * @param[in] Uintermediate The data array to read solution and RHS values from (intermediate cells).
- * @param[in] boundarycondition Array of boundary condition types for each spatial direction.
  */
 template<class Theory_impl>
 template<KernelMode kernel_mode>
@@ -788,12 +797,8 @@ void Multigrid<Theory_impl>::residual(const level_t level)
  * 
  * The residual of the Laplacian operation is stored in the corresponding residual fields.
  * 
+ * @tparam kernel_mode The kernel mode controlling how the stencil is applied (`UNIFORM`, `AMR_FINEST`, or `INTERMEDIATE_CORRECTION`).
  * @param[in] level The multigrid level at which to apply the operator.
- * 
- * @note
- * - This function reads from the solution fields `pdata->U` and `pdata->Uintermediate`.
- * - The residual results are written to the fields `Iresidual` in both `pdata->U` (leaves) and
- *   `pdata->Uintermediate` (intermediate cells).
  */
 template<class Theory_impl>
 template<KernelMode kernel_mode>
@@ -852,6 +857,24 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level)
   }
 }
 
+/**
+  * @brief Compute the discrete Laplacian at a given cell and level.
+  *
+  * Evaluates the Laplacian operator for a cell by summing directional
+  * second derivatives based on local stencil coefficients and boundary conditions.
+  *
+  * @tparam kernel_mode The computation mode controlling stencil behavior.
+  * @tparam Array_t Array type for field storage.
+  * @param[in] U Solution field array.
+  * @param[in] Uintermediate Intermediate field array.
+  * @param[in] level Multigrid level of the computation.
+  * @param[in] iCell Cell index where the operator is applied.
+  * @param[in] size Grid spacing in each dimension.
+  * @param[in] iter_space Grid shape descriptor.
+  * @param[in] boundarycondition Boundary condition types.
+  * @param[in] mask Cell mask (used for intermediate correction).
+  * @return Computed Laplacian value.
+  */
 template<class Theory_impl>
 template <KernelMode kernel_mode, typename Array_t>
 KOKKOS_INLINE_FUNCTION
@@ -868,6 +891,18 @@ real_t Multigrid<Theory_impl>::operator_kernel(const Array_t& U, const Array_t& 
   return result;
 }
 
+
+/**
+  * @brief Perform Gauss–Seidel smoothing iterations at a given level.
+  *
+  * Applies a number of Gauss–Seidel relaxation steps on the solution
+  *
+  * @tparam kernel_mode Kernel mode defining smoothing behavior.
+  * @param[in,out] U_ User data field.
+  * @param[in] nIterations Number of smoothing iterations.
+  * @param[in] level Multigrid level
+  * @param[in] ghost_comm_minimal Minimal ghost communicator for data exchange.
+  */
 template<class Theory_impl>
 template <KernelMode kernel_mode>
 void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations, const level_t level, const GhostCommunicator& ghost_comm_minimal) 
@@ -885,6 +920,16 @@ void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations,
   }
 }
 
+/**
+  * @brief Execute one red-black Gauss–Seidel iteration at a given level.
+  *
+  * Performs one complete Gauss–Seidel sweep, alternating between red and black cells.
+  *
+  * @tparam kernel_mode Kernel mode controlling the relaxation scheme.
+  * @param[in,out] U_ User data field
+  * @param[in] level Multigrid level.
+  * @param[in] ghost_comm_minimal Ghost communicator for MPI data exchange.
+  */
 template<class Theory_impl>
 template< KernelMode kernel_mode > 
 void Multigrid<Theory_impl>::gauss_seidel(UserData& U_, const level_t level, const GhostCommunicator& ghost_comm_minimal)
@@ -898,6 +943,16 @@ void Multigrid<Theory_impl>::gauss_seidel(UserData& U_, const level_t level, con
   gauss_seidel_color<kernel_mode, is_black>(level); 
 }
 
+/**
+  * @brief Apply a single-color Gauss–Seidel relaxation step.
+  *
+  * Executes the relaxation for either red or black cells depending on the template
+  * parameter. Handles uniform, AMR finest, and intermediate correction modes.
+  *
+  * @tparam kernel_mode Kernel mode defining stencil behavior.
+  * @tparam is_red True for red pass, false for black pass.
+  * @param[in] level Multigrid level.
+  */
 template<class Theory_impl>
 template< KernelMode kernel_mode, bool is_red >
 void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level) 
@@ -958,6 +1013,23 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level)
   }
 }
 
+
+/**
+  * @brief Perform local Gauss–Seidel relaxation update for a single cell.
+  *
+  * Computes the updated solution value using the local stencil and relaxation weight.
+  * Supports both leaf and intermediate cells, with mask handling for corrections.
+  *
+  * @tparam kernel_mode Kernel mode controlling the stencil.
+  * @tparam isIntermediate True if operating on intermediate cells.
+  * @tparam Array_t Array type for field storage.
+  * @param[in,out] U Leaf array.
+  * @param[in,out] Uintermediate Intermediate array.
+  * @param[in] level Multigrid level.
+  * @param[in] iCell Target cell index.
+  * @param[in] size Grid spacing in each direction.
+  * @param[in] boundarycondition Boundary condition types.
+  */
 template<class Theory_impl>
 template< KernelMode kernel_mode, bool isIntermediate, typename Array_t > 
 KOKKOS_INLINE_FUNCTION
@@ -987,6 +1059,24 @@ void Multigrid<Theory_impl>::relax_kernel(Array_t& U, Array_t& Uintermediate, co
   }
 }
 
+/**
+  * @brief Compute the updated solution value for a Gauss–Seidel iteration.
+  *
+  * Evaluates the correction term based on neighboring cell contributions and
+  * stencil coefficients, producing the new relaxed value for a given cell.
+  *
+  * @tparam kernel_mode Kernel mode controlling stencil formulation.
+  * @tparam Array_t Array type for field storage.
+  * @param[in] U Leaf array.
+  * @param[in] Uintermediate Intermediate array.
+  * @param[in] level Multigrid level.
+  * @param[in] iCell Current cell index.
+  * @param[in] size Grid spacing.
+  * @param[in] iter_space Grid shape descriptor.
+  * @param[in] boundarycondition Boundary condition types.
+  * @param[in] mask Mask value.
+  * @return Updated solution value for the cell.
+  */
 template<class Theory_impl>
 template <KernelMode kernel_mode, typename Array_t>
 KOKKOS_INLINE_FUNCTION
@@ -1006,6 +1096,28 @@ real_t Multigrid<Theory_impl>::update_kernel(const Array_t& U, const Array_t& Ui
   return (rhs - neighbors) / stencil_diag_coeff;
 }
 
+/**
+  * @brief Compute stencil coefficients and neighbor values for a cell.
+  *
+  * Fills left/right field values and stencil coefficients based on the
+  * current kernel mode, handling uniform, nonuniform, and correction cases.
+  *
+  * @tparam kernel_mode Kernel mode controlling stencil construction.
+  * @tparam Array_t Array type for field storage.
+  * @param[out] phi_L Left neighbor field value.
+  * @param[out] phi_R Right neighbor field value.
+  * @param[out] f_L Left stencil coefficient.
+  * @param[out] f_C Center stencil coefficient.
+  * @param[out] f_R Right stencil coefficient.
+  * @param[in] U Primary field array.
+  * @param[in] Uintermediate Intermediate field array.
+  * @param[in] level Multigrid level.
+  * @param[in] iCell Cell index.
+  * @param[in] iter_space Grid shape descriptor.
+  * @param[in] boundarycondition Boundary condition types.
+  * @param[in] dir Direction of the stencil.
+  * @param[in] mask Mask value (used in correction mode).
+  */
 template<class Theory_impl>
 template <KernelMode kernel_mode, typename Array_t>
 KOKKOS_INLINE_FUNCTION
@@ -1023,7 +1135,7 @@ void Multigrid<Theory_impl>::stencil_kernel(real_t& phi_L, real_t& phi_R, real_t
   if constexpr (kernel_mode == KernelMode::UNIFORM)
   { 
     auto coeff = Theory_impl::uniform_stencil_coeff();
-      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
     phi_L = get_field_value(U, Uintermediate, iCell_L, Isolution);
     phi_R = get_field_value(U, Uintermediate, iCell_R, Isolution);
   }
@@ -1100,6 +1212,20 @@ void Multigrid<Theory_impl>::stencil_kernel(real_t& phi_L, real_t& phi_R, real_t
   if ( BC_ABSORBING == boundarycondition[dir] && iCell_R.is_boundary() ) phi_R = 0;
 }
 
+
+/**
+  * @brief Retrieve a field value from the appropriate data array.
+  *
+  * Returns the variable value from either the main or intermediate field,
+  * depending on the cell’s hierarchy level.
+  *
+  * @tparam Array_t Array type for field storage.
+  * @param[in] U Leaf array.
+  * @param[in] Uintermediate Intermediate array.
+  * @param[in] iCell Cell index.
+  * @param[in] var_index Field variable index.
+  * @return Requested field value.
+  */
 template<class Theory_impl>
 template<typename Array_t>
 KOKKOS_INLINE_FUNCTION

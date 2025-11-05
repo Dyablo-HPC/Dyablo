@@ -264,10 +264,34 @@ public:
       printf("Accumulated, Rank %d Octree Level %d, octs %u (+ %u) intermediate %u (+ %u)\n", mpi_rank, ilevel, octs, ghosts, octs_intermediate, ghosts_intermediate);
     } */
   }
+
+  /**
+    * @brief Get a subview of octant indices at a specific level.
+    *
+    * Returns a Kokkos view containing the indices of octants for the given
+    * target type (e.g., leaves or intermediates) at the specified multigrid level.
+    *
+    * @tparam target Octant target type (LEAVES, INTERMEDIATES, etc.).
+    * @param[in] level Multigrid level for which the subview is requested.
+    * @return Kokkos view of octant indices at the given level.
+    */
   template <Target target> 
   const Kokkos::View<uint32_t*> get_subview_octs(const level_t level) const
   {return get_subview_octs<target>(level, level);}
 
+
+  /**
+    * @brief Get a subview of octant indices over a range of levels.
+    *
+    * Returns a contiguous Kokkos view containing octant indices between
+    * two levels for a given target type. Only specific target types
+    * (LEAVES, INTERMEDIATES, GHOST_LEAVES, GHOST_INTERMEDIATES) are supported.
+    *
+    * @tparam target Octant target type (LEAVES, INTERMEDIATES, etc.).
+    * @param[in] level_min Minimum multigrid level (inclusive).
+    * @param[in] level_max Maximum multigrid level (inclusive).
+    * @return Kokkos view of octant indices spanning the specified levels.
+    */
   template <Target target> 
   const Kokkos::View<uint32_t*> get_subview_octs(const level_t level_min, const level_t level_max) const
   {
@@ -315,26 +339,25 @@ namespace mesh_utils
 {
 
   /**
- * @brief Propagates and accumulates values up the multigrid tree hierarchy.
- * 
- * Starting from a fine cell, this function recursively walks up the multigrid tree 
- * to its coarser ancestors (up to a specified level), applying a decaying contribution 
- * to corresponding fields in each parent cell. It uses atomic additions to safely accumulate 
- * values in parallel computations.
- * 
- * This function is typically used during restriction operations.
- * 
- * @tparam N The number of fields to process.
- * 
- * @param U[in,out] Field accessor used to read and update field values.
- * @param iCell[in,out] The current cell index (will be updated as it walks up the tree).
- * @param iter_space[in] The iteration space that defines the shape of the grid.
- * @param level_stop[in] The target (coarsest) level to stop accumulation.
- * @param level_start[in] The starting (finest) level to begin accumulation.
- * @param factor_init[in] Initial contribution values for each field.
- * @param factor_decay[in] The factor by which contributions decay at each level.
- * @param iFields[in] Array of field indices corresponding to each value in `factor_init`.
- */
+  * @brief Propagate and accumulate field values upward through the multigrid tree.
+  *
+  * Starting from a fine cell, this function recursively walks up the multigrid hierarchy
+  * toward coarser levels, adding decayed contributions to the corresponding parent cells.
+  * Atomic additions are used to ensure thread safety in parallel execution.
+  *
+  * Commonly used during restriction operations to accumulate fine-grid contributions
+  * into coarse-grid cells.
+  *
+  * @tparam N Number of field components to accumulate.
+  * @param[in,out] U Field accessor used to read and update field values.
+  * @param[in,out] iCell Current cell index (updated as traversal moves upward).
+  * @param[in] iter_space Iteration space defining the grid shape.
+  * @param[in] level_stop Coarsest level to stop accumulation at.
+  * @param[in] level_start Finest level to begin accumulation from.
+  * @param[in] factor_init Initial contribution values for each field.
+  * @param[in] factor_decay Decay factor applied at each coarser level.
+  * @param[in] iFields Array of field indices corresponding to each accumulated value.
+  */
   template <size_t N>
   KOKKOS_INLINE_FUNCTION
   void accumulate_up_tree(
@@ -362,26 +385,27 @@ namespace mesh_utils
   }
 
   /**
- * @brief Performs multigrid restriction from finer to coarser grid levels.
- * 
- * This method transfers data from finer (child) cells to coarser (parent) cells across
- * the specified multigrid levels using the restriction operator. It accumulates contributions 
- * from child cells into their corresponding parent cells. Only non-ghost cells are considered
- * for restriction.
- * 
- * The restriction operation supports applying to leaf, intermediate, or both types of cells, 
- * determined by the `target` template parameter.
- * 
- * @tparam target Specifies the target cell types to apply the restriction to 
- *         (LEAVES, INTERMEDIATES, or BOTH).
- * @tparam Integer_t The type used for indexing field components.
- * @tparam N The number of field components being restricted.
- * 
- * @param level_stop The coarsest grid level (restriction target).
- * @param level_start The finest grid level (restriction source).
- * @param iFields_children Array of field indices to restrict from (fine level).
- * @param iFields_parents Array of field indices to restrict to (coarse level).
- */
+    * @brief Perform restriction from fine to coarse grid levels in the multigrid hierarchy.
+    *
+    * Transfers data from child (fine) cells to their parent (coarse) cells by averaging and
+    * accumulating contributions. The restriction is applied over the specified level range.
+    *
+    * Operates on leaf, intermediate, or both cell types depending on the `target` template parameter.
+    * Only non-ghost cells are processed.
+    *
+    * @tparam target Target cell type(s) for restriction (LEAVES, INTERMEDIATES, or BOTH).
+    * @tparam Array Type of the data container (e.g., Kokkos view or field accessor).
+    * @tparam Integer_t Integer type for field indices.
+    * @tparam N Number of field components to restrict.
+    * @param foreach_cell ForeachCell utility for parallel iteration over octants.
+    * @param U Field array for leaf-level data.
+    * @param Uintermediate Field array for intermediate-level data.
+    * @param octree_by_level Octree data structure organized by level.
+    * @param level_stop Coarsest grid level (restriction target).
+    * @param level_start Finest grid level (restriction source).
+    * @param iFields_children Indices of fine-level fields to restrict from.
+    * @param iFields_parents Indices of coarse-level fields to restrict to.
+    */
   template< Target target, typename Array, typename Integer_t, size_t N >
   void restriction_from_children(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level_stop, const level_t level_start, const Kokkos::Array<Integer_t, N>& iFields_children, const Kokkos::Array<Integer_t, N>& iFields_parents) 
   {
@@ -424,20 +448,25 @@ namespace mesh_utils
 
 
   /**
-   * @brief Copies multiple field components from source to destination across multigrid levels.
-   * 
-   * This method transfers data between specified field components (e.g., solution, residual)
-   * within a range of multigrid levels. Copy operations are selectively applied to different
-   * categories of grid cells (leaves, intermediates, ghosts) based on the `target` template parameter.
-   * 
-   * @tparam target Specifies which cell types (e.g., leaves, intermediates, ghosts) to process.
-   * @tparam T The type used to index field components.
-   * @tparam N The number of field components to copy.
-   * @param level_min The minimum grid level to include.
-   * @param level_max The maximum grid level to include.
-   * @param iFields_src Array of field indices from which to copy.
-   * @param iFields_dst Array of field indices to which to copy.
-   */
+    * @brief Copy multiple field components between arrays across a range of grid levels.
+    *
+    * Copies values from source to destination fields for selected grid cell types
+    * (leaves, intermediates, ghosts, or combinations thereof). Operates across all levels
+    * in the specified range.
+    *
+    * @tparam target Target cell type(s) to process (LEAVES, INTERMEDIATES, GHOSTS, BOTH, etc.).
+    * @tparam Array Type of field data array.
+    * @tparam T Integer type for field indices.
+    * @tparam N Number of field components to copy.
+    * @param foreach_cell ForeachCell utility for iterating through octants.
+    * @param U Main field array.
+    * @param Uintermediate Intermediate field array.
+    * @param octree_by_level Octree structure organized by level.
+    * @param level_min Minimum grid level to include.
+    * @param level_max Maximum grid level to include.
+    * @param iFields_src Field indices to copy from.
+    * @param iFields_dst Field indices to copy to.
+    */
   template <Target target, typename Array, typename T, size_t N>
   void copy_fields(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level_min, const level_t level_max, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst)
   {
@@ -495,35 +524,25 @@ namespace mesh_utils
 
 
   /**
-   * @brief Fill specified multigrid fields with given values over a range of grid levels.
-   * 
-   * This templated function sets the values of selected fields on either leaf cells,
-   * intermediate cells, or their ghost counterparts, within a specified level range.
-   * 
-   * The function supports multiple target cell sets defined by the `target` template parameter:
-   * - LEAVES: Regular leaf cells
-   * - INTERMEDIATES: Intermediate cells
-   * - GHOST_LEAVES: Ghost cells associated with leaves
-   * - GHOST_INTERMEDIATES: Ghost cells associated with intermediates
-   * - BOTH and BOTH_GHOSTS: Combinations of the above
-   * - ALL, ALL_LEAVES, ALL_INTERMEDIATES: Convenience aliases to cover multiple categories
-   * 
-   * For each targeted cell set and level range, the corresponding fields indexed by `iFields`
-   * are set to the corresponding values from `values`.
-   * 
-   * @tparam target       The target cell type(s) to fill (e.g., LEAVES, INTERMEDIATES, BOTH, etc.)
-   * @tparam Integer_t    Integer type for field indices
-   * @tparam Real_t       Numeric type for field values
-   * @tparam N            Number of fields to fill
-   * 
-   * @param[in] min_level Minimum grid level to fill (inclusive)
-   * @param[in] max_level Maximum grid level to fill (inclusive)
-   * @param[in] iFields   Array of field indices specifying which fields to fill
-   * @param[in] values    Array of values corresponding to each field index
-   * 
-   * @note This function modifies the internal data arrays `pdata->U` and `pdata->Uintermediate` 
-   *       directly by writing the specified values.
-   */
+    * @brief Fill specified fields with constant values over selected grid levels.
+    *
+    * Sets field values to given constants across leaf, intermediate, and/or ghost cells,
+    * depending on the `target` template parameter. Operates over the specified level range.
+    *
+    * @tparam target Target cell type(s) to fill (LEAVES, INTERMEDIATES, GHOSTS, BOTH, etc.).
+    * @tparam Array Type of field data array.
+    * @tparam Integer_t Integer type for field indices.
+    * @tparam Real_t Numeric type for field values.
+    * @tparam N Number of fields to fill.
+    * @param foreach_cell ForeachCell utility for iterating over octants.
+    * @param U Main field array.
+    * @param Uintermediate Intermediate field array.
+    * @param octree_by_level Octree data structure organized by level.
+    * @param min_level Minimum grid level to include (inclusive).
+    * @param max_level Maximum grid level to include (inclusive).
+    * @param iFields Array of field indices specifying which fields to fill.
+    * @param values Array of values corresponding to each field index.
+    */
   template <Target target, typename Array, typename Integer_t, typename Real_t, size_t N>
   void fill_fields(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t min_level, const level_t max_level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values)
   {
@@ -580,23 +599,23 @@ namespace mesh_utils
   }
 
   /**
- * @brief Retrieve the solution value from a neighboring cell.
- * 
- * This function returns the solution value of a neighboring cell 
- * for a given intermediate cell. It first attempts to access the neighbor 
- * using intermediate data. If the neighbor lies on a different level, 
- * it retrieves the solution from the main data array instead.
- * 
- * @tparam Array_t Type of the data arrays.
- * 
- * @param U[in] Main data array containing solution values.
- * @param Uintermediate[in] Intermediate data array containing solution values for finer resolutions.
- * @param iCell[in] Index of the current cell for which the neighbor is being queried.
- * @param iter_space[in] The spatial domain describing the valid index region.
- * @param offset[in] Offset used to determine the relative position of the neighbor.
- * 
- * @return The solution value at the neighboring cell.
- */
+    * @brief Retrieve a neighboring cell’s field value.
+    *
+    * Returns the value of a neighboring cell relative to a given cell and level.
+    * Accesses the appropriate field array (main or intermediate) depending on
+    * whether the neighbor resides in a leaf or intermediate region.
+    *
+    * @tparam Array_t Type of data arrays.
+    * @tparam Integer_t Integer type for field index.
+    * @param U Main data array.
+    * @param Uintermediate Intermediate data array.
+    * @param level Current grid level.
+    * @param iCell Index of the reference cell.
+    * @param iter_space Spatial domain describing the valid index region.
+    * @param offset Offset vector defining neighbor direction.
+    * @param Ifield Field index to retrieve.
+    * @return Field value at the neighboring cell.
+    */
   template< typename Array_t, typename Integer_t >
   KOKKOS_INLINE_FUNCTION
   real_t get_neighbor_value(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const CellIndex::offset_t offset, const Integer_t Ifield)
@@ -606,12 +625,21 @@ namespace mesh_utils
   }
 
   /**
-   * @brief Perform first-order prolongation (interpolation) from parent cells.
-   * 
-   * @tparam target Specifies whether to apply the prolongation to LEAVES, INTERMEDIATES, BOTH, or ALL relevant cell types.
-   * 
-   * @param level The level from which the child (fine) cells will receive interpolated data from their parent (coarser) cells.
-   */
+    * @brief Compute interpolated fine-level value from coarse parent cells.
+    *
+    * Performs first-order prolongation (trilinear interpolation) using the parent
+    * and neighboring coarse cells to compute an interpolated value for a fine-level cell.
+    *
+    * @tparam Array_t Type of data arrays.
+    * @tparam Integer_t Integer type for field index.
+    * @param U Main data array.
+    * @param Uintermediate Intermediate data array.
+    * @param level Current grid level.
+    * @param iCell Index of the fine cell to interpolate.
+    * @param iter_space Iteration space describing the grid.
+    * @param Ifield Field index being interpolated.
+    * @return Interpolated value for the fine cell.
+    */
   template< typename Array_t, typename Integer_t >
   KOKKOS_INLINE_FUNCTION
   real_t prolongation_from_children_kernel(const Array_t& U, const Array_t& Uintermediate, const level_t level, const CellIndex& iCell, const Shape_t& iter_space, const Integer_t Ifield) 
@@ -645,12 +673,21 @@ namespace mesh_utils
   }
 
   /**
-   * @brief Perform first-order prolongation (interpolation) from parent cells.
-   * 
-   * @tparam target Specifies whether to apply the prolongation to LEAVES, INTERMEDIATES, BOTH, or ALL relevant cell types.
-   * 
-   * @param level The level from which the child (fine) cells will receive interpolated data from their parent (coarser) cells.
-   */
+    * @brief Apply first-order prolongation (interpolation) from coarse to fine levels.
+    *
+    * Uses parent cell data to interpolate fine-level field values for selected cell types
+    * (leaves, intermediates, or both). Operates at the specified level.
+    *
+    * @tparam target Target cell type(s) for prolongation (LEAVES, INTERMEDIATES, BOTH, etc.).
+    * @tparam Array Type of field data array.
+    * @tparam Integer_t Integer type for field index.
+    * @param foreach_cell ForeachCell utility for iterating through octants.
+    * @param U Main field array.
+    * @param Uintermediate Intermediate field array.
+    * @param octree_by_level Octree structure organized by level.
+    * @param level Grid level to apply prolongation at.
+    * @param Ifield Field index to interpolate.
+    */
   template <Target target, typename Array, typename Integer_t>
   void prolongation_from_children(const ForeachCell& foreach_cell, Array& U, Array& Uintermediate, const OctreeByLevel octree_by_level, const level_t level, const Integer_t Ifield) 
   {
@@ -682,6 +719,15 @@ namespace mesh_utils
     }
   }
 
+  /**
+    * @brief Exchange ghost cell data between neighboring MPI ranks at a given level.
+    *
+    * Synchronizes field values for ghost cells using the specified ghost communicator.
+    * Ensures boundary consistency between subdomains after updates or smoothing steps.
+    *
+    * @param[in] level Grid level to perform the exchange on.
+    * @param[in] ghost_comm Ghost communicator handling MPI data exchange.
+    */
   template <Target target, class GhostComm >
   void exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
   {
@@ -701,6 +747,15 @@ namespace mesh_utils
     }
   };
 
+  /**
+    * @brief Reduce ghost cell data across neighboring MPI ranks.
+    *
+    * Accumulates or averages ghost cell values shared between domains to ensure
+    * consistency after multigrid operations or restriction steps.
+    *
+    * @param[in] level Grid level to perform the reduction on.
+    * @param[in] ghost_comm Ghost communicator handling MPI data reduction.
+    */
   template <Target target, class GhostComm >
   void reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, GhostComm& ghost_comm)
   {
@@ -721,6 +776,12 @@ namespace mesh_utils
     }
   };
   
+  /**
+    * @brief Initialize ghost cell communicators for all grid levels.
+    *
+    * Constructs communication structures used for halo exchanges and reductions
+    * between neighboring MPI ranks. Called once during solver setup.
+    */
   inline GhostCommPair make_ghost_comms(ForeachCell& foreach_cell, const Shape_t& iter_space, const level_t global_level_max_found)
   {
     const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -756,6 +817,15 @@ namespace mesh_utils
     level_t local;
     level_t global;
   };
+
+  /**
+    * @brief Determine the maximum refinement level across all local and ghost cells.
+    *
+    * Scans all distributed subdomains and returns the highest active multigrid level,
+    * ensuring synchronization across MPI ranks if necessary.
+    *
+    * @return Maximum refinement level detected in the domain.
+    */
   inline maxLevels find_max_levels(ForeachCell& foreach_cell)
   {
     const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();

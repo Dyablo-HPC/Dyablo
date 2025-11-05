@@ -466,7 +466,16 @@ void GravitySolver_multigrid::gradient_7pt()
   });
 }
 
-
+/**
+ * @brief Compute and initialize the right-hand side (RHS) for the Poisson equation.
+ *
+ * This routine sets the RHS of the discrete Laplacian to 4πG (ρ - ⟨ρ⟩) 
+ * for both the leaf and intermediate field accessors.
+ *
+ * @param[in,out] U_         UserData wrapper used to obtain field accessors
+ * @param[in]     ghost_comms Pair of ghost communicators (blockwide/minimal)
+ * @param[in]     scalar_data ScalarSimulationData container.
+ */
 void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& ghost_comms, ScalarSimulationData& scalar_data) 
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
@@ -606,12 +615,31 @@ void GravitySolver_multigrid::initialise_lhs_from_rhs(const level_t level)
 };
 
 
+/**
+ * @brief Returns the finite-difference second-derivative coefficients for a uniform grid stencil.
+ *
+ * The returned triple corresponds to the standard centered 3-point second-derivative
+ * finite-difference coefficients: {coeff_{i-1}, coeff_i, coeff_{i+1}} = {1, -2, 1}.
+ *
+ * @return Kokkos::Array<real_t,3> The uniform stencil coefficients {1.0, -2.0, 1.0}.
+ */
 KOKKOS_INLINE_FUNCTION 
 constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::uniform_stencil_coeff()
 {
   return Kokkos::Array<real_t,3>{1.0, -2.0, 1.0};
 }
 
+
+/**
+ * @brief Returns non-uniform finite-difference stencil coefficients for a 3-point second derivative.
+ *
+ * Template parameter `isCoarserOnLeft` toggles which side of the stencil has the coarser spacing.
+ * The returned array has the form {c_{i-1}, c_i, c_{i+1}} and corresponds to a compact
+ * 3-point formula appropriate when the neighboring cell sizes are not symmetric, given by [-0.5,0,1] or [-1,0,0.5].
+ *
+ * @tparam isCoarserOnLeft boolean compile-time flag selecting the coefficient ordering.
+ * @return Kokkos::Array<real_t,3> The non-uniform stencil coefficients.
+ */
 template <bool isCoarserOnLeft>
 KOKKOS_INLINE_FUNCTION
 constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::nonuniform_stencil_coeff() 
@@ -620,6 +648,18 @@ constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::nonuniform_stencil_co
                           : Kokkos::Array<real_t,3>{4.0/3.0, -4.0, 8.0/3.0};  // Is Coarser on right
 }
 
+
+/**
+ * @brief Compute asymmetric finite-difference stencil coefficients for two adjacent intervals.
+ *
+ * Given two adjacent interval widths `a` (left) and `b` (right), this function returns a
+ * consistent 3-point finite-difference coefficient triple approximating the second derivative
+ * at the central node using points at -a, 0 and +b. The returned coefficients are:
+ *
+ * @param[in] a Left interval length (distance from center to left sample).
+ * @param[in] b Right interval length (distance from center to right sample).
+ * @return Kokkos::Array<real_t,3> The asymmetric stencil coefficients {c_left, c_center, c_right}.
+ */
 KOKKOS_INLINE_FUNCTION
 Kokkos::Array<real_t,3> GravitySolver_multigrid::asymmetric_stencil_coeff(const real_t& a, const real_t& b)
 {
