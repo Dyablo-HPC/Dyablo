@@ -190,7 +190,7 @@ public:
         ForeachCell::CellIndex iCell = cells.getCellFromPos( pos );
 
         Pout.at( iPart, IMASS ) = mass;
-        Pout.at( iPart, IBIRTH ) = -1.0;
+        Pout.at( iPart, IBIRTH ) = 1000.0;
 
 
         real_t rho = Uin.at(iCell, IRHO);
