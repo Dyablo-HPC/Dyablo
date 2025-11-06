@@ -19,7 +19,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
-  real_t ndot;
+  real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
   real_t typical_energy;
@@ -44,7 +44,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
-    ndot(configMap.getValue_in_code_unit<PhotonRate>("rad", "ndot", 1e56)),  // photons/s/kg
+    spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
     temperature_bb(configMap.getValue_in_code_unit<Units::Temperature>("rad", "temp_black_body", 1e5))
@@ -83,13 +83,13 @@ public:
     real_t sigma_n_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_n_c, aexp);  // Area * velocity = volume/time
     real_t sigma_e_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_e_c, aexp);  // Area * velocity = volume/time
     real_t typical_energy = Units::physical_to_supercomoving<Units::Energy>(this->typical_energy, aexp);
+    real_t spawn_rate = Units::physical_to_supercomoving<PhotonRate>(this->spawn_rate_physical, aexp);
 
     real_t ctilde = Units::physical_to_supercomoving<Units::Velocity>(this->c_rad, aexp);
     real_t small_erad = this->small_erad;
 
     real_t gamma0 = this->gamma0;
     real_t subcycling_frac_change = this->subcycling_frac_change;;
-    real_t ndot = this->ndot;
 
     real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
     real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
@@ -162,11 +162,8 @@ public:
       while( time_sum<dt && nb_iter <1000){
 
         // Increase the photons number density due to sources
-        N = N + (dt_local * ndot * stell_mass * code_atom_density).convert_to(N_unit);
-        //N = N + (dt_local*ndot/V * code_atom_density).convert_to(N_unit);  // stromgren
-
-        //if(stell_mass>0)
-        //printf("N source add : %e %e %e %e %e %e\n", N, ndot, stell_mass, dt_local, dt_local * ndot * stell_mass, (dt_local * ndot * stell_mass * code_atom_density).convert_to(N_unit));
+        N = N + (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);   // mol/s/kg * s * kg/V => mol/V 
+     // N = N + (dt_local*spawn_rate/V * code_atom_density).convert_to(N_unit);  // stromgren
 
         temp_old = (temp_old * code_temperature).convert_to(Units::K());
         real_t beta   = get_beta_cu_comoving(temp_old, code_volume_over_time, aexp);
@@ -177,8 +174,8 @@ public:
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N, dt_local);
 
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        //N_new = N + beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
-        N_new = (N + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
+        N_new = N + beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
+      //  N_new = (N + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
         if(N_new<0) N_new = small_erad;
@@ -205,8 +202,9 @@ public:
         const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu);
         temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
 
-        // printf("temp : %f %f %f %f %f\n", temp_old, temp_new, xnew, h_rate, c_rate);
-        
+       // if(stell_mass>0)
+       //  printf("temp : temp_old=%e temp_new=%e xnew=%e %e %e nH=%e N=%e spawn_rate=%e\n", temp_old, temp_new, xnew, h_rate, c_rate, nH, N, spawn_rate);
+
         // Check if the temperature varies more than x%
         real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old);
 
