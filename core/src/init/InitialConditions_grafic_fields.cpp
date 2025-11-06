@@ -49,7 +49,8 @@ public:
       using T = decltype(val);
       if( configMap.hasValue(section, param) )
       {
-        DYABLO_ASSERT_HOST_RELEASE( configMap.getValue< T >(section, param) == val, 
+        //DYABLO_ASSERT_HOST_RELEASE( configMap.getValue< T >(section, param) == val, 
+        DYABLO_ASSERT_HOST_RELEASE( fabs((configMap.getValue< T >(section, param) - val)/(val + (val == 0.))) < 1e-5, 
           ".ini parameter does not match grafic file : \n"
           << ".ini " << section << "/" << param << " : " << configMap.getValue< T >(section, param) << "\n"
           << grafic_filename << " : `" << Impl::to_string( val ) << "`"
@@ -86,24 +87,13 @@ public:
     this->H0 = H0_u.convert_to( 1/code_time );
 
     {
-      /* using Inv_Time = decltype( 1/Units::s() );
+      using Inv_Time = decltype( 1/Units::s() );
       real_t H0_ini = configMap.getValue_in_code_unit<Inv_Time>("cosmology", "H0");
-      real_t H0_ini2 = configMap.getValue<real_t>("cosmology", "H0");
-      printf("FIRST H0 from grafic file = %.17e 1/s, H0 from .ini = %.17e 1/s\n", header.H0, H0_ini2);
-      DYABLO_ASSERT_HOST_RELEASE( header.H0 == H0_ini2, 
-      //DYABLO_ASSERT_HOST_RELEASE( fabs(H0 - H0_ini) < 1e-10, 
-          ".ini parameter does not match grafic file : \n"
-          << ".ini cosmology/H0 : " << header.H0 << "\n"
-          << "grafic file : `" << H0_ini2 << "`"
-           );
-
-      printf("SECOND H0 from grafic file = %.17e 1/s, H0 from .ini = %.17e 1/s\n", this->H0, H0_ini);
-      DYABLO_ASSERT_HOST_RELEASE( H0 == H0_ini, 
-      //DYABLO_ASSERT_HOST_RELEASE( fabs(H0 - H0_ini) < 1e-10, 
+      DYABLO_ASSERT_HOST_RELEASE( fabs(H0 - H0_ini) < 1e-6, 
           ".ini parameter does not match grafic file : \n"
           << ".ini cosmology/H0 : " << H0_ini << "\n"
           << "grafic file : `" << this->H0 << "`"
-           ); */
+           );
     }
 
     real_t dx = (header.dx * Units::Mpc()).convert_to(code_length);
@@ -201,9 +191,21 @@ public:
     // Sequentially read density and velocities from grafic file
     U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz"});
     fill_field( "ic_deltab", "rho" );
-    fill_field( "ic_velbx", "rho_vx" );
-    fill_field( "ic_velby", "rho_vy" );
-    fill_field( "ic_velbz", "rho_vz" );
+    try
+    {
+      fill_field( "ic_velbx", "rho_vx" );
+      fill_field( "ic_velby", "rho_vy" );
+      fill_field( "ic_velbz", "rho_vz" );
+    }
+    catch (const std::runtime_error& e) 
+    {
+      std::cerr << "Warning: could not read ic_velbx/ic_velby/ic_velbz. "
+            << "Error: " << e.what()
+            << "\nTrying ic_velcx/ic_velcy/ic_velcz instead...\n";
+      fill_field( "ic_velcx", "rho_vx" );
+      fill_field( "ic_velcy", "rho_vy" );
+      fill_field( "ic_velcz", "rho_vz" );
+    }
 
     enum VarIndex_hydro {ID, IE, IU, IV, IW};
     UserData::FieldAccessor Uinout = U.getAccessor({
