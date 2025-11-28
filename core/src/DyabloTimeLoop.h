@@ -918,7 +918,7 @@ private:
   std::unique_ptr<HyperbolicUpdate> rad_updater;
   bool has_mhd, is_glm; // TODO : remove this
   int ghost_count; // TODO : remove this
-  std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density, particle_spawn, particle_update_src;
+  std::unique_ptr<ParticleUpdate> particle_position_updater, particle_update_density, particle_spawn;
   std::unique_ptr<MapUserData> mapUserData;
   std::unique_ptr<IOManager> io_manager, io_manager_checkpoint;
   std::unique_ptr<GravitySolver> gravity_solver;
