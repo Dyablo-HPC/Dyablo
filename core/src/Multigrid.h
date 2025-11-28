@@ -604,7 +604,8 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, const level_t level_min,
     const real_t mpi_size = foreach_cell.get_amr_mesh().getNproc();
     const real_t mask_initial = -1. / mpi_size; // Used to ensure that when reducing over all MPI, we find -1 by default.
     mesh_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, first_mpi_multigrid_level - 1, first_mpi_multigrid_level - 1, kokkos_array<int>(Imask), kokkos_array<real_t>(mask_initial));
-    mesh_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level_min, first_mpi_multigrid_level - 2, kokkos_array<int>(Imask), kokkos_array<real_t>(0.));    
+    if (level_min <= (first_mpi_multigrid_level - 2))
+      mesh_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level_min, first_mpi_multigrid_level - 2, kokkos_array<int>(Imask), kokkos_array<real_t>(0.));    
   }
 
   // Compute mask on leaves
