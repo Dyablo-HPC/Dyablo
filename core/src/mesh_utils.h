@@ -44,10 +44,10 @@ public:
     octs_intermediate_per_level(),
     ghosts_per_level(),
     ghosts_intermediate_per_level(),
-    octs_per_level_count(),
-    octs_intermediate_per_level_count(),
-    ghosts_per_level_count(),
-    ghosts_intermediate_per_level_count()
+    octs_per_level_count_host(),
+    octs_intermediate_per_level_count_host(),
+    ghosts_per_level_count_host(),
+    ghosts_intermediate_per_level_count_host()
   {
     count_octants_per_level( lmesh );
     sort_octants_per_level( lmesh );
@@ -161,6 +161,10 @@ public:
     Kokkos::deep_copy(octs_intermediate_per_level_count, 0);
     Kokkos::deep_copy(ghosts_per_level_count, 0);
     Kokkos::deep_copy(ghosts_intermediate_per_level_count, 0);
+    auto octs_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), octs_per_level_count);
+    auto octs_intermediate_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), octs_intermediate_per_level_count);
+    auto ghosts_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ghosts_per_level_count);
+    auto ghosts_intermediate_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ghosts_intermediate_per_level_count);
 
 
     // Count number of octs and ghosts in AMR per level
@@ -196,13 +200,10 @@ public:
       Kokkos::atomic_add( &ghosts_intermediate_per_level_count(level), 1 );
     }
     );
-
-    const auto octs_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), octs_per_level_count);
-    const auto octs_intermediate_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), octs_intermediate_per_level_count);
-    const auto ghosts_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ghosts_per_level_count);
-    const auto ghosts_intermediate_per_level_count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ghosts_intermediate_per_level_count);
-
-
+    Kokkos::deep_copy(octs_per_level_count_host, octs_per_level_count);
+    Kokkos::deep_copy(octs_intermediate_per_level_count_host, octs_intermediate_per_level_count);
+    Kokkos::deep_copy(ghosts_per_level_count_host, ghosts_per_level_count);
+    Kokkos::deep_copy(ghosts_intermediate_per_level_count_host, ghosts_intermediate_per_level_count);
     for(level_t ilevel(0); ilevel <= level_max; ilevel++)
     { 
       const uint32_t octs = octs_per_level_count_host(ilevel);
@@ -215,46 +216,31 @@ public:
       printf("Rank %d Octree Level %d, octs %u (+ %u) intermediate %u (+ %u)\n", mpi_rank, ilevel, octs, ghosts, octs_intermediate, ghosts_intermediate);
     }
 
-    // Now accumulate
-    uint32_t total = 0u;
-    Kokkos::parallel_scan("Accumulate", Kokkos::RangePolicy<>(0, nlevels + 1) ,
-      KOKKOS_LAMBDA (const uint32_t i ,uint32_t& update , bool final ) 
-    {
-      const uint32_t val = octs_per_level_count(i);
-      if (final)
-        octs_per_level_count(i) = update ;
-      update += val;
-    }, total);
-    Kokkos::parallel_scan("Accumulate", Kokkos::RangePolicy<>(0, nlevels + 1) ,
-      KOKKOS_LAMBDA (const uint32_t i ,uint32_t& update , bool final ) 
-    {
-      const uint32_t val = octs_intermediate_per_level_count(i);
-      if (final)
-        octs_intermediate_per_level_count(i) = update ;
-      update += val;
-    }, total);
-    Kokkos::parallel_scan("Accumulate", Kokkos::RangePolicy<>(0, nlevels + 1) ,
-      KOKKOS_LAMBDA (const uint32_t i ,uint32_t& update , bool final ) 
-    {
-      const uint32_t val = ghosts_per_level_count(i);
-      if (final)
-        ghosts_per_level_count(i) = update ;
-      update += val;
-    }, total);
-    Kokkos::parallel_scan("Accumulate", Kokkos::RangePolicy<>(0, nlevels + 1) ,
-      KOKKOS_LAMBDA (const uint32_t i ,uint32_t& update , bool final ) 
-    {
-      const uint32_t val = ghosts_intermediate_per_level_count(i);
-      if (final)
-        ghosts_intermediate_per_level_count(i) = update ;
-      update += val;
-    }, total);
+    // Now accumulate on CPU
+    real_t acc_octs_per_level_count_host(0), tmp_octs_per_level_count_host(0);
+    real_t acc_octs_intermediate_per_level_count_host(0), tmp_octs_intermediate_per_level_count_host(0);
+    real_t acc_ghosts_per_level_count_host(0), tmp_ghosts_per_level_count_host(0);
+    real_t acc_ghosts_intermediate_per_level_count_host(0), tmp_ghosts_intermediate_per_level_count_host(0);
+    for(level_t ilevel = 0; ilevel <= nlevels; ilevel++) {
+      tmp_octs_per_level_count_host = octs_per_level_count_host(ilevel);
+      tmp_octs_intermediate_per_level_count_host = octs_intermediate_per_level_count_host(ilevel);
+      tmp_ghosts_per_level_count_host = ghosts_per_level_count_host(ilevel);
+      tmp_ghosts_intermediate_per_level_count_host = ghosts_intermediate_per_level_count_host(ilevel);
 
-    this->octs_per_level_count = octs_per_level_count;
-    this->octs_intermediate_per_level_count = octs_intermediate_per_level_count;
-    this->ghosts_per_level_count = ghosts_per_level_count;
-    this->ghosts_intermediate_per_level_count = ghosts_intermediate_per_level_count;
+      octs_per_level_count_host(ilevel) = acc_octs_per_level_count_host;
+      octs_intermediate_per_level_count_host(ilevel) = acc_octs_intermediate_per_level_count_host;
+      ghosts_per_level_count_host(ilevel) = acc_ghosts_per_level_count_host;
+      ghosts_intermediate_per_level_count_host(ilevel) = acc_ghosts_intermediate_per_level_count_host;
 
+      acc_octs_per_level_count_host += tmp_octs_per_level_count_host;
+      acc_octs_intermediate_per_level_count_host += tmp_octs_intermediate_per_level_count_host;
+      acc_ghosts_per_level_count_host += tmp_ghosts_per_level_count_host;
+      acc_ghosts_intermediate_per_level_count_host += tmp_ghosts_intermediate_per_level_count_host;
+    }
+    this->octs_per_level_count_host = octs_per_level_count_host;
+    this->octs_intermediate_per_level_count_host = octs_intermediate_per_level_count_host;
+    this->ghosts_per_level_count_host = ghosts_per_level_count_host;
+    this->ghosts_intermediate_per_level_count_host = ghosts_intermediate_per_level_count_host;
     /* for(level_t ilevel = 0; ilevel <= level_max; ilevel++)
     { 
       const uint32_t octs = octs_per_level_count_host(ilevel);
@@ -300,39 +286,41 @@ public:
       static_assert(target < Target::BOTH, "Can only select a subiew of one specific target.");
     }
 
-    const auto make_subview = [](const auto& view, const auto& count, const level_t level_min, const level_t level_max) {
-      DYABLO_ASSERT_KOKKOS_DEBUG( level_min < count.size(), "Level out of bounds in octs_per_level_count" );
-      const auto count_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), count);
+    const auto make_subview = [](const auto& view, const auto& count_host, const level_t level_min, const level_t level_max) {
+      DYABLO_ASSERT_KOKKOS_DEBUG( level_min <= level_max, "Problem: level_min > level_max" );
+      DYABLO_ASSERT_KOKKOS_DEBUG( (size_t)(level_max + 1) < count_host.size(), "Level out of bounds in octs_per_level_count" );
       return Kokkos::subview(view, std::make_pair(count_host(level_min), count_host(level_max + 1)));
     };
 
     if constexpr (target == Target::LEAVES)
     {
-      return make_subview(this->octs_per_level, this->octs_per_level_count, level_min, level_max);
+      return make_subview(this->octs_per_level, this->octs_per_level_count_host, level_min, level_max);
     }
     if constexpr (target == Target::INTERMEDIATES)
     {
-      return make_subview(this->octs_intermediate_per_level, this->octs_intermediate_per_level_count, level_min, level_max);
+      return make_subview(this->octs_intermediate_per_level, this->octs_intermediate_per_level_count_host, level_min, level_max);
     }
     if constexpr (target == Target::GHOST_LEAVES)
     {
-      return make_subview(this->ghosts_per_level, this->ghosts_per_level_count, level_min, level_max);
+      return make_subview(this->ghosts_per_level, this->ghosts_per_level_count_host, level_min, level_max);
     }
     if constexpr (target == Target::GHOST_INTERMEDIATES)
     {
-      return make_subview(this->ghosts_intermediate_per_level, this->ghosts_intermediate_per_level_count, level_min, level_max);
+      return make_subview(this->ghosts_intermediate_per_level, this->ghosts_intermediate_per_level_count_host, level_min, level_max);
     }
   }
 private:
   int mpi_rank;
+  // Device-only views
   Kokkos::View<uint32_t*> octs_per_level;
   Kokkos::View<uint32_t*> octs_intermediate_per_level;
   Kokkos::View<uint32_t*> ghosts_per_level;
   Kokkos::View<uint32_t*> ghosts_intermediate_per_level;
-  Kokkos::View<uint32_t*> octs_per_level_count;
-  Kokkos::View<uint32_t*> octs_intermediate_per_level_count;
-  Kokkos::View<uint32_t*> ghosts_per_level_count;
-  Kokkos::View<uint32_t*> ghosts_intermediate_per_level_count;
+  // Host-only views
+  Kokkos::View<uint32_t*, Kokkos::HostSpace> octs_per_level_count_host;
+  Kokkos::View<uint32_t*, Kokkos::HostSpace> octs_intermediate_per_level_count_host;
+  Kokkos::View<uint32_t*, Kokkos::HostSpace> ghosts_per_level_count_host;
+  Kokkos::View<uint32_t*, Kokkos::HostSpace> ghosts_intermediate_per_level_count_host;
 };
 
 namespace mesh_utils
