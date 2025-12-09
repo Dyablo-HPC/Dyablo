@@ -31,6 +31,8 @@ public:
                       const Kokkos::Array<logical_coord_t,3>& coarse_grid_size ,
                       const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world());
 
+                      
+
   ~AMRmesh_hashmap_new();
 
   void private_init(int dim, Kokkos::Array<logical_coord_t,3> coarse_grid_size);

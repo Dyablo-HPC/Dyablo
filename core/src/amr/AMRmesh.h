@@ -1,12 +1,13 @@
 #pragma once
 
-#include <memory>
-#include <array>
+#include <iostream>
+
+#include "AMRmesh_pablo.h"
+#include "AMRmesh_hashmap.h"
+#include "AMRmesh_hashmap_new.h"
+#include "utils/misc/Dyablo_assert.h"
 
 #include "amr/LightOctree_forward.h"
-#include "amr/LightOctree_storage.h"
-#include "GlobalMpiSession.h"
-#include "kokkos_shared.h"
 
 class ConfigMap;
 
@@ -14,65 +15,150 @@ namespace dyablo{
 
 class UserData;
 
-class AMRmesh{
-public:
-  // Pimpl idiom
-  struct PData;
-private:   
-  std::unique_ptr<PData> pdata;
+template< typename Impl_t_ >
+struct has_coarse_grid_size_ : public std::false_type
+{};
 
+template<>
+struct has_coarse_grid_size_<AMRmesh_hashmap_new> : public std::true_type
+{};
+
+template < typename Impl >
+class AMRmesh_impl : protected Impl{
 public:
+  using Impl_t = Impl;
+private: 
+  std::unique_ptr<LightOctree> lmesh;
+  uint8_t level_min, level_max;
+  
+  /// Impl must define pmesh_epoch that in increamented each time the geometry of the mesh is modified
+  int lmesh_epoch = 0;
+  bool lmesh_uptodate()
+  {
+    return Impl::pmesh_epoch == lmesh_epoch;
+  }
+public:
+  template< typename T, int N >
+  using array_t = std::array<T,N>;
+
+  static constexpr bool has_coarse_grid_size = has_coarse_grid_size_<Impl_t>::value;
+
   /**
    * Construct a new empty AMR mesh initialized with a fixed grid at level_min
    * @param dim number of dimensions 2D/3D
+   * @param balance_codim 2:1 balance behavior : 
+   *               1 ==> balance through faces, 
+   *               2 ==> balance through faces and corner
+   *               3 ==> balance through faces, edges and corner (3D only)
    * @param periodic set perodicity for each dimension (last is ignored in 2D)
    * @param level_min minimum refinement level 
    * @param level_max maximum refinement level
    * (TODO : clarify level_min/level_max) 
    **/
-  AMRmesh( int dim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max, const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world());
-  AMRmesh( int dim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max, const std::array<uint32_t,3>& coarse_grid_size, const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world());
-  ~AMRmesh();
+  AMRmesh_impl( int dim, int balance_codim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max);
+ 
+  template<typename Impl_t_ = Impl_t, typename std::enable_if<!has_coarse_grid_size_<Impl_t_>::value, int>::type = 0>
+  AMRmesh_impl( int dim, int balance_codim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max, const Kokkos::Array<uint32_t,3>& coarse_grid_size)
+    : Impl_t(dim, balance_codim, periodic, level_min, level_max), level_min(level_min), level_max(level_max)
+  {
+    DYABLO_ASSERT_HOST_RELEASE(coarse_grid_size[IX] == (1U << level_min), "This AMRmesh implementation doesn't support non-square coarse domain");
+    DYABLO_ASSERT_HOST_RELEASE(coarse_grid_size[IY] == (1U << level_min), "This AMRmesh implementation doesn't support non-square coarse domain");
+    if( dim==3 )
+    {
+      DYABLO_ASSERT_HOST_RELEASE(coarse_grid_size[IZ] == (1U << level_min), "This AMRmesh implementation doesn't support non-square coarse domain");
+    }
+    else
+    {
+      DYABLO_ASSERT_HOST_RELEASE(coarse_grid_size[IZ] == 1, "coarse_grid_size[IZ] must be 1 in 2D ");
+    }
+
+  }
+
+  template<typename Impl_t_ = Impl_t, typename std::enable_if<has_coarse_grid_size_<Impl_t_>::value, int>::type = 0>
+  AMRmesh_impl( int dim, int balance_codim, const std::array<bool,3>& periodic, uint8_t level_min, uint8_t level_max, const Kokkos::Array<uint32_t,3>& coarse_grid_size)
+    : Impl_t(dim, balance_codim, periodic, level_min, level_max, coarse_grid_size ), level_min(level_min), level_max(level_max)
+  {}
 
   struct Parameters
   {
     int dim;
     std::array<bool,3> periodic;
     uint8_t level_min, level_max;
-    std::array<uint32_t,3> coarse_grid_size;
+    Kokkos::Array<uint32_t,3> coarse_grid_size;
   };
   static Parameters parse_parameters(ConfigMap& configmap);
 
+
+  ~AMRmesh_impl();
+
+  
+
   //----- Mesh parameters -----
   /// Get number of dimensions
-  uint8_t getDim() const;
+  uint8_t getDim() const
+  { return Impl::getDim(); }
 
-  /// Get periodicity of direction i
-  bool getPeriodic(uint8_t i) const;
+  /// Get periodicity of faces {X-,X+,Y-,Y+,[Z-],[Z+]}
+  array_t<bool, 6> getPeriodic() const
+  { return {getPeriodic(0),getPeriodic(1),
+            getPeriodic(2),getPeriodic(3),
+            getPeriodic(4),getPeriodic(5)} ;}
 
-  Kokkos::Array<uint32_t,3> get_coarse_grid_size();
+  /// Get periodicity of face i (equivalent to getPeriodic()[i])
+  bool getPeriodic(uint8_t i) const
+  { return Impl::getPeriodic(i); }
 
-  int get_max_supported_level();
-  int get_level_min() const;
-  int get_level_max() const;
+  Kokkos::Array<uint32_t,3> get_coarse_grid_size()
+  {
+    int ndim = getDim();
+    int level_min = get_level_min();
 
-  const LightOctree_storage<Kokkos::DefaultHostExecutionSpace::memory_space> getStorage() const;
+    if constexpr( has_coarse_grid_size )
+      return this->getMesh().getStorage().coarse_grid_size;
+    else
+      return { 1U << level_min, 1U << level_min, (ndim==3)?( 1U << level_min ):1U};
+  }
+
+  int get_max_supported_level()
+  {
+    return Impl::get_max_supported_level();
+  }
+
+  int get_level_min() const
+  {
+    DYABLO_ASSERT_HOST_RELEASE( level_min == Impl::get_level_min(), "level_min mismatch" );
+    return level_min;
+  }
+
+  int get_level_max() const
+  {return level_max;}
+
   /**
    * Get the LightOctree associated to the current AMR mesh
    * May reallocate LightOctree if mesh has been modified
    **/
   const LightOctree& getLightOctree();
+  
   /// Update LightOctree to make sure next call to getLightOctree() will not reallocate
   void deleteIntermediates();
   void updateLightOctree();
   void updateLightOctreeWithIntermediates(const uint8_t first_mpi_multigrid_level = 0);
 
   //----- MPI info -----
-  MpiComm getMpiComm() const;
+  MpiComm getMpiComm() const
+  { return Impl::getMpiComm(); }
+  /// MPI rank
+  int getRank() const
+  { return Impl::getMpiComm().MPI_Comm_rank(); }
+  // MPI communicator size
+  int getNproc() const
+  { return Impl::getMpiComm().MPI_Comm_size(); }
 
   //----- Octant count -----
   /// Get number of local octants
-  uint32_t getNumOctants() const;
+  uint32_t getNumOctants() const
+  { return Impl::getNumOctants(); }
+
   /// Get number of ghost octants
   uint32_t getNumGhosts() const
   { return Impl::getNumGhosts(); }
@@ -86,26 +172,69 @@ public:
   { return Impl::getNumIntermediateGhosts(); }
 
   /// Get total number of octants across all MPI process
-  uint64_t getGlobalNumOctants() const;
+  uint64_t getGlobalNumOctants() const
+  { return Impl::getGlobalNumOctants(); }
 
   /// Get the global id associated to local octant idx
-  uint64_t getGlobalIdx( uint32_t idx ) const;
+  uint64_t getGlobalIdx( uint32_t idx ) const
+  { return Impl::getGlobalIdx(idx); }
 
-  struct GhostMap_t
-  {
-    Kokkos::View< uint32_t* > send_sizes; // Number of octants to send to each process (of size nb_proc)
-    Kokkos::View< uint32_t* > send_iOcts; // Octants to send (of size sum(send_sizes(i)) )
-    
-    enum Face{
-      XL, XR,
-      YL, YR,
-      ZL, ZR,
-      FACE_COUNT
-    };
-    using CellMask = int;
+  //----- Local Octant info -----
+  /**
+   * Determine if octant idx has a neighbor outside of the simulation domain
+   * Note : periodic neighbors are not outside of domain 
+   **/
+  bool getBound( uint32_t idx ) const
+  { return Impl::getBound(idx); }
 
-    Kokkos::View<CellMask*> send_cell_masks;
-  };
+  /**
+   * Get position of the center of the local cell
+   * NOTE : positions are in the unit cube [0,1]^3
+   **/
+  array_t<real_t, 3> getCenter( uint32_t idx ) const
+  { return Impl::getCenter(idx); }
+
+   /**
+   * Get position of the corner of the local cell
+   * NOTE : positions are in the unit cube [0,1]^3
+   **/
+  array_t<real_t, 3> getCoordinates( uint32_t idx ) const
+  { return Impl::getCoordinates(idx); }
+
+  /**
+   * Get the width of the cell
+   * Note : all cells are square
+   **/ 
+  array_t<real_t, 3> getSize( uint32_t idx ) const
+  { return Impl::getSize(idx); }
+
+  /// Get the AMR level of the local cell
+  uint8_t getLevel( uint32_t idx ) const
+  { return Impl::getLevel(idx); }
+
+
+  //----- Ghost Octant info -----
+  /// Get position of the center of a ghost cell
+  array_t<real_t, 3> getCenterGhost( uint32_t idx ) const
+  { return Impl::getCenterGhost(idx); }  
+
+  /**
+   * Get position of the corner of a ghost cell
+   * NOTE : positions are in the unit cube [0,1]^3
+   **/
+  array_t<real_t, 3> getCoordinatesGhost( uint32_t idx ) const
+  { return Impl::getCoordinatesGhost(idx); }
+
+  /**
+   * Get the width of the ghost cell
+   * Note : all cells are square
+   **/ 
+  array_t<real_t, 3> getSizeGhost(uint32_t idx ) const
+  { return Impl::getSizeGhost(idx); }
+
+  /// Get the AMR level of the ghost cell
+  uint8_t getLevelGhost( uint32_t idx ) const
+  { return Impl::getLevelGhost(idx); }
 
   //----- Mesh modification -----
 
@@ -119,7 +248,18 @@ public:
    * @param compact_levels are the number of levels to keep compact at the bottom of the tree
    *        all suboctants of octants at level (level_max - compact_level) are kept in the same process
    **/
-  GhostMap_t loadBalance(uint8_t compact_levels=0); 
+  void loadBalance(uint8_t compact_levels=0)
+  { 
+    uint32_t nbOcts_old = this->getNumOctants();
+    uint32_t nbGhosts_old = this->getNumGhosts();
+
+    Impl::loadBalance(compact_levels);
+
+    uint32_t nbOcts_new = this->getNumOctants();
+    uint32_t nbGhosts_new = this->getNumGhosts();
+    std::cout << "LoadBalance - rank " << this->getRank() << " octs : " << nbOcts_old << " (" << nbGhosts_old << ")"
+                                                          << " -> "     << nbOcts_new << " (" << nbGhosts_new << ")" << std::endl; 
+  }  
 
   /**
    * @copydoc AMRmesh_impl::loadBalance(uint8)
@@ -128,25 +268,70 @@ public:
    *        for each octant iOct that needs to be moved, values from userData(..., iOct) 
    *        are transfered to the new owning mpi rank
    **/
-  void loadBalance_userdata( int compact_levels, UserData& userData );
+  void loadBalance_userdata( int compact_levels, UserData& userData )
+  { 
+    uint32_t nbOcts_old = this->getNumOctants();
+    uint32_t nbGhosts_old = this->getNumGhosts();
+
+    Impl::loadBalance_userdata(compact_levels, userData); 
+
+    uint32_t nbOcts_new = this->getNumOctants();
+    uint32_t nbGhosts_new = this->getNumGhosts();
+    std::cout << "LoadBalance - rank " << this->getRank() << " octs : " << nbOcts_old << " (" << nbGhosts_old << ")"
+                                                          << " -> "     << nbOcts_new << " (" << nbGhosts_new << ")" << std::endl; 
+  }
 
   /**
    * Set marker for refinement 
    * @param marker +1 to mark iOct for refinement, -1 for coarsening
    **/
-  void setMarker(uint32_t iOct, int marker);
-  void setMarkers( const Kokkos::View<int*>& oct_markers );
+  void setMarker(uint32_t iOct, int marker)
+  { Impl::setMarker(iOct, marker); }
+
+  void setMarkers( const Kokkos::View<int*>& oct_markers )
+  { Impl::setMarkers(oct_markers); }
 
   /**
    * Coarsen and refine octants according to markers set with setMarker()
    * adapt() includes 2:1 balancing in the directions set with `balance_codim` in the constructor
    * NOTE : refining/coarsening octants by more than one level is not supported (yet?)
+   * TODO : remove dummy parameter
    **/
-  void adapt();
+  void adapt(bool dummy = true)
+  { 
+    Impl::adapt(dummy); 
+  }
   /// Refine all octants : same as adapt with all octants marked +1
-  void adaptGlobalRefine();
+  void adaptGlobalRefine()
+  { 
+    Impl::adaptGlobalRefine();
+  }
+  
 
-  const GhostMap_t& getGhostMap() const;
+  bool check21Balance()
+  { return Impl::check21Balance(); }
+  bool checkToAdapt()
+  { return Impl::checkToAdapt(); }
+
+  const Impl& getMesh() const
+  {
+    return *this;
+  }
+
+  Impl& getMesh()
+  {
+    return *this;
+  }
 };
 
 } // namespace dyablo
+
+namespace dyablo {
+
+#ifdef DYABLO_USE_PABLO
+using AMRmesh = AMRmesh_impl<AMRmesh_pablo>;
+#else
+using AMRmesh = AMRmesh_impl<AMRmesh_hashmap_new>;
+#endif
+
+}// namespace dyablo
