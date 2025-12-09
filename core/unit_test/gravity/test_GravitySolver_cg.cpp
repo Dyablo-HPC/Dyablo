@@ -88,7 +88,7 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
   std::cout << "// =========================================\n";
   std::cout << "// Testing GravitySolver_gc...\n";
   std::cout << "// Grid : amr - blocks " << bx << " -  levels " << level_min << " -> " << level_max << " \n";
-  std::cout << "// Boundary conditions : (absorbing, absorbing, periodic) \n";
+  std::cout << "// Boundary conditions : (absorbing, absorbing, absorbing) \n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -96,9 +96,9 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
   {
     int ndim = 3;   
 
-    amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{false,false,true}, level_min, level_max);
+    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{true,true,true}, level_min, level_max);
 
-    for(int level=level_min+1; level<level_max; level++)
+    for(int level=level_min+1; level <= level_max; level++)
     {
       const auto lmesh_host = amr_mesh->getStorage();
       for( uint32_t iOct=0; iOct<amr_mesh->getNumOctants(); iOct++ )
@@ -147,7 +147,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "[run]\n"
     "solver_name=Hydro_Muscl_Block_3D \n"
     "[output]\n"
-    "outputPrefix=test_GravitySolver\n"
+    "outputPrefix=test_GravitySolver_cg\n"
     "write_variables=rho,gphi,gx,gy,gz\n"
     "[amr]\n"
     "use_block_data=yes\n"
@@ -160,8 +160,8 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "boundary_type_xmax=absorbing\n"
     "boundary_type_ymin=absorbing\n"
     "boundary_type_ymax=absorbing\n"
-    "boundary_type_zmin=periodic\n"
-    "boundary_type_zmax=periodic\n"
+    "boundary_type_zmin=absorbing\n"
+    "boundary_type_zmax=absorbing\n"
     "[gravity]\n"
     "gravity_type=field\n"
     "G=1\n"

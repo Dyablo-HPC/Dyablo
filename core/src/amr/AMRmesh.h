@@ -63,7 +63,9 @@ public:
    **/
   const LightOctree& getLightOctree();
   /// Update LightOctree to make sure next call to getLightOctree() will not reallocate
-  void updateLightOctree(); 
+  void deleteIntermediates();
+  void updateLightOctree();
+  void updateLightOctreeWithIntermediates(const uint8_t first_mpi_multigrid_level = 0);
 
   //----- MPI info -----
   MpiComm getMpiComm() const;
@@ -72,7 +74,17 @@ public:
   /// Get number of local octants
   uint32_t getNumOctants() const;
   /// Get number of ghost octants
-  uint32_t getNumGhosts() const;
+  uint32_t getNumGhosts() const
+  { return Impl::getNumGhosts(); }
+
+  /// Get number of local octants
+  uint32_t getNumIntermediateOctants() const
+  { return Impl::getNumIntermediateOctants(); }
+
+  /// Get number of ghost octants
+  uint32_t getNumIntermediateGhosts() const
+  { return Impl::getNumIntermediateGhosts(); }
+
   /// Get total number of octants across all MPI process
   uint64_t getGlobalNumOctants() const;
 
@@ -96,6 +108,12 @@ public:
   };
 
   //----- Mesh modification -----
+
+  void init_intermediates(const uint8_t first_mpi_multigrid_level = 0)
+  { 
+    Impl::init_intermediates(this->getLightOctree(), first_mpi_multigrid_level);
+  }  
+
   /**
    * Change octants distribution to evenly redistribute the load
    * @param compact_levels are the number of levels to keep compact at the bottom of the tree

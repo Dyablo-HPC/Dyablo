@@ -106,7 +106,7 @@ public:
           int dj_count = (offset[IY]==0)?2:1;
           int dk_count = (ndim==3 && offset[IZ]==0)?2:1;
           real_t rho_contrib = 2*2*(ndim - 1)/(di_count*dj_count*dk_count) * (part_mass * volume_fraction) / Vcell;
-
+          //real_t rho_contrib = 2 * (part_mass * volume_fraction) / Vcell;
           foreach_smaller_neighbor<ndim>( iCell_neighbor, offset, Uin.getShape(),
             [&]( const ForeachCell::CellIndex& iCell_sn )
           {

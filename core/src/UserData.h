@@ -38,6 +38,10 @@ public:
         return fields.getShape();
     }
 
+    void update_lightOctree( const LightOctree& lmesh )
+    {
+        fields.update_lightOctree(lmesh);
+    }
     /**
      * Add new fields with unique identifiers 
      * names should not be already present
@@ -45,6 +49,15 @@ public:
     void new_fields( const std::set<std::string>& names)
     {
         fields.new_fields(names);
+    }
+
+    /**
+     * Add new fields for intermediate levels (full tree) 
+     * names should not be already present
+     **/
+    void new_intermediate_fields( const std::set<std::string>& names)
+    {
+        fields.new_intermediate_fields(names);
     }
 
     /// Check if field exists
@@ -56,7 +69,7 @@ public:
     std::set<std::string> getEnabledFields() const
     {
         return fields.getEnabledFields();
-    }   
+    }  
 
     // Get View associated with field name
     const FieldView_t getField(const std::string& name) const
@@ -75,6 +88,11 @@ public:
         fields.delete_field(name);
     }
 
+    void erase_intermediate_field()
+    {
+        fields.erase_intermediate_field();
+    }
+
     void exchange_loadbalance( const ViewCommunicator& ghost_comm )
     {
         fields.exchange_loadbalance(ghost_comm);
@@ -89,6 +107,11 @@ public:
     FieldAccessor getAccessor( const std::vector<FieldAccessor_FieldInfo>& fields_info ) const
     {
         return fields.getAccessor(fields_info);
+    }
+
+    FieldAccessor getAccessor_intermediate( const std::vector<FieldAccessor_FieldInfo>& fields_info ) const
+    {
+        return fields.getAccessor_intermediate(fields_info);
     }
 
     FieldAccessor backup_and_realloc()

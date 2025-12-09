@@ -17,7 +17,16 @@ public:
 
   ~ParticleUpdate_NGP_density() {}
 
-  void update( UserData& U, ScalarSimulationData& scalar_data) 
+  void update( UserData& U, ScalarSimulationData& scalar_data ) 
+  {
+    if( foreach_cell.getDim() == 2 )
+      update_aux<2>(U, scalar_data);
+    else
+      update_aux<3>(U, scalar_data);
+  }
+
+  template< int ndim>
+  void update_aux( UserData& U, ScalarSimulationData& scalar_data) 
   {
     int ndim = foreach_cell.getDim();
 

@@ -69,6 +69,10 @@ dyablo_add_test(utest_morton_utils OFF
   shared/test_morton_utils.cpp
   main.cpp)
 
+  #dyablo_add_test(utest_Restriction ON
+  #amr/test_Restriction.cpp
+  #main.cpp)
+
 dyablo_add_test(utest_AMRmesh ON
   amr/test_AMRmesh.cpp
   main.cpp)
@@ -101,6 +105,10 @@ dyablo_add_test(utest_GravitySolver_cg ON
   gravity/test_GravitySolver_cg.cpp
   main.cpp)
 
+dyablo_add_test(utest_GravitySolver_multigrid ON
+  gravity/test_GravitySolver_multigrid.cpp
+  main.cpp)
+
 foreach( test "${utest_GravitySolver_cg_TEST_LIST}" )
   set_tests_properties(${test} PROPERTIES TIMEOUT 100) 
 endforeach()
@@ -126,8 +134,8 @@ dyablo_add_test(utest_Particles ON
   particles/test_Particles.cpp
   main.cpp)
 
-dyablo_add_test(utest_ParticleUpdate_density ON
-  particles/test_ParticleUpdate_density.cpp
+dyablo_add_test(utest_Mass_Assignment_Scheme ON
+  particles/test_Mass_Assignment_Scheme.cpp
   main.cpp)
 
 ## Implementations registered to a factory that are contained in a separate static library have to be thourouhly tested
@@ -152,4 +160,8 @@ dyablo_add_test(utest_Restart ON
 
 dyablo_add_test(utest_UserData ON
   block_data/test_UserData.cpp
+  main.cpp)
+
+dyablo_add_test(utest_FullTree ON
+  block_data/test_FullTree.cpp
   main.cpp)

@@ -14,6 +14,8 @@ template< typename Impl >
 class GhostCommunicator_impl : protected Impl
 {
 public:
+  using CellArray_shape = AMRBlockForeachCell_CellArray_impl::CellArray_shape;
+
   /**
    * @param mesh AMR mesh to determline neighborhood
    * @param shape shape of the blocks in the arrays
@@ -37,6 +39,10 @@ public:
   {
     return Impl::getNumGhosts();
   }
+  uint32_t getNumIntermediateGhosts() const
+  {
+    return Impl::getNumIntermediateGhosts();
+  }
 
   /***
    * Send ghosts cells for the selected Fields in the accessor
@@ -48,6 +54,18 @@ public:
   {
     Impl::exchange_ghosts(U);
   }
+  void exchange_ghosts_at_level( const UserData::FieldAccessor& U, const uint8_t level ) const
+  {
+    Impl::exchange_ghosts_at_level(U, level);
+  }
+  void exchange_intermediate_ghosts( const UserData::FieldAccessor& U ) const
+  {
+    Impl::exchange_intermediate_ghosts(U);
+  }
+  void exchange_intermediate_ghosts_at_level( const UserData::FieldAccessor& U, const uint8_t level ) const
+  {
+    Impl::exchange_intermediate_ghosts_at_level(U, level);
+  }
 
   /***
    * Send ghosts cells for all fields in the CellArray
@@ -57,6 +75,18 @@ public:
   void exchange_ghosts( const ForeachCell::CellArray_global_ghosted& U ) const
   {
     Impl::exchange_ghosts(U);
+  }
+  void exchange_ghosts_at_level( const ForeachCell::CellArray_global_ghosted& U, const uint8_t level ) const
+  {
+    Impl::exchange_ghosts_at_level(U, level);
+  }
+  void exchange_intermediate_ghosts( const ForeachCell::CellArray_global_ghosted& U ) const
+  {
+    Impl::exchange_intermediate_ghosts(U);
+  }
+  void exchange_intermediate_ghosts_at_level( const ForeachCell::CellArray_global_ghosted& U, const uint8_t level ) const
+  {
+    Impl::exchange_intermediate_ghosts_at_level(U, level);
   }
 
 
@@ -72,10 +102,52 @@ public:
   {
     Impl::reduce_ghosts(U);
   }
+  void reduce_ghosts_at_level( UserData::FieldAccessor& U, const uint8_t level ) const
+  {
+    Impl::reduce_ghosts_at_level(U, level);
+  }
+  void reduce_intermediate_ghosts( UserData::FieldAccessor& U ) const
+  {
+    Impl::reduce_intermediate_ghosts(U);
+  }
+  void reduce_intermediate_ghosts_at_level( UserData::FieldAccessor& U, const uint8_t level) const
+  {
+    Impl::reduce_intermediate_ghosts_at_level(U, level);
+  }
 
   void reduce_ghosts( ForeachCell::CellArray_global_ghosted& U ) const
   {
     Impl::reduce_ghosts(U);
+  }
+  void reduce_ghosts_at_level( ForeachCell::CellArray_global_ghosted& U, const uint8_t level ) const
+  {
+    Impl::reduce_ghosts_at_level(U, level);
+  }
+  void reduce_intermediate_ghosts( ForeachCell::CellArray_global_ghosted& U ) const
+  {
+    Impl::reduce_intermediate_ghosts(U);
+  }
+  void reduce_intermediate_ghosts_at_level( ForeachCell::CellArray_global_ghosted& U, const uint8_t level) const
+  {
+    Impl::reduce_intermediate_ghosts_at_level(U, level);
+  }
+
+  void init_intermediates( 
+    const AMRmesh& mesh, 
+    const ForeachCell::CellArray_global_ghosted::Shape_t& shape, 
+    const uint32_t ghost_count, 
+    const MpiComm& mpi_comm )
+  {
+    Impl::init_intermediates(mesh.getMesh(), shape, ghost_count, mpi_comm);
+  }
+
+  void sort_ghosts_by_levels(const LightOctree& lmesh, const uint8_t level_max)
+  {
+    Impl::sort_ghosts_by_levels(lmesh, level_max);
+  }
+  void sort_intermediate_ghosts_by_levels(const LightOctree& lmesh, const uint8_t level_max)
+  {
+    Impl::sort_intermediate_ghosts_by_levels(lmesh, level_max);
   }
 
 };
