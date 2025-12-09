@@ -511,7 +511,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, const GhostCommPair& 
   const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
   mpi_comm.MPI_Allreduce( &rho_mean, &rho_mean, 1, MpiComm::MPI_Op_t::SUM );
   rho_mean /= Vtot;
-  if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
+  //if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
 
   const bool cosmo_run = pdata->cosmo_run;
   real_t aexp = 1.;
@@ -722,7 +722,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, const GhostComm
   {
     const int iter = scalar_data.get<int>("iter");
     step = iter;
-    if (mpi_rank == 0) printf("Step = %d\n", step);
+    //if (mpi_rank == 0) printf("Step = %d\n", step);
   } 
   catch (const std::runtime_error& e) 
   {
@@ -813,7 +813,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   // Update force field in U from potential
   mesh_utils::copy_fields<Target::ALL>(foreach_cell, U, Uintermediate, pdata->octree_by_level, level_coarse, local_level_max_found, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
-  if (mpi_rank == 0) printf("Now compute Force\n");
+  //if (mpi_rank == 0) printf("Now compute Force\n");
 
   GhostCommunicator_full_blocks ghost_comm_full_blocks(amr_mesh, U.getShape(), -1);
   auto Uexchange = U_.getAccessor({{"gphi", Iphi}});
@@ -831,7 +831,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   amr_mesh.deleteIntermediates();
   U_.update_lightOctree(lmesh);
 
-  if (mpi_rank == 0) printf("Out of multigrid\n");
+  //if (mpi_rank == 0) printf("Out of multigrid\n");
 
   pdata->timers.get("GravitySolver_multigrid").stop();
 }

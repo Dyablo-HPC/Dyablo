@@ -28,8 +28,6 @@ public:
   template< int ndim>
   void update_aux( UserData& U, ScalarSimulationData& scalar_data) 
   {
-    int ndim = foreach_cell.getDim();
-
     timers.get("ParticleUpdate_NGP_density").start();
 
     enum VarIndex_g{

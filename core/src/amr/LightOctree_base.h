@@ -15,7 +15,7 @@ namespace dyablo {
 class LightOctree_base{
 public:
     
-    /// Index to an octant
+    /// Index to a PABLO octant
     struct OctantIndex
     {
         uint32_t iOct; //! PABLO's Octant index
@@ -112,8 +112,8 @@ public:
      * findNeighbors({1,true},{ 1, 1, 0}) -> 6 (Note that there is only 1 smaller neighbor in corners)
      * ```
      *
-     * @note findNeighbor(), always returns all neighbors in corner 
-     * @note Requesting a neighbor outside the domain when octree is not periodic returns 
+     * @note findNeighbor(), unlike PABLO's, always returns all neighbors in corner 
+     * @note Requesting a neighbor outside the domain when PABLO octree is not periodic returns 
      *       an empty neighbor list (but you should use isBoundary() if you only want to test that)
      **/
     NeighborList findNeighbors( const OctantIndex& iOct, const offset_t& offset ) const;

@@ -173,6 +173,8 @@ public:
   using CellArray_patch = typename PatchManager_t::CellArray_patch;
 
 private:
+  template< typename View_t >
+  using CellArray_base = AMRBlockForeachCell_CellArray_impl::CellArray_base<View_t>;
   using CData = AMRBlockForeachCell_CData;
   AMRmesh& pmesh;
   // Struct constant parameters for all patches 
@@ -275,14 +277,19 @@ public:
     uint32_t bx = cdata.bx;
     uint32_t by = cdata.by;
     uint32_t bz = cdata.bz;
+    int nbCellsPerOct = bx*by*bz;
     int nbFields = fieldMgr.nbfields();
     
     auto fm = fieldMgr.get_id2index();
 
     DYABLO_ASSERT_HOST_RELEASE( cdata.ndim != 2 || bz==1, "bz should be 1 in 2D" );
 
+    DataArrayBlock U(name, nbCellsPerOct, nbFields, nbOcts );
+    DataArrayBlock Ughost(name+"ghost", nbCellsPerOct, nbFields, nbGhosts );
+
     const LightOctree& lmesh = pmesh.getLightOctree();
-    return CellArray_global_ghosted(name, CellArray_global_ghosted::Shape_t{{bx, by, bz, (uint32_t)nbFields, (uint32_t)nbOcts, (uint32_t)nbGhosts, (uint32_t)0}, lmesh}, fm);
+
+    return CellArray_global_ghosted(CellArray_global{U, bx, by, bz, (uint32_t)U.extent(2), fm}, Ughost, lmesh);
   }
   /**
    * Reserve a new temporary ghosted cell array local to each patch. 
@@ -368,8 +375,8 @@ public:
    * Same as a single foreach_cell inside foreach_patch with no temporaries
    * Patch policy is ignored here
    **/
-  template <typename IterationSpace_t, typename Function>
-  void foreach_cell(const std::string& kernel_name, const IterationSpace_t& iter_space, const Function& f) const
+  template <typename Function>
+  void foreach_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f) const
   {
     const uint32_t bx = iter_space.bx;
     const uint32_t by = iter_space.by;
@@ -497,8 +504,8 @@ public:
    * @param reducer is a Kokkos reducer (eg: Kokkos::Sum<double>) this is the last parameter used in Kokkos::parallel_reduce
    *                (it cannot be just a scalar to perform the default sum operation)
    **/
-  template <typename IterationSpace_t, typename Function, typename... Reducer_t>
-  void reduce_cell(const std::string& kernel_name, const IterationSpace_t& iter_space, const Function& f, const Reducer_t&... reducer) const
+  template <typename Function, typename... Reducer_t>
+  void reduce_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f, const Reducer_t&... reducer) const
   {
     const uint32_t bx = iter_space.bx;
     const uint32_t by = iter_space.by;
@@ -535,8 +542,8 @@ public:
   }
 
   /// Use Kokkos::Sum as default reducer for reduce_cell
-  template <typename IterationSpace_t, typename Function, typename... Value_t>
-  void reduce_cell(const std::string& kernel_name, const IterationSpace_t& iter_space, const Function& f, Value_t&... reducer) const
+  template <typename Function, typename... Value_t>
+  void reduce_cell(const std::string& kernel_name, const CellArray_shape& iter_space, const Function& f, Value_t&... reducer) const
   {
     reduce_cell(kernel_name, iter_space, f, Kokkos::Sum<Value_t>(reducer)...);
   }

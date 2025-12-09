@@ -29,35 +29,36 @@ void run_test()
   std::cout << "==================================\n";
 
   // ================================
-  // stage 1 : create a mesh
+  // stage 1 : create a PABLO mesh
   // ================================
 
-  /**<Instantation of a nDimensional uniform tree.*/
+  /**<Instantation of a nDimensional pablo uniform object.*/
   // Set 2:1 balance
   // codim 1 ==> balance through faces
   // codim 2 ==> balance through faces and corner
   // codim 3 ==> balance through faces, edges and corner (3D only)
   int level_max = 3;
   int level_min = 0;
-  dyablo::AMRmesh amr_mesh(dim, {true,true,true}, level_min, level_max);
+  int codim = dim; 
+  dyablo::AMRmesh amr_mesh(dim, codim, {true,true,true}, level_min, level_max);
 
   // stage 1
   amr_mesh.adaptGlobalRefine();
 
   // stage 2
   amr_mesh.setMarker(1,1);
-  amr_mesh.adapt();
+  amr_mesh.adapt(true);
 
   // stage 3
   if (dim==2) 
   {
     amr_mesh.setMarker(3,1);
-    amr_mesh.adapt();
+    amr_mesh.adapt(true);
   }
   else
   {
     amr_mesh.setMarker(5,1);
-    amr_mesh.adapt();
+    amr_mesh.adapt(true);
   }
   std::cout << "Mesh size is " << amr_mesh.getNumOctants() << "\n";
 
@@ -435,8 +436,6 @@ void run_test()
 //template< typename LightOctree_t >
 void test_perf()
 {
-  using LightOctree_t = dyablo::LightOctree;
-
   constexpr int level_min = 5; //! Min AMR level
   constexpr int level_max = 8; //! Max AMR level
   constexpr int ndim = 3; //! 3D
@@ -449,22 +448,18 @@ void test_perf()
   std::cout << "   LightOctree perf \n";
   std::cout << "==================================\n";
 
-  std::cout << "Setup AMR mesh ..." << std::endl;
+  std::cout << "Setup PABLO mesh ..." << std::endl;
   //uint8_t CODIM_FACE = 1;
   //uint8_t CODIM_EDGE = 2;
-  dyablo::AMRmesh amr_mesh(ndim, {true,true,true}, level_min, level_max);
+  int CODIM_CORNER = 3;
+  dyablo::AMRmesh amr_mesh(ndim, CODIM_CORNER, {true,true,true}, level_min, level_max);
   {
     // Refine over a circle until level_max
     for(int level=level_min; level<level_max; level++)
     {
-      uint32_t nbOcts = amr_mesh.getNumOctants();
-      LightOctree_t lmesh = amr_mesh.getLightOctree();
-      Kokkos::View<int*> markers("markers", nbOcts);
-
-      Kokkos::parallel_for( "mark_octants", nbOcts,
-        KOKKOS_LAMBDA( uint32_t iOct )
+      for(uint32_t iOct=0; iOct<amr_mesh.getNumOctants(); iOct++)
       {
-        auto center = lmesh.getCenter({iOct, false});
+        auto center = amr_mesh.getCenter(iOct);
         center[IX] -= 0.5;
         center[IY] -= 0.5;
         center[IZ] -= 0.5;
@@ -474,15 +469,16 @@ void test_perf()
         real_t rmax2 = refine_circle_radius_max*refine_circle_radius_max;
         if( rmin2 <= d2 && d2 <= rmax2 )
         {
-          markers(iOct) = 1;
+          amr_mesh.setMarker(iOct, 1);
         }
-      });
-      amr_mesh.setMarkers(markers);
+      }
       amr_mesh.adapt();
     }
   }
   uint64_t nbOct = amr_mesh.getNumOctants();
   std::cout << " Octant count : " << nbOct << std::endl;
+
+  using LightOctree_t = dyablo::LightOctree;
 
   std::cout << "Construct LightOctree..." << std::endl;
 

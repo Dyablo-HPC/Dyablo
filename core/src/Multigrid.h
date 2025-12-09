@@ -90,12 +90,12 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   const level_t global_level_max_found = pdata->global_level_max_found;
   const real_t epsilon = pdata->MG_eps;
 
-  if (mpi_rank == 0) printf("Coarse Multigrid\n");
+  //if (mpi_rank == 0) printf("Coarse Multigrid\n");
 
   real_t residual_value = std::numeric_limits<real_t>::max();
   residual<KernelMode::UNIFORM>(level_coarse);
   residual_value = residual_norm(level_coarse);
-  if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
+  //if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
 
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse);
@@ -119,12 +119,12 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
     V_cycle_uniform(U_, level_coarse, ghost_comms);
     residual<KernelMode::UNIFORM>(level_coarse);
     residual_value = residual_norm(level_coarse);
-    if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
+   // if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
 
   mesh_utils::copy_fields<Target::ALL>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level_coarse, level_coarse, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   
-  if (mpi_rank == 0) printf("AMR Multigrid\n");
+  //if (mpi_rank == 0) printf("AMR Multigrid\n");
 
   for (level_t ilevel = level_coarse+1; ilevel <= global_level_max_found; ilevel++) 
   {
@@ -149,7 +149,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
       V_cycle_amr(U_, ilevel, ilevel, ghost_comms);
       residual<KernelMode::AMR_FINEST>(ilevel);
       residual_value = residual_norm(ilevel);
-      if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
+      //if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
     } while (residual_value > threshold);
     
     mesh_utils::copy_fields<Target::ALL>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, ilevel, ilevel, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));

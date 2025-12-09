@@ -217,7 +217,7 @@ private:
   std::shared_ptr<AMRmesh> init_amr_mesh( ConfigMap& configMap )
   {
     AMRmesh::Parameters p = AMRmesh::parse_parameters(configMap);
-    return std::make_shared<AMRmesh>( p.dim, p.periodic, p.level_min, p.level_max,
+    return std::make_shared<AMRmesh>( p.dim, p.dim, p.periodic, p.level_min, p.level_max, 
                                       p.coarse_grid_size );
   }
 public:

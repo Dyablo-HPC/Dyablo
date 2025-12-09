@@ -83,7 +83,7 @@ public:
     // TODO : remove this and copy Uin->Uout in timeloop or field creation logic
     foreach_cell.foreach_cell( "Hyperbolic_euler::init",
       Uout.getShape(),
-      KOKKOS_LAMBDA(const CellIndex &iCell) 
+      CELL_LAMBDA(const CellIndex &iCell) 
     {
       ConsState uC = policy.getConsState(Uin, iCell);
       policy.setConsState(Uout, iCell, uC);
@@ -92,7 +92,7 @@ public:
     // Setting the ghosts to 0 to accumulate fluxes
     foreach_cell.foreach_ghost_cell( "Hyperbolic_euler::resetting_ghosts",
       Uout.getShape(),
-      KOKKOS_LAMBDA(const CellIndex &iCell) 
+      CELL_LAMBDA(const CellIndex &iCell) 
     {
       ConsState empty_state{};
       policy.setConsState(Uout, iCell, empty_state);
@@ -132,7 +132,7 @@ public:
       });
 
       patch.foreach_cell( Uout.getShape(), 
-        KOKKOS_LAMBDA( const CellIndex& iCell_Uout )
+        CELL_LAMBDA( const CellIndex& iCell_Uout )
       {
         // Return Slope at position iCell
         auto get_slope = [&](const CellIndex &iCell_Uin, const CellIndex &iCell_Qpatch, ComponentIndex3D dir) 
@@ -267,7 +267,7 @@ public:
     // Reducing the ghosts to accumulate the flux in the data arrays 
     int ghost_count = 1;
     GhostCommunicator_partial_blocks ghost_comm ( 
-      foreach_cell.get_amr_mesh(),
+      foreach_cell.get_amr_mesh().getMesh(),
       Uout.getShape(),
       ghost_count );
     ghost_comm.reduce_ghosts( Uout );

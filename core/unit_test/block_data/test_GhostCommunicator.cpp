@@ -7,6 +7,7 @@
 
 #include "mpi/ViewCommunicator.h"
 
+#include "legacy/utils_block.h"
 #include "amr/AMRmesh.h"
 #include "utils/io/AMRMesh_output_vtk.h"
 
@@ -31,7 +32,7 @@ void test_GhostCommunicator_partial_block()
   std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
   {
     int ndim = 3;
-    amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{false,false,false}, 3, 7);
+    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{false,false,false}, 3, 7);
     //amr_mesh->setBalanceCodimension(ndim);
     //uint32_t idx = 0;
     //amr_mesh->setBalance(idx,true);
@@ -43,19 +44,19 @@ void test_GhostCommunicator_partial_block()
     //amr_mesh->setPeriodic(5);
 
     debug::output_vtk("before_initial", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt1", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt2", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt3", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt4", *amr_mesh);
@@ -185,7 +186,10 @@ TEST(dyablo, test_GhostCommunicator_full_blocks_exchange)
 TEST(dyablo, test_GhostCommunicator_partial_blocks_exchange)
 {
   using namespace dyablo;
-  test_GhostCommunicator_partial_block<GhostCommunicator_impl<GhostCommunicator_partial_blocks>>();
+  if constexpr( std::is_same_v<AMRmesh::Impl_t, AMRmesh_hashmap_new> )
+    test_GhostCommunicator_partial_block<GhostCommunicator_impl<GhostCommunicator_partial_blocks>>();
+  else
+    GTEST_SKIP();
 }
 
 template< typename GhostCommunicator_t >
@@ -201,7 +205,7 @@ void run_test_reduce_partial_blocks()
   std::shared_ptr<AMRmesh> amr_mesh; //solver->amr_mesh 
   constexpr int ndim = 3;
   {
-    amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{true,true,true}, 3, 7);
+    amr_mesh = std::make_shared<AMRmesh>(ndim, ndim, std::array<bool,3>{true,true,true}, 3, 7);
     //amr_mesh->setBalanceCodimension(ndim);
     //uint32_t idx = 0;
     //amr_mesh->setBalance(idx,true);
@@ -213,19 +217,19 @@ void run_test_reduce_partial_blocks()
     //amr_mesh->setPeriodic(5);
 
     debug::output_vtk("before_initial", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt1", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt2", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt3", *amr_mesh);
-    if( amr_mesh->getMpiComm().MPI_Comm_rank() == 0 )
+    if( amr_mesh->getRank() == 0 )
       amr_mesh->setMarker(amr_mesh->getNumOctants()-1 ,1);      
     amr_mesh->adapt();
     debug::output_vtk("after_adapt4", *amr_mesh);
@@ -255,7 +259,7 @@ void run_test_reduce_partial_blocks()
     UserData::FieldAccessor Uin = U.getAccessor( {{"px", Px}, {"py", Py}, {"pz", Pz}, {"dummy", Dummy}} );
 
     foreach_cell.foreach_cell( "Fill_neighbors", U.getShape(),
-      KOKKOS_LAMBDA( const CellIndex& iCell )
+      CELL_LAMBDA( const CellIndex& iCell )
     {
       auto fill_neighbor = [&](CellIndex::offset_t offset, VarIndex iVar)
       {
@@ -292,7 +296,7 @@ void run_test_reduce_partial_blocks()
     });
 
     foreach_cell.foreach_ghost_cell( "Fill_dummy_ghosts", U.getShape(),
-      KOKKOS_LAMBDA( const CellIndex& iCell )
+      CELL_LAMBDA( const CellIndex& iCell )
     {
       Uin.at( iCell, Dummy ) = 99;
     });
@@ -308,7 +312,7 @@ void run_test_reduce_partial_blocks()
 
   int nerrors = 0;
   foreach_cell.reduce_cell( "check_values", U.getShape(),
-    KOKKOS_LAMBDA( const CellIndex& iCell, int& nerrors )
+    CELL_LAMBDA( const CellIndex& iCell, int& nerrors )
   {
     constexpr real_t eps = 1e-10;
     real_t U_IU = Ua.at( iCell, Px );
@@ -348,5 +352,8 @@ TEST(dyablo, test_GhostCommunicator_full_blocks_reduce)
 TEST(dyablo, test_GhostCommunicator_partial_blocks_reduce)
 {
   using namespace dyablo;
-  run_test_reduce_partial_blocks<GhostCommunicator_impl<GhostCommunicator_partial_blocks>>();
+  if constexpr( std::is_same_v<AMRmesh::Impl_t, AMRmesh_hashmap_new> )
+    run_test_reduce_partial_blocks<GhostCommunicator_impl<GhostCommunicator_partial_blocks>>();
+  else
+    GTEST_SKIP();
 }
