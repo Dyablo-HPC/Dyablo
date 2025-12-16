@@ -286,7 +286,7 @@ void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, const level_t current_lev
 
   m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
 
-  if ( std::max(0, finest_level - 3) == current_level ) 
+  if ( std::max(0, finest_level - pdata->mg_amr_level_range + 1) == current_level ) 
   { // TODO: finest - 2 seems to works aswell for spherical symmetry. Check for more realistic cases
     smoothing<KernelMode::INTERMEDIATE_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
     if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
