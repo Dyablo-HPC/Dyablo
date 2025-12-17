@@ -4,8 +4,8 @@ namespace dyablo {
 
 enum KernelMode {
   UNIFORM,
-  AMR_FINEST,
-  INTERMEDIATE_CORRECTION,
+  AMR,
+  AMR_CORRECTION,
   COUNT
 };
 
