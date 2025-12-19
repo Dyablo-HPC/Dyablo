@@ -27,7 +27,6 @@ public:
   using level_t = uint8_t;
   using Shape_t = UserData_fields::FieldView_t::Shape_t;
   using Data = typename Theory_impl::Data;
-  using Target_t = dyablo::Target;
 
   Multigrid() = default;
   Multigrid(Theory_impl& theory) : m_theory(theory)
@@ -35,18 +34,13 @@ public:
   ~Multigrid() = default;
   // Multigrid 
   void solve(UserData& U_, const GhostCommPair& ghost_comms);
-  void vcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void vcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void vcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
-  void vcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
-  void fcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void fcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void fcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
-  void fcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
-  void wcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void wcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
-  void wcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
-  void wcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms);
+  template<MgGrid grid, Cycle cycle> void mg_cycle(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms);
+  template<MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target> void mg_cycle_kernel(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms);
+  template<MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target, std::size_t... Is> void mg_cycle_impl(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms, std::index_sequence<Is...>);
+  template<std::size_t I, MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target> void mg_cycle_pass(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms);
+  template<MgGrid grid, KernelMode kernel_mode, Target target, typename RecurseFn> void mg_descent(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms, RecurseFn&& recurse);
+  template<Target target> void Restrict(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
+  template<Target target> void Prolongation(UserData& U_, const level_t level, const GhostCommPair& ghost_comms);
   real_t residual_norm(const level_t level);
   real_t truncation_norm(const level_t level);
   bool check_parents();
@@ -126,7 +120,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
   do
   { 
     mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, 0, level_coarse - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-    vcycle_solve_coarse(U_, level_coarse, ghost_comms);
+    mg_cycle<MgGrid::COARSE, Cycle::V>(U_, level_coarse, 0, ghost_comms);
     residual<KernelMode::UNIFORM>(level_coarse);
     residual_value = residual_norm(level_coarse);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
@@ -157,7 +151,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
     do
     { 
       mesh_utils::fill_fields<Target::ALL>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, coarsest_amr_level, ilevel - 1, kokkos_array<int>(Isolution, Iresidual), kokkos_array<real_t>(0., 0.));
-      vcycle_solve_amr(U_, ilevel, ilevel, ghost_comms);
+      mg_cycle<MgGrid::AMR, Cycle::V>(U_, ilevel, coarsest_amr_level, ghost_comms);
       residual<KernelMode::AMR>(ilevel);
       residual_value = residual_norm(ilevel);
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
@@ -178,21 +172,101 @@ void Multigrid<Theory_impl>::solve(UserData& U_, const GhostCommPair& ghost_comm
  * @param[in] level The current multigrid level on which to perform the V-cycle.
  * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
+
 template<class Theory_impl>
-void Multigrid<Theory_impl>::vcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
+template<MgGrid grid, Cycle cycle>
+void Multigrid<Theory_impl>::mg_cycle(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms)
+{
+    constexpr KernelMode kernel = KernelSelector<grid>::fine;
+    constexpr Target target = TargetSelector::fine;
+    mg_cycle_kernel<grid, cycle, kernel, target>(U_, level, coarsest_level, ghost_comms);
+}
+
+template<class Theory_impl>
+template<MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target>
+void Multigrid<Theory_impl>::mg_cycle_kernel(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms)
+{
+  const ForeachCell& foreach_cell = pdata->foreach_cell;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
+  const bool isMPILevel = isDistributed &&
+                          (level >= pdata->first_mpi_multigrid_level);
+
+  /** std::make_index_sequence<N> generates the type
+   *   std::index_sequence<0, 1, ..., N-1>
+   * which is then used to *unroll* the recursion at compile time.
+  **/
+  mg_cycle_impl<grid, cycle, kernel_mode, target>(U_, level, coarsest_level, ghost_comms, std::make_index_sequence<CyclePolicy<cycle>::passes>{});
+
+  // Post-smoothing
+  smoothing<kernel_mode>(U_, pdata->Npost, level, ghost_comms.minimal);
+  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms.blockwide);
+}
+
+template<class Theory_impl>
+template<MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target, std::size_t... Is>
+void Multigrid<Theory_impl>::mg_cycle_impl(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms, std::index_sequence<Is...>)
+{
+  /* This fold expression expands into one mg_descent call per index Is.
+   * For example: V-cycle  -> Is = {0}, F-cycle  -> Is = {0, 1}, W-cycle  -> Is = {0, 1} */
+  ( 
+    mg_cycle_pass<Is, grid, cycle, kernel_mode, target>(U_, level, coarsest_level, ghost_comms), 
+    ... 
+  );
+}
+
+template<class Theory_impl>
+template<std::size_t I, MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target>
+void Multigrid<Theory_impl>::mg_cycle_pass(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms)
+{
+  mg_descent<grid, kernel_mode, target>(U_, level, coarsest_level, ghost_comms,
+    [this]<KernelMode km>(auto& U, auto l, auto c, auto& g)
+  {
+    // Coarser levels always solve correction equations on intermediates
+    mg_cycle_kernel<grid, CyclePolicy<cycle>::next[I], km, Target::INTERMEDIATES>(U, l, c, g);
+  });
+}
+
+
+template<class Theory_impl>
+template<MgGrid grid, KernelMode kernel_mode, Target target, typename RecurseFn>
+void Multigrid<Theory_impl>::mg_descent(UserData& U_, const level_t level, const level_t coarsest_level, const GhostCommPair& ghost_comms, RecurseFn&& recurse)
+{
+  constexpr KernelMode coarser_kernel = KernelSelector<grid>::coarser;
+  const ForeachCell& foreach_cell = pdata->foreach_cell;
+  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
+  const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
+
+  smoothing<kernel_mode>(U_, pdata->Npre, level, ghost_comms.minimal);
+  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms.minimal);
+  residual<kernel_mode>(level);
+  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<target>(U_, level, {"res"}, ghost_comms.minimal);
+
+  Restrict<target>(U_, level, ghost_comms);
+
+  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
+  if (level - 1 == coarsest_level)
+  { 
+    smoothing<coarser_kernel>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
+    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
+  }
+  else 
+    recurse.template operator()<coarser_kernel>(U_, level - 1, coarsest_level, ghost_comms);
+
+  Prolongation<target>(U_, level, ghost_comms);
+}
+
+
+template<class Theory_impl> 
+template<Target target> 
+void Multigrid<Theory_impl>::Restrict(UserData& U_, const level_t level, const GhostCommPair& ghost_comms)
+{
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
   const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
-  
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"res"}, ghost_comms.minimal);
 
   mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
+  mesh_utils::restriction_from_children<target>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
   if (isFirstMPILevel) 
     reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
   else if (isMPILevel)
@@ -200,761 +274,18 @@ void Multigrid<Theory_impl>::vcycle_solve_coarse(UserData& U_, const level_t lev
     mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
     mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
   }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else vcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.blockwide);
 }
 
-/**
- * @brief Perform a multigrid V-cycle correction on a uniform grid at a given level.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It is called recursively, and by vcycle_solve_coarse.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] level The current multigrid level on which to perform the V-cycle.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::vcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
+template<class Theory_impl> 
+template<Target target> 
+void Multigrid<Theory_impl>::Prolongation(UserData& U_, const level_t level, const GhostCommPair& ghost_comms)
+{
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
   const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
   
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else vcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
-}
-
-
-/**
- * @brief Perform a multigrid V-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls vcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::vcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else vcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR>(U_, pdata->Npost, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
-}
-
-/**
- * @brief Perform a multigrid V-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls vcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::vcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR_CORRECTION>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else vcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npost, current_level, ghost_comms.minimal);  
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
-}
-
-/**
- * @brief Perform a multigrid F-cycle to solve a solution on a uniform grid at a given level.
- * 
- * This function applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls fcycle_correction_coarse for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] level The current multigrid level on which to perform the F-cycle.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::fcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
-  
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else fcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else vcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.blockwide);
-}
-
-/**
- * @brief Perform a multigrid F-cycle correction on a uniform grid at a given level.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It is called recursively, and by fcycle_solve_coarse.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] level The current multigrid level on which to perform the F-cycle.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::fcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
-  
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else fcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else vcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
-}
-
-/**
- * @brief Perform a multigrid V-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls vcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::fcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"res"}, ghost_comms.minimal);
-  
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else fcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal); 
-  residual<KernelMode::AMR>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else vcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR>(U_, pdata->Npost, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
-}
-
-/**
- * @brief Perform a multigrid V-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls vcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::fcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR_CORRECTION>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
-  
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else fcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level, ghost_comms.minimal);  
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal); 
-  residual<KernelMode::AMR_CORRECTION>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else vcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npost, current_level, ghost_comms.minimal);  
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
-}
-
-/**
- * @brief Perform a multigrid W-cycle to solve a solution on a uniform grid at a given level.
- * 
- * This function applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls wcycle_correction_coarse for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] level The current multigrid level on which to perform the W-cycle.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::wcycle_solve_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
-  
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else wcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else wcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.blockwide);
-}
-
-/**
- * @brief Perform a multigrid W-cycle correction on a uniform grid at a given level.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It is called recursively, and by wcycle_solve_coarse.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] level The current multigrid level on which to perform the W-cycle.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::wcycle_correction_coarse(UserData& U_, const level_t level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (level >= pdata->first_mpi_multigrid_level);
-  
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else wcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::UNIFORM>(level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"res"}, ghost_comms.minimal);  
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level - 1, level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs));
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(level - 1);
-  if (level == 1) 
-  {
-    smoothing<KernelMode::UNIFORM>(U_, pdata->Npre, level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level - 1, {"solution"}, ghost_comms.blockwide);
-  }
-  else wcycle_correction_coarse(U_, level - 1, ghost_comms);
-    
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::UNIFORM>(U_, pdata->Npost, level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms.blockwide);
-}
-
-/**
- * @brief Perform a multigrid W-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls wcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::wcycle_solve_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"res"}, ghost_comms.minimal);
-  
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else wcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal); 
-  residual<KernelMode::AMR>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else wcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::BOTH>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR>(U_, pdata->Npost, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::BOTH>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
-}
-
-/**
- * @brief Perform a multigrid W-cycle to solve a solution on an Adaptive Mesh Refinement (AMR) hierarchy.
- * 
- * This function recursively applies pre- and post-smoothing steps, computes residuals,
- * performs restriction and prolongation operations between AMR levels, and handles MPI ghost
- * data exchanges for distributed memory parallelism. It calls wcycle_correction_amr for recursive correction.
- * 
- * @param[in] U_ Reference to the user data containing solution and residual arrays.
- * @param[in] current_level The current multigrid AMR level to process.
- * @param[in] finest_level The finest AMR level in the hierarchy.
- * @param[in] ghost_comms Pair of ghost communicators (blockwide/minimal)
- */
-template<class Theory_impl>
-void Multigrid<Theory_impl>::wcycle_correction_amr(UserData& U_, const level_t current_level, const level_t finest_level, const GhostCommPair& ghost_comms) 
-{  
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool isDistributed = foreach_cell.get_amr_mesh().getNproc() > 1;
-  const bool isFirstMPILevel = isDistributed && (current_level == pdata->first_mpi_multigrid_level);
-  const bool isMPILevel = isDistributed && (current_level >= pdata->first_mpi_multigrid_level);
-  const level_t coarsest_amr_level = std::max(0, finest_level - pdata->mg_amr_level_range - 1);
-
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level, ghost_comms.minimal);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  residual<KernelMode::AMR_CORRECTION>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
-  
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else wcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level, ghost_comms.minimal);  
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal); 
-  residual<KernelMode::AMR_CORRECTION>(current_level);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"res"}, ghost_comms.minimal);
-
-  mesh_utils::fill_fields<Target::ALL_INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level - 1, kokkos_array<int>(Irhs), kokkos_array<real_t>(0.));
-  mesh_utils::restriction_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level - 1, current_level, kokkos_array<int>(Iresidual), kokkos_array<int>(Irhs));
-  if (isFirstMPILevel) 
-    reduce_nonMPI_levels(pdata->first_mpi_multigrid_level - 1, kokkos_array<int>(Irhs)); 
-  else if (isMPILevel)
-  {
-    mesh_utils::reduce_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.blockwide);
-    mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"rhs"}, ghost_comms.minimal);
-  }
-
-  m_theory.template initialise_lhs_from_rhs<Target::ALL_INTERMEDIATES>(current_level - 1);
-  if ( coarsest_amr_level == current_level - 1 ) 
-  {
-    smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npre, current_level - 1, ghost_comms.minimal);
-    if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level - 1, {"solution"}, ghost_comms.blockwide);
-  } 
-  else wcycle_correction_amr(U_, current_level - 1, finest_level, ghost_comms); 
-  
-  mesh_utils::prolongation_from_children<Target::INTERMEDIATES>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, current_level, Isolution);
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.minimal);
-  smoothing<KernelMode::AMR_CORRECTION>(U_, pdata->Npost, current_level, ghost_comms.minimal);  
-  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, current_level, {"solution"}, ghost_comms.blockwide); 
+  mesh_utils::prolongation_from_children<target>(foreach_cell, pdata->U, pdata->Uintermediate, pdata->octree_by_level, level, Isolution);
+  if (isMPILevel) mesh_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms.minimal);
 }
 
 /**

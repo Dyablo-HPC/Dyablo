@@ -19,18 +19,6 @@ struct GhostCommPair {
   GhostCommunicator blockwide;
 };
 
-enum class Target {
-  LEAVES,
-  INTERMEDIATES,
-  BOTH,
-  GHOST_LEAVES,
-  GHOST_INTERMEDIATES,
-  BOTH_GHOSTS,
-  ALL_LEAVES,
-  ALL_INTERMEDIATES,
-  ALL,
-};
-
 using level_t = uint8_t;
 using Shape_t = UserData_fields::FieldView_t::Shape_t;
 using CellIndex = typename ForeachCell::CellIndex;
