@@ -125,7 +125,7 @@ public:
         int allocated_field_count = fields.nbfields();
         if( needed_field_count > allocated_field_count )
         {   // Not enough fields : resize to add fields
-            std::cout << "Reallocate : add fields " << allocated_field_count << " -> " << max_field_count << std::endl;
+          //  std::cout << "Reallocate : add fields " << allocated_field_count << " -> " << max_field_count << std::endl;
             extend_fields_aux(foreach_cell, fields, nbOcts, nbGhosts, max_field_count);
         }
 
