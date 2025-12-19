@@ -195,7 +195,7 @@ void Multigrid<Theory_impl>::mg_cycle_kernel(UserData& U_, const level_t level, 
    *   std::index_sequence<0, 1, ..., N-1>
    * which is then used to *unroll* the recursion at compile time.
   **/
-  mg_cycle_impl<grid, cycle, kernel_mode, target>(U_, level, coarsest_level, ghost_comms, std::make_index_sequence<CyclePolicy<cycle>::passes>{});
+  mg_cycle_impl<grid, cycle, kernel_mode, target>(U_, level, coarsest_level, ghost_comms, std::make_index_sequence<std::tuple_size_v<decltype(CyclePolicy<cycle>::next)>>{});
 
   // Post-smoothing
   smoothing<kernel_mode>(U_, pdata->Npost, level, ghost_comms.minimal);

@@ -22,7 +22,7 @@ enum class Target {
 };
 
 
-enum class Cycle { V, F, W, COUNT };
+enum class Cycle { V, F, W, COUNT }; // Add K later?
 enum class MgGrid { COARSE, AMR, COUNT };
 
 template<Cycle C>
@@ -30,20 +30,17 @@ struct CyclePolicy;
 template<>
 struct CyclePolicy<Cycle::V>
 {
-  static constexpr int passes = 1;
-  static constexpr Cycle next[1] = { Cycle::V };
+  static constexpr std::array<Cycle, 1> next = { Cycle::V };
 };
 template<>
 struct CyclePolicy<Cycle::F>
 {
-  static constexpr int passes = 2;
-  static constexpr Cycle next[2] = { Cycle::F, Cycle::V };
+  static constexpr std::array<Cycle, 2> next = { Cycle::F, Cycle::V };
 };
 template<>
 struct CyclePolicy<Cycle::W>
 {
-  static constexpr int passes = 2;
-  static constexpr Cycle next[2] = { Cycle::W, Cycle::W };
+  static constexpr std::array<Cycle, 2> next = { Cycle::W, Cycle::W };
 };
 
 struct TargetSelector {
