@@ -35,7 +35,6 @@ public:
     real_t aexp = scalar_data.get<real_t>("aexp");
     const real_t time = cosmology ? scalar_data.get<real_t>("time_physical") : scalar_data.get<real_t>("time");
     const real_t dt = scalar_data.get<real_t>("dt");
-    const real_t dt_physical = Units::supercomoving_to_physical<Units::Time>(dt, aexp);
 
     real_t t_life_star = this->t_life_star;
 

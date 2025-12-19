@@ -92,7 +92,6 @@ public:
     real_t subcycling_frac_change = this->subcycling_frac_change;;
 
     real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
-    real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
 
     auto code_mass = Units::code_units().getUnit(Units::kg());
     auto code_length = Units::code_units().getUnit<Units::Length>();
@@ -111,7 +110,7 @@ public:
     {
       [[maybe_unused]] auto size = cells.getCellSize(iCell_Uout);
       DYABLO_ASSERT_KOKKOS_DEBUG( size[IX] == size[IY] && size[IX] == size[IZ], "Only square cells supported" );
-      real_t V = size[IX]*size[IY]*size[IZ];
+      //real_t V = size[IX]*size[IY]*size[IZ];
 
       // Local Gaz density
       real_t rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho);
