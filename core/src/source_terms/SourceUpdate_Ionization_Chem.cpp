@@ -34,6 +34,9 @@ private:
   using AtomDensity = PhotonDensity;
   using EnergyUnit = Units::Energy;
 
+  using Joule_over_Temperature = decltype( Units::code_units().getUnit<Units::Energy>() /Units::code_units().getUnit<Units::Temperature>() );
+
+
 public:
   SourceUpdate_Ionization_Chem(
         ConfigMap& configMap,
@@ -145,9 +148,22 @@ public:
 
       real_t e_tot_new = e_tot;
 
-      // Derive temperature
+      
+
+      // Derive temperature (comobile)
       real_t temp_old = pressure /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
       real_t temp_new = temp_old;
+
+
+      // real_t e_tot_phy = Units::supercomoving_to_physical<Units::Energy>(e_tot, aexp);
+      // real_t e_cin_phy = Units::supercomoving_to_physical<Units::Energy>(e_tot, aexp);
+      // real_t pressure_phy = (e_tot_phy - e_cin_phy)*(gamma0-1.0);
+
+      // real_t temp_old_phy = pressure_phy /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
+      // real_t temp_new_phy = temp_old_phy;
+
+
+      
 
       // Local timeStep
       real_t dt_local = dt;
@@ -159,15 +175,18 @@ public:
 
       // Sub-cycling. We stop when we reach the expected time step
       while( time_sum<dt && nb_iter <1000){
+      // while( time_sum<dt && nb_iter < 10){
 
         // Increase the photons number density due to sources
         N = N + (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);   // mol/s/kg * s * kg/V => mol/V 
      // N = N + (dt_local*spawn_rate/V * code_atom_density).convert_to(N_unit);  // stromgren
 
-        temp_old = (temp_old * code_temperature).convert_to(Units::K());
-        real_t beta   = get_beta_cu_comoving(temp_old, code_volume_over_time, aexp);
-        real_t alpha  = get_alpha_a_cu_comoving(temp_old, code_volume_over_time, aexp);
-        real_t alphab = get_alpha_b_cu_comoving(temp_old, code_volume_over_time, aexp);
+        real_t temp_old_phy = Units::supercomoving_to_physical<Units::Temperature>(temp_old, aexp);
+
+        temp_old_phy = (temp_old_phy * code_temperature).convert_to(Units::K());
+        real_t beta   = get_beta_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
+        real_t alpha  = get_alpha_a_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
+        real_t alphab = get_alpha_b_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
 
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N, dt_local);
@@ -195,10 +214,15 @@ public:
         }
 
         // Compute cooling/heating effects and derive new temperature
-        const real_t c_rate = cooling_rate_density_cu_comoving(temp_old, nH, xnew, code_joule_volume_over_time, aexp);
+
+        // typical_energy is comoving
+        // sigma_e_c comoving
+        // heating_rate_cu_comoving might works by happenstance ?
+
+        const real_t c_rate = cooling_rate_density_cu_comoving(temp_old_phy, nH, xnew, code_joule_volume_over_time, aexp);
         const real_t h_rate = heating_rate_cu_comoving(nH, xnew, N, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
 
-        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu);
+        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); // pas COMOBILE
         temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
 
        // if(stell_mass>0)
@@ -232,6 +256,10 @@ public:
       } // end while
 
       // Update e_tot value
+
+      // temp_new = Units::physical_to_supercomoving<Temperature>(temp_new_phy, aexp);
+
+      // comobile
       real_t pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1+xnew) * kboltz_cu * temp_new;
       e_tot_new = e_cin + pressure_new/(gamma0-1.0);
 
