@@ -178,7 +178,7 @@ public:
       // while( time_sum<dt && nb_iter < 10){
 
         // Increase the photons number density due to sources
-        N = N + (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);   // mol/s/kg * s * kg/V => mol/V 
+        N_new = N + (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);   // mol/s/kg * s * kg/V => mol/V 
      // N = N + (dt_local*spawn_rate/V * code_atom_density).convert_to(N_unit);  // stromgren
 
         real_t temp_old_phy = Units::supercomoving_to_physical<Units::Temperature>(temp_old, aexp);
@@ -189,11 +189,12 @@ public:
         real_t alphab = get_alpha_b_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
 
         // Compute new ionisation fraction
-        xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N, dt_local);
+        xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
 
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        N_new = N + beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
-      //  N_new = (N + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
+        //N_new = N_new;//- alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
+        //N_new = N_new - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local 
+        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
         if(N_new<0) N_new = small_erad;
