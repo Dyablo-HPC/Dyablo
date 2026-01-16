@@ -282,8 +282,11 @@ namespace{
     KOKKOS_INLINE_FUNCTION
     real_t heating_rate_cu_comoving(const real_t nH, const real_t x_n, const real_t N, const real_t sigma_n, const real_t sigma_e, const real_t typical_energy, EnergyUnit code_energy, const real_t aexp)
     {
-        real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
-        const real_t e = (typical_energy*sigma_e -  base_energy*sigma_n);
+        // real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
+        real_t base_energy_phy = 13.6 * Units::eV().convert_to(code_energy);
+        real_t base_energy = Units::physical_to_supercomoving<EnergyUnit>(base_energy_phy, aexp); // is this fine ?
+
+        const real_t e = (typical_energy*sigma_e -  base_energy*sigma_n); 
 
         // Short time step
         return nH * (1.0 - x_n) * N * e;
