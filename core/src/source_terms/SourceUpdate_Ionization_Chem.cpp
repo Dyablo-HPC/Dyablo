@@ -86,6 +86,7 @@ public:
     real_t sigma_n_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_n_c, aexp);  // Area * velocity = volume/time
     real_t sigma_e_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_e_c, aexp);  // Area * velocity = volume/time
     real_t typical_energy = Units::physical_to_supercomoving<Units::Energy>(this->typical_energy, aexp);
+    real_t spawn_rate_physical = this->spawn_rate_physical;
     real_t spawn_rate = Units::physical_to_supercomoving<PhotonRate>(this->spawn_rate_physical, aexp);
 
     real_t ctilde = Units::physical_to_supercomoving<Units::Velocity>(this->c_rad, aexp);
@@ -148,22 +149,9 @@ public:
 
       real_t e_tot_new = e_tot;
 
-      
-
       // Derive temperature (comobile)
       real_t temp_old = pressure /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
       real_t temp_new = temp_old;
-
-
-      // real_t e_tot_phy = Units::supercomoving_to_physical<Units::Energy>(e_tot, aexp);
-      // real_t e_cin_phy = Units::supercomoving_to_physical<Units::Energy>(e_tot, aexp);
-      // real_t pressure_phy = (e_tot_phy - e_cin_phy)*(gamma0-1.0);
-
-      // real_t temp_old_phy = pressure_phy /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
-      // real_t temp_new_phy = temp_old_phy;
-
-
-      
 
       // Local timeStep
       real_t dt_local = dt;
@@ -171,14 +159,17 @@ public:
       int nb_iter = 0;
 
       // local source (mass density of stars already in code units)
-      real_t stell_mass = Uout.at(iCell_Uout, VarIndex_Chem::Isrc)/Units::Msun().convert_to(code_mass); // in kg
+      real_t src_contrib = Uout.at(iCell_Uout, VarIndex_Chem::Isrc); // in code mass / volume
+     // real_t stell_mass = src_contrib/Units::Msun().convert_to(code_mass); // in kg <- I think it's wrong  
+      real_t stell_mass = src_contrib; // in code_units
 
       // Sub-cycling. We stop when we reach the expected time step
-      while( time_sum<dt && nb_iter <1000){
+      while( time_sum<dt && nb_iter <100){
       // while( time_sum<dt && nb_iter < 10){
 
         // Increase the photons number density due to sources
-        N_new = N + (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);   // mol/s/kg * s * kg/V => mol/V 
+        real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
+        N_new = N + deltaN;   // mol/s/kg * s * kg/V => mol/V 
      // N = N + (dt_local*spawn_rate/V * code_atom_density).convert_to(N_unit);  // stromgren
 
         real_t temp_old_phy = Units::supercomoving_to_physical<Units::Temperature>(temp_old, aexp);
@@ -190,9 +181,8 @@ public:
 
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
-
+       
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        //N_new = N_new;//- alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local - nH*(xnew-x_old);
         //N_new = N_new - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local 
         N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
@@ -226,14 +216,13 @@ public:
         const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); // pas COMOBILE
         temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
 
-       // if(stell_mass>0)
-       //  printf("temp : temp_old=%e temp_new=%e xnew=%e %e %e nH=%e N=%e spawn_rate=%e\n", temp_old, temp_new, xnew, h_rate, c_rate, nH, N, spawn_rate);
-
+       
         // Check if the temperature varies more than x%
         real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old);
 
       if(temp_variation >= subcycling_frac_change){
           dt_local /= 2;
+        
         }
         else{
           temp_old = temp_new;
