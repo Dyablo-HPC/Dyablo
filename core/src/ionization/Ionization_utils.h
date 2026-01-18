@@ -292,30 +292,42 @@ namespace{
         return nH * (1.0 - x_n) * N * e;
     }
 
+    // Newton-Raphson solver for cubic polynomial with bounds [0, 1]
     KOKKOS_INLINE_FUNCTION
     real_t solve_3rd_order_polynomial( real_t x, real_t m, real_t n, real_t p, real_t q )
     {
-        real_t xnew = 0.0;
         int nmax = 500;
         real_t error = 1e3;
+        real_t tol = 1e-8;
 
-        real_t xold = x;
+        // Clamp initial guess to [0, 1]
+        real_t xold = FMAX(0.0, FMIN(1.0-1e-6, x));
+        real_t xnew = xold;
+        
         int i = 0;
-        while((error>1e-6) && (i<nmax)){
-            real_t a = m*xold*xold*xold + n*xold*xold + p*xold + q;
-            real_t b = 3*m*xold*xold + 2*n*xold + p;
-            xnew = xold - a/b;
-            if(isnan(xnew)){
-                xnew = xold;
-               // printf("nan\n");
+        while((error > tol) && (i < nmax)){
+            real_t f = m*xold*xold*xold + n*xold*xold + p*xold + q;
+            real_t df = 3*m*xold*xold + 2*n*xold + p;
+            
+            // Avoid division by zero
+            if(abs(df) < 1e-14){
+                break;
             }
-            error = abs((xnew-xold)/xold);
-            xold =  xnew;
-            i = i+1;
+            
+            xnew = xold - f/df;
+            
+            // Handle NaN
+            if(isnan(xnew)){
+                break;
+            }
+            
+            // Clamp to [0, 1] during iteration
+            xnew = FMAX(0.0, FMIN(1.0-1e-6, xnew));
+            
+            error = abs(xnew - xold);
+            xold = xnew;
+            i++;
         }
-
-        xnew = FMIN(1.0-1e-6,xnew);
-        xnew = FMAX(1e-6,xnew);
 
         return xnew;
     }
@@ -330,7 +342,9 @@ namespace{
         real_t p = -nHSI*(1+x) - NSI - 1./(sigma_n_c*dt) + beta*nHSI/sigma_n_c + beta*nh_square_dt;
         real_t q = NSI + nHSI*x + x/(sigma_n_c*dt);
 
+
         return solve_3rd_order_polynomial(x, m, n, p, q);
+       
     }
 
     KOKKOS_INLINE_FUNCTION
