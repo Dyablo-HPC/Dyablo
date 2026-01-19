@@ -222,7 +222,7 @@ void Multigrid<Theory_impl>::mg_cycle_pass(UserData& U_, const level_t level, co
     [this]<KernelMode km>(auto& U, auto l, auto c, auto& g)
   {
     // Coarser levels always solve correction equations on intermediates
-    mg_cycle_kernel<grid, CyclePolicy<cycle>::next[I], km, Target::INTERMEDIATES>(U, l, c, g);
+    this->mg_cycle_kernel<grid, CyclePolicy<cycle>::next[I], km, Target::INTERMEDIATES>(U, l, c, g);
   });
 }
 

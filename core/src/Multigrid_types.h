@@ -43,7 +43,8 @@ struct CyclePolicy<Cycle::W>
   static constexpr std::array<Cycle, 2> next = { Cycle::W, Cycle::W };
 };
 
-struct TargetSelector {
+struct TargetSelector 
+{
     static constexpr Target fine    = Target::BOTH;
     static constexpr Target coarser = Target::INTERMEDIATES;
 };
@@ -52,13 +53,15 @@ template<MgGrid grid>
 struct KernelSelector;
 
 template<>
-struct KernelSelector<MgGrid::COARSE> {
+struct KernelSelector<MgGrid::COARSE> 
+{
     static constexpr KernelMode fine   = KernelMode::UNIFORM;
     static constexpr KernelMode coarser = KernelMode::UNIFORM;
 };
 
 template<>
-struct KernelSelector<MgGrid::AMR> {
+struct KernelSelector<MgGrid::AMR> 
+{
     static constexpr KernelMode fine   = KernelMode::AMR;
     static constexpr KernelMode coarser = KernelMode::AMR_CORRECTION;
 };
