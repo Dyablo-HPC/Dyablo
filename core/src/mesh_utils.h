@@ -5,9 +5,8 @@
 #include "kokkos_shared.h"
 #include "FieldManager.h"
 #include "amr/LightOctree.h"
-#include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator.h"
-#include "gravity/GravitySolver_multigrid.h"
+#include "Multigrid_types.h"
 
 class Timers;
 class ConfigMap;

@@ -69,13 +69,6 @@ private:
   std::shared_ptr<Data> pdata;
 };
 
-template <typename T, typename... Ts> 
-KOKKOS_INLINE_FUNCTION
-static constexpr Kokkos::Array<T, sizeof...(Ts)> kokkos_array(const Ts... vals) 
-{
-  return Kokkos::Array<T, sizeof...(Ts)>{static_cast<T>(vals)...};
-}
-
 /**
  * @brief Solves a generic function using the linear Multigrid algorithm
  * 
