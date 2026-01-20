@@ -72,9 +72,9 @@ dyablo_add_test(utest_morton_utils OFF
   shared/test_morton_utils.cpp
   main.cpp)
 
-  #dyablo_add_test(utest_Restriction ON
-  #amr/test_Restriction.cpp
-  #main.cpp)
+  dyablo_add_test(utest_Restriction ON
+  amr/test_Restriction.cpp
+  main.cpp)
 
 dyablo_add_test(utest_AMRmesh ON
   amr/test_AMRmesh.cpp
