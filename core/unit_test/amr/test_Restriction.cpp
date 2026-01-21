@@ -111,7 +111,7 @@ void test_FullTree_average_children()
   const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
 
   U.new_intermediate_fields( {"px","py","pz"} );
-  enum VarIndex_test{Px,Py,Pz};
+  enum VarIndex_test{Px,Py,Pz,Dummy};
   UserData::FieldAccessor Uleaves = U.getAccessor( {{"px", Px}, {"py", Py}, {"pz", Pz}} );
   UserData::FieldAccessor Uintermediates = U.getAccessor_intermediate( {{"px", Px}, {"py", Py}, {"pz", Pz}} );
   auto ghost_comms = mesh_utils::make_ghost_comms(foreach_cell, Uintermediates.getShape(), level_max);
@@ -120,7 +120,6 @@ void test_FullTree_average_children()
   OctreeByLevel octree_by_level = OctreeByLevel(lmesh, mpi_rank); 
 
   { // Initialize U
-    enum VarIndex_test{Px,Py,Pz,Dummy};
     UserData::FieldAccessor Uin = U.getAccessor( {{"px", Px}, {"py", Py}, {"pz", Pz}, {"dummy", Dummy}} );
     foreach_cell.foreach_cell( "Init_U", Uintermediates.getShape(),
       KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell )
