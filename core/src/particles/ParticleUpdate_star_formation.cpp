@@ -278,10 +278,10 @@ public:
       }, Nstar_formed);
 
       if (Nstar_formed > 0){
-        if(scalar_data.get<int>("Star_formed") == 0) {
+       /* if(scalar_data.get<int>("Star_formed") == 0) {
           printf("Star formation started at time=%e aexp=%e\n", time, aexp);
           scalar_data.set<int>("Star_formed", 1);
-        }
+        }*/
         std::cout << "Formed " << Nstar_formed << " star particles" << std::endl;
       }
     }

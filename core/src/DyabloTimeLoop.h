@@ -283,7 +283,7 @@ public:
       t0_default = cosmo_manager->expansionToTime( cosmo_manager->a_start );
       m_scalar_data.set("aexp", cosmo_manager->a_start);
       m_scalar_data.set<real_t>("time_physical", cosmo_manager->compute_physical_t(m_scalar_data.get<real_t>("aexp")));
-      m_scalar_data.set<int>("Star_formed", 0);
+      //m_scalar_data.set<int>("Star_formed", 0);
     }
     else
     {
