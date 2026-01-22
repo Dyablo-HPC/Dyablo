@@ -301,7 +301,7 @@ namespace{
         real_t tol = 1e-8;
 
         // Clamp initial guess to [0, 1]
-        real_t xold = FMAX(1e-6, FMIN(1.0-1e-6, x));
+        real_t xold = FMAX(1e-6, FMIN(1.0, x));
         real_t xnew = xold;
         
         int i = 0;
@@ -311,6 +311,7 @@ namespace{
             
             // Avoid division by zero
             if(abs(df) < 1e-14){
+                xnew = 1.0;
                 break;
             }
             
@@ -318,11 +319,12 @@ namespace{
             
             // Handle NaN
             if(isnan(xnew)){
+                xnew = 1.0;
                 break;
             }
             
             // Clamp to [0, 1] during iteration
-            xnew = FMAX(1e-6, FMIN(1.0-1e-6, xnew));
+            xnew = FMAX(1e-6, FMIN(1.0, xnew));
             
             error = abs(xnew - xold);
             xold = xnew;
