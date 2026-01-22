@@ -180,7 +180,7 @@ public:
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
       // Sub-cycling. We stop when we reach the expected time step
-      while( time_sum<dt && nb_iter <100){
+      while( time_sum<dt && nb_iter <1000){
       // while( time_sum<dt && nb_iter < 10){
 
         // Increase the photons number density due to sources

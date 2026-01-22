@@ -301,7 +301,7 @@ namespace{
         real_t tol = 1e-8;
 
         // Clamp initial guess to [0, 1]
-        real_t xold = FMAX(0.0, FMIN(1.0-1e-6, x));
+        real_t xold = FMAX(1e-6, FMIN(1.0-1e-6, x));
         real_t xnew = xold;
         
         int i = 0;
@@ -322,7 +322,7 @@ namespace{
             }
             
             // Clamp to [0, 1] during iteration
-            xnew = FMAX(0.0, FMIN(1.0-1e-6, xnew));
+            xnew = FMAX(1e-6, FMIN(1.0-1e-6, xnew));
             
             error = abs(xnew - xold);
             xold = xnew;
