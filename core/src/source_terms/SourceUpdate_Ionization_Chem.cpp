@@ -302,7 +302,7 @@ public:
   const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
   communicator.MPI_Allreduce( &xion_mean, &xion_mean, 1, MpiComm::MPI_Op_t::SUM );
   xion_mean /= Vtot;
-  if (mpi_rank == 0) printf("x_HII mean = %.5e\n", xion_mean);
+  scalar_data.set<real_t>("xion_mean", xion_mean);
 
  
 

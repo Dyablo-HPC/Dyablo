@@ -26,7 +26,7 @@ public:
   {
     real_t aexp = scalar_data.get<real_t>("aexp");
     real_t ctilde = Units::physical_to_supercomoving<Units::Velocity>(this->c_rad , aexp);
-    //int Star_formed = scalar_data.get<int>("Star_formed");
+    int Star_formed = scalar_data.get<int>("star_formed");
 
     auto cells = foreach_cell.getCellMetaData();
 
@@ -44,9 +44,9 @@ public:
       
     }, Kokkos::Max<real_t>(inv_dt) );
 
-    //if (Star_formed == 0){
-    //  inv_dt = 1e-60; // ugly fix
-    //}
+    if (Star_formed == 0){
+      inv_dt = 1e-60; // ugly fix
+    }
     real_t dt_local = cfl / inv_dt;
 
     DYABLO_ASSERT_HOST_RELEASE(dt_local>0, "invalid dt = " << dt_local);
