@@ -198,7 +198,7 @@ public:
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "rho_HII", "src"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz", "e_rad", "fx_rad", "fy_rad", "fz_rad", "rho_HII", "zreion","src"});
     fill_field( "ic_deltab", "rho" );
     try
     {
@@ -216,7 +216,7 @@ public:
       fill_field( "ic_velcz", "rho_vz" );
     }
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, Irho_HII, Isrc};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IDR, IUR, IVR, IWR, Irho_HII, Izreion, Isrc};
 
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
@@ -229,6 +229,7 @@ public:
         {"fy_rad", IVR},
         {"fz_rad", IWR},
         {"rho_HII", Irho_HII},
+        {"zreion", Izreion},
         {"src", Isrc},
 
     });
@@ -288,6 +289,7 @@ public:
       Uinout.at( iCell, IVR ) = 0.0;
       Uinout.at( iCell, IWR ) = 0.0;
       Uinout.at( iCell, Irho_HII ) = xe_start * rho;
+      Uinout.at( iCell, Izreion ) = -1000.0;
       Uinout.at( iCell, Isrc ) = 0.0;
     });
 
