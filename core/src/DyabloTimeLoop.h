@@ -283,7 +283,7 @@ public:
       t0_default = cosmo_manager->expansionToTime( cosmo_manager->a_start );
       m_scalar_data.set("aexp", cosmo_manager->a_start);
       m_scalar_data.set<real_t>("time_physical", cosmo_manager->compute_physical_t(m_scalar_data.get<real_t>("aexp")));
-      //m_scalar_data.set<int>("Star_formed", 0);
+      
     }
     else
     {
@@ -291,6 +291,10 @@ public:
       real_t astart = configMap.getValue<real_t>("cosmology",  "aStart",  1.0);
       DYABLO_ASSERT_HOST_RELEASE( astart == 1.0, "cosmology is disabled but cosmology/astart = " << astart << " != 1" );
     }
+
+    m_scalar_data.set<int>("star_formed", 0);
+    m_scalar_data.set<real_t>("xion_mean", 0.0);
+
 
     this->m_scalar_data.set("iter", m_iter_start);
     {
