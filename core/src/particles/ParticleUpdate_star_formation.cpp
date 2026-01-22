@@ -277,13 +277,17 @@ public:
 
       }, Nstar_formed);
 
-      if (Nstar_formed > 0)
+      if (Nstar_formed > 0){
+       /* if(scalar_data.get<int>("Star_formed") == 0) {
+          printf("Star formation started at time=%e aexp=%e\n", time, aexp);
+          scalar_data.set<int>("Star_formed", 1);
+        }*/
         std::cout << "Formed " << Nstar_formed << " star particles" << std::endl;
+      }
     }
 
     // Merge spawned_particles to particles ignoring particles with mass=0
     U.merge_particles_if( "particles", "spawned_particles", "mass" );
-
     timers.get("ParticleUpdate_star_formation").stop();
   }
 
