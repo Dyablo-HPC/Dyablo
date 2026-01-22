@@ -180,7 +180,7 @@ public:
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
       // Sub-cycling. We stop when we reach the expected time step
-      while( time_sum<dt && nb_iter <1000){
+      while( time_sum<dt && nb_iter <100){
       // while( time_sum<dt && nb_iter < 10){
 
         // Increase the photons number density due to sources
@@ -194,12 +194,12 @@ public:
         real_t beta   = get_beta_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
         real_t alpha  = get_alpha_a_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
         real_t alphab = get_alpha_b_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
-
+        
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
        
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        //N_new = N_new - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local 
+        //N_new = N_new - nH*(xnew-x_old)+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local ;
         N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
