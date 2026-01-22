@@ -285,9 +285,9 @@ public:
         int Star_count = scalar_data.get<int>("star_formed");
         if(Star_count == 0) {
           if (mpi_rank==0) printf("Star formation started at time=%e aexp=%e\n", time, aexp);
-          Star_count = Star_count + Nstar_formed;
-          scalar_data.set<int>("star_formed", Star_count);
         }
+        Star_count = Star_count + Nstar_formed;
+        scalar_data.set<int>("star_formed", Star_count);
         if (mpi_rank==0) std::cout << "Formed " << Nstar_formed << " star particles" << std::endl;
       }
     }
