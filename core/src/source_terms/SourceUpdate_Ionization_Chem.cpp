@@ -95,14 +95,14 @@ public:
     real_t sigma_n_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_n_c, aexp);  // Area * velocity = volume/time
     real_t sigma_e_c = Units::physical_to_supercomoving<Volume_over_time>(this->sigma_e_c, aexp);  // Area * velocity = volume/time
     real_t typical_energy = Units::physical_to_supercomoving<Units::Energy>(this->typical_energy, aexp);
-    real_t spawn_rate_physical = this->spawn_rate_physical;
     real_t spawn_rate = Units::physical_to_supercomoving<PhotonRate>(this->spawn_rate_physical, aexp);
 
     real_t ctilde = Units::physical_to_supercomoving<Units::Velocity>(this->c_rad, aexp);
     real_t small_erad = this->small_erad;
 
     real_t gamma0 = this->gamma0;
-    real_t subcycling_frac_change = this->subcycling_frac_change;;
+    real_t subcycling_frac_change = this->subcycling_frac_change;
+    real_t subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
     // real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
@@ -112,7 +112,6 @@ public:
 
     real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
 
-    auto code_mass = Units::code_units().getUnit(Units::kg());
     auto code_length = Units::code_units().getUnit<Units::Length>();
     auto N_unit = Units::atom() / (code_length*code_length*code_length); 
     auto code_density = Units::code_units().getUnit<Units::Density>();
@@ -175,7 +174,6 @@ public:
 
       // local source (mass density of stars already in code units)
       real_t src_contrib = Uout.at(iCell_Uout, VarIndex_Chem::Isrc); // in code mass / volume
-     // real_t stell_mass = src_contrib/Units::Msun().convert_to(code_mass); // in kg <- I think it's wrong  
       real_t stell_mass = src_contrib; // in code_units
 
       //current zreion value
