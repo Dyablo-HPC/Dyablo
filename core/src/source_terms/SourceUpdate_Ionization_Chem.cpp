@@ -19,6 +19,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
+  real_t subcycling_nitmax;
   real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
@@ -47,6 +48,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
+    subcycling_nitmax(configMap.getValue<real_t>("rad", "subcycling_nitmax", 1000)),
     spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
@@ -180,9 +182,7 @@ public:
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
       // Sub-cycling. We stop when we reach the expected time step
-      while( time_sum<dt && nb_iter <100){
-      // while( time_sum<dt && nb_iter < 10){
-
+      while( time_sum<dt && nb_iter <subcycling_nitmax){
         // Increase the photons number density due to sources
         real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
         N_new = N + deltaN;   // mol/s/kg * s * kg/V => mol/V 
