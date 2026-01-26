@@ -4,7 +4,7 @@
 namespace dyablo{
 
 namespace{
-  enum VarIndex_Chem{ Irho, Ie_tot, Irho_vx, Irho_vy, Irho_vz, Ie_rad, Ifx_rad, Ify_rad, Ifz_rad, Irho_HII, Isrc };
+  enum VarIndex_Chem{ Irho, Ie_tot, Irho_vx, Irho_vy, Irho_vz, Ie_rad, Ifx_rad, Ify_rad, Ifz_rad, Irho_HII, Izreion,Isrc };
 }
 
 
@@ -19,6 +19,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
+  real_t subcycling_nitmax;
   real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
@@ -35,7 +36,7 @@ private:
   using EnergyUnit = Units::Energy;
 
   using Joule_over_Temperature = decltype( Units::code_units().getUnit<Units::Energy>() /Units::code_units().getUnit<Units::Temperature>() );
-
+  real_t xmin,xmax,ymin,ymax,zmin,zmax;
 
 public:
   SourceUpdate_Ionization_Chem(
@@ -47,10 +48,17 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
+    subcycling_nitmax(configMap.getValue<real_t>("rad", "subcycling_nitmax", 1000)),
     spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
-    temperature_bb(configMap.getValue_in_code_unit<Units::Temperature>("rad", "temp_black_body", 1e5))
+    temperature_bb(configMap.getValue_in_code_unit<Units::Temperature>("rad", "temp_black_body", 1e5)),
+    xmin( configMap.getValue<real_t>("mesh", "xmin", 0.0) ),
+    xmax( configMap.getValue<real_t>("mesh", "xmax", 0.0) ),
+    ymin( configMap.getValue<real_t>("mesh", "ymin", 0.0) ),
+    ymax( configMap.getValue<real_t>("mesh", "ymax", 0.0) ),
+    zmin( configMap.getValue<real_t>("mesh", "zmin", 0.0) ),
+    zmax( configMap.getValue<real_t>("mesh", "zmax", 0.0) )
   {
     // Compute sigma_n, sigma_e and typical energy in code units
     auto s = computeSigma(this->temperature_bb);
@@ -77,6 +85,7 @@ public:
         {"fy_rad_next", Ify_rad },
         {"fz_rad_next", Ifz_rad }, 
         {"rho_HII",     Irho_HII},
+        {"zreion",      Izreion },
         {"src", Isrc},
       });
 
@@ -92,12 +101,14 @@ public:
     real_t small_erad = this->small_erad;
 
     real_t gamma0 = this->gamma0;
-    real_t subcycling_frac_change = this->subcycling_frac_change;;
+    real_t subcycling_frac_change = this->subcycling_frac_change;
+    real_t subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
     // real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
 
     real_t kboltz_cu = Units::physical_to_supercomoving<Joule_over_Temperature>(kboltz_cu_phys, aexp); // covert to comobile
+
 
     real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
 
@@ -117,7 +128,7 @@ public:
     {
       [[maybe_unused]] auto size = cells.getCellSize(iCell_Uout);
       DYABLO_ASSERT_KOKKOS_DEBUG( size[IX] == size[IY] && size[IX] == size[IZ], "Only square cells supported" );
-      //real_t V = size[IX]*size[IY]*size[IZ];
+      real_t V = size[IX]*size[IY]*size[IZ];
 
       // Local Gaz density
       real_t rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho);
@@ -163,12 +174,13 @@ public:
 
       // local source (mass density of stars already in code units)
       real_t src_contrib = Uout.at(iCell_Uout, VarIndex_Chem::Isrc); // in code mass / volume
-     // real_t stell_mass = src_contrib/Units::Msun().convert_to(code_mass); // in kg <- I think it's wrong  
       real_t stell_mass = src_contrib; // in code_units
 
-      // Sub-cycling. We stop when we reach the expected time step
-      while( time_sum<dt && nb_iter <100){
+      //current zreion value
+      real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
+      // Sub-cycling. We stop when we reach the expected time step
+      while( time_sum<dt && nb_iter <subcycling_nitmax){
         // Increase the photons number density due to sources
         real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
         N_new = N + deltaN;   // mol/s/kg * s * kg/V => mol/V 
@@ -180,12 +192,12 @@ public:
         real_t beta   = get_beta_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
         real_t alpha  = get_alpha_a_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
         real_t alphab = get_alpha_b_cu_comoving(temp_old_phy, code_volume_over_time, aexp);
-
+        
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
        
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        //N_new = N_new - nH*(xnew-x_old);//+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local 
+        //N_new = N_new - nH*(xnew-x_old)+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local ;
         N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
@@ -263,7 +275,34 @@ public:
       Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII) = xnew * rho;
       Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot) = e_tot_new;
 
-    });
+      if((zreion<0)&&(xnew>0.5)){
+        //record the reionization redshift
+        real_t local_zreion = 1.0/aexp -1.0;
+        Uout.at(iCell_Uout, VarIndex_Chem::Izreion) = local_zreion;
+      }
+
+    }
+  ); 
+   // Compute xion mean
+  real_t xion_mean = 0.;
+  const int mpi_rank = foreach_cell.get_amr_mesh().getRank();
+  auto communicator = foreach_cell.get_amr_mesh().getMpiComm();
+
+
+  foreach_cell.reduce_cell("Compute xion_mean", Uout.getShape(),
+    KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell, real_t & update_xion_mean)
+  {
+    auto size = cells.getCellSize(iCell);
+    const real_t xion = Uout.at(iCell, Irho_HII)/Uout.at(iCell, Irho);
+    update_xion_mean += xion * size[IX] * size[IY] * size[IZ];
+  }, Kokkos::Sum<real_t>(xion_mean));
+
+  const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
+  communicator.MPI_Allreduce( &xion_mean, &xion_mean, 1, MpiComm::MPI_Op_t::SUM );
+  xion_mean /= Vtot;
+  scalar_data.set<real_t>("xion_mean", xion_mean);
+
+ 
 
     timers.get("SourceUpdate_Ionization_Chem").stop();
   }
