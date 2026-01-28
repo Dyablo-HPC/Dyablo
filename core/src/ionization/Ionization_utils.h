@@ -25,6 +25,7 @@ namespace{
     }
 
     KOKKOS_INLINE_FUNCTION
+    // Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997). Valid between 3 and 1e9 K
     real_t get_alpha_a(const real_t temp)
     {
         const real_t lambda = 2.0 * 157807.0 / temp;
@@ -48,6 +49,7 @@ namespace{
     }
 
     KOKKOS_INLINE_FUNCTION
+    // Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997). Valid between 3 and 1e9 K
     real_t get_alpha_b(const real_t temp)
     {
         const real_t lambda = 2.0 * 157807.0 / temp;
@@ -71,6 +73,7 @@ namespace{
         return alphab;
     }
 
+    // HI collisional ionisation coefficient in cm^{3}.s^{-1}.K^{3/2} (Hui & Gnedin 1997). Valid between 1e4 and 1e9 K
     KOKKOS_INLINE_FUNCTION
     real_t get_beta(const real_t temp)
     {
@@ -94,21 +97,7 @@ namespace{
         return beta;
     }
 
-    // Case A - Recombination rate in cm^{3}.s^{-1} (Hui & Gnedin 1997)
-    KOKKOS_INLINE_FUNCTION
-    real_t alpha_ah(const real_t temp)
-    {
-        const real_t lambda = 2.0 * 157807.0 / temp;
-        real_t res = 1.269e-13;
-        res *= pow(lambda, 1.503);
-        res /= pow(1.0 + pow(lambda / 0.522, 0.47), 1.923);
-
-        // Convert to m^{3}.s^{-1}
-        res *= 1e-6;
-        return res;
-    }
-
-    // Case A - HII recombination cooling rate in erg.cm^{3}.s^{-1} (Hui & Gnedin 1997)
+    // HII recombination cooling rate in erg.cm^{3}.s^{-1} (Hui & Gnedin 1997)
     KOKKOS_INLINE_FUNCTION
     real_t recombination_cooling_rate_ah(const real_t temp)
     {
@@ -118,37 +107,6 @@ namespace{
 
         // Convert to J.m^{3}.s^{-1}
         res *= 1e-13;
-        return res;
-    }
-
-    // Case B - Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997)
-    KOKKOS_INLINE_FUNCTION
-    real_t alpha_bh(const real_t temp)
-    {
-        const real_t lambda = 2.0 * 157807.0 / temp;
-        real_t res = 2.753e-14;
-
-        res *= lambda * lambda / sqrt(lambda);
-
-        res /= pow(1.0 + pow(lambda / 2.74, 0.407), 2.242);
-
-        // Convert to m^{3}.s^{-1}
-        res *= 1e-6;
-        return res;
-    }
-
-    // HI collisional ionisation coefficient in cm^{3}.s^{-1}.K^{3/2} (Hui & Gnedin
-    // 1997)
-    KOKKOS_INLINE_FUNCTION
-    real_t beta_h(const real_t temp)
-    {
-        const real_t lambda = 2.0 * 157807.0 / temp;
-        real_t res = 21.11 * sqrt(temp) / (temp * temp) * exp(-0.5 * lambda) * pow(lambda, -1.089);
-
-        res /= pow(1.0 + pow(lambda / 0.354, 0.874), 1.01);
-
-        // Convert to m^{3}.s^{-1}
-        res *= 1e-6;
         return res;
     }
 
@@ -344,9 +302,7 @@ namespace{
         real_t p = -nHSI*(1+x) - NSI - 1./(sigma_n_c*dt) + beta*nHSI/sigma_n_c + beta*nh_square_dt;
         real_t q = NSI + nHSI*x + x/(sigma_n_c*dt);
 
-
-        return solve_3rd_order_polynomial(x, m, n, p, q);
-       
+        return solve_3rd_order_polynomial(x, m, n, p, q);    
     }
 
     KOKKOS_INLINE_FUNCTION
@@ -368,18 +324,15 @@ namespace{
         real_t S0 = 5.475e-14; // cm2
         real_t P = 2.963;
         real_t ya = 32.88;
-        real_t yw = 0.0;
-        real_t y0 = 0.0; 
-        real_t y1 = 0.0;
 
         real_t x = 0;
         real_t y = 0;
 
         // Formula E1 from Rosdahl +
         for(size_t i=0; i<size; i++){
-            x = egy[i]/E0-y0;
-            y = sqrt(x*x + y1*y1);
-            sig[i] = S0*((x-1.0)*(x-1.0)+yw*yw)* pow(y,(0.5*P-5.5)) / pow((1.0 + sqrt(y/ya)),P);
+            x = egy[i]/E0;
+            y = sqrt(x*x);
+            sig[i] = S0*((x-1.0)*(x-1.0))* pow(y,(0.5*P-5.5)) / pow((1.0 + sqrt(y/ya)),P);
 
             // Cross section is zero below ionisation energy
             if(x <= EION)
