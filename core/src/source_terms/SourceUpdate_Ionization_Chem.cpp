@@ -30,7 +30,10 @@ private:
 
   using Volume_over_time = decltype( Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
   using Length_over_time = decltype( Units::code_units().getUnit<Units::Length>()/Units::code_units().getUnit<Units::Time>() );
+  using Joule_over_time = decltype( Units::code_units().getUnit<Units::Energy>()/Units::code_units().getUnit<Units::Time>() );
+  using Joule_over_time_Temperature = decltype( Units::code_units().getUnit<Units::Energy>()/Units::code_units().getUnit<Units::Time>()/Units::code_units().getUnit<Units::Temperature>() );
   using Joule_Volume_over_time = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
+  using Joule_Volume_over_time_Temperature = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>()/Units::code_units().getUnit<Units::Temperature>() );
   using PhotonRate = decltype( Units::mol()/Units::s()/Units::kg());
   using PhotonDensity = decltype(Units::mol()/Units::m3());
   using PhotonFlux = decltype(Units::mol()/Units::m2()/Units::s());
@@ -95,11 +98,13 @@ public:
     // This entire function is in physical units now
     // We convert to comoving variables at the very end
 
+    // There is an ambiguity in code units and Kelvins
+    // We might want to write everything in code units, and then punctually convert the temperatures in K when used as ther argument of the reionization functions
+
     // New function (ongoing)
 
     // Define variables
-    real_t dt;
-    real_t aexp;
+    real_t dt, aexp, spawn_rate;
     real_t gamma0, kB, ctilde, mH;
     real_t subcycling_nitmax;
 
@@ -111,6 +116,10 @@ public:
     auto code_length_over_time = Units::code_units().getUnit<Length_over_time>();
     auto code_mass_density = Units::code_units().getUnit<MassDensity>();
     auto code_energy = Units::code_units().getUnit<Units::Energy>();
+    audo code_joule_over_time = Units::code_units().getUnit<Joule_over_time>();
+    audo code_joule_over_time_temperature = Units::code_units().getUnit<Joule_over_time_Temperature>();
+    audo code_joule_volume_over_time = Units::code_units().getUnit<Joule_Volume_over_time>();
+    audo code_joule_volume_over_time_temperature = Units::code_units().getUnit<Joule_Volume_over_time_Temperature>();
 
     auto N_unit = Units::atom() / (code_length*code_length*code_length);
     auto F_unit = Units::atom() / (code_length*code_length*code_time);
@@ -119,9 +128,10 @@ public:
     // Real global variables
     aexp = scalar_data.get<real_t>("aexp");
 
-    dt = (scalar_data.get<real_t>("dt") * code_time).convert_to(Units::s()); // Convert to code units
+    dt = scalar_data.get<real_t>("dt"); // Already in code units (?), but comoving
     dt = Units::supercomoving_to_physical<Units::Time>(dt, aexp); // Convert to physical units (non-comoving)
 
+    spawn_rate = this->spawn_rate_physical; // Already in code units (?)
 
     subcycling_nitmax = this->subcycling_nitmax;
     gamma0 = this->gamma0;
@@ -132,7 +142,7 @@ public:
     mH = Units::constant_to_code_units(Units::PROTON_MASS()); // Convert to code units
 
 
-    // Temporary arameters (to be relocated elsewhere)
+    // Temporary parameters (to be relocated elsewhere)
     // For now, these values are in CGS
 
     real_t x_MIN = 1e-20; // Minimum ionization fraction
@@ -167,6 +177,13 @@ public:
       // current zreion value
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
+      // local source (mass density of stars already in code units)
+      real_t src_contrib, stell_mass; 
+
+      src_contrib = Uout.at(iCell_Uout, VarIndex_Chem::Isrc); // Already in code mass / volume, but comoving (?)
+      src_contrib = Units::supercomoving_to_physical<MassDensity>(src_contrib, aexp); // Convert to physical units (non-comoving)
+      stell_mass = src_contrib; // in code_units
+
       
       // Start thermochemistry loop (in full code units, i.e. in SI units)
       real_t tleft, ddt;
@@ -181,7 +198,7 @@ public:
       
 
       // Read local variables
-      // For now, they are comoving
+      // For now, they are in comoving code units
       rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho); 
       rho_u = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vx);
       rho_v = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vy);
@@ -201,12 +218,15 @@ public:
       rho = Units::supercomoving_to_physical<MassDensity>(rho, aexp); // Convert to physical units
 
       pressure = (e_tot - e_cin)*(gamma0-1.0);
-      TK = pressure /( (gamma0 - 1.0) * 1.5 * nH * kB) * mu;
-      Tmu = TK / mu;
+      // TK = pressure /( (gamma0 - 1.0) * 1.5 * nH * kB) * mu; // In code units
+      // Tmu = TK / mu; // In code units
+      Tmu = pressure /( (gamma0 - 1.0) * 1.5 * nH * kB); // In code units
+      
+      TK = (Tmu * mu * code_temperature).convert_to(Units::K()); // Real temperature, converted to K (used as an argument of ionization rate functions)
 
-      TK = (TK * code_temperature).convert_to(Units::K()); // Convert to code units
-      Tmu = (Tmu * code_temperature).convert_to(Units::K()); // Convert to code units
-      rho = (rho * code_mass_density).convert_to(MassDensity); // Convert to code units
+      // TK = (TK * code_temperature).convert_to(Units::K()); // Convert to K
+      // Tmu = (Tmu * code_temperature).convert_to(Units::K()); // Convert to K
+      // rho = (rho * code_mass_density).convert_to(code_mass_density); // Convert to code units
 
 
       // Compute photon density
@@ -288,7 +308,8 @@ public:
 
         // Temperature
         mu = 1.0 / (1.0 + dxHII); // Assume there is only hydrogen HI and HII
-        TK = dTmu * mu;
+        // TK = dTmu * mu;
+        TK = (dTmu * mu * code_temperature).convert_to(Units::K()); // In K
 
         // Criterion used to compute the timestep of the next TC subcycle
         fracMax = 0.0;
@@ -300,7 +321,8 @@ public:
         phAbs = 0.0;
 
         // Emision from gas
-        alpha = alpha_HII_A(TK) - alpha_HII_B(TK); // todo: define these functions
+        alpha = get_alpha_a(TK) - get_alpha_b(TK); // In m^{3}.s^{-1}
+        alpha = (alpha * Units::m3() / Units::s()).convert_to( code_volume_over_time ); // Convert to code units
         recRad = recRad + alpha * nHII * ne
 
         // Absorption/Scattering of photons by gas
@@ -364,26 +386,53 @@ public:
 
 
         // Cooling rate
+        // These should be in code units
+        // J = kg.m^{2}.s^{-2}
 
         // Coll. Ionization Cooling
-        ci_HI = zeta_HI(T) * ne * nHI; // TODO function
-        ci_HI_prime = dzeta_HI_dT(T) * ne * nHI; // TODO function
+        ci_HI = ksi_h0(TK); // In J.m^{3}.s^{-1}
+        ci_HI = (ci_HI * Units::J() * Units::m3() / Units::s()).convert_to( code_joule_volume_over_time ); // Convert to code units
+        ci_HI *= ne * nHI;
+
+        ci_HI_prime = dksidT_h0(TK); // In J.m^{3}.s^{-1}.K^{-1}
+        ci_HI_prime = (ci_HI_prime * Units::J() * Units::m3() / Units::s() / Units::K()).convert_to( code_joule_volume_over_time_temperature ); // Convert to code units
+        ci_HI_prime *= ne * nHI;
 
         // Collisional excitation cooling
-        ce_HI = psi_HI(T)* ne * nHI; // TODO function
-        ce_HI_prime = dpsi_HI_dT(T) * ne * nHI; // TODO function
+        ce_HI = psi_h0(TK); // In J.m^{3}.s^{-1}
+        ce_HI = (ce_HI * Units::J() * Units::m3() / Units::s()).convert_to( code_joule_volume_over_time ); // Convert to code units
+        ce_HI *= ne * nHI;
+
+        ce_HI_prime = dpsidT_h0(TK); // In J.m^{3}.s^{-1}.K^{-1}
+        ce_HI_prime = (ce_HI_prime * Units::J() * Units::m3() / Units::s() / Units::K()).convert_to( code_joule_volume_over_time_temperature ); // Convert to code units
+        ce_HI_prime *= ne * nHI;
 
         // Recombination Cooling
-        r_HII = eta_HII_A(T) * ne * nHII; // TODO function
-        r_HII_prime = deta_HII_A_dT(T) * ne * nHII; // TODO function
+        r_HII = eta_HII_A(TK); // In J.m^{3}.s^{-1}. TODO function : difference between Ramses (Hui & Gnedin 1997) and Dyablo (Maselli et al. 2003)
+        r_HII = (r_HII * Units::J() * Units::m3() / Units::s()).convert_to( code_joule_volume_over_time ); // Convert to code units
+        r_HII *= ne * nHII;
+
+        r_HII_prime = deta_HII_A_dT(TK); // In J.m^{3}.s^{-1}.K^{-1}. TODO function
+        r_HII_prime = (r_HII_prime * Units::J() * Units::m3() / Units::s() / Units::K()).convert_to( code_joule_volume_over_time_temperature ); // Convert to code units
+        r_HII_prime *= ne * nHII;
 
         // Bremsstrahlung
-        bre = theta(T) * ne * nHII; // TODO function
-        bre_prime = dtheta_dT(T) * ne * nHII; // TODO function
+        bre = beta_bremsstrahlung(TK); // In J.m^{3}.s^{-1} 
+        bre = (bre * Units::J() * Units::m3() / Units::s()).convert_to( code_joule_volume_over_time ); // Convert to code units
+        bre *= bre * nHII;
+
+        bre_prime = dbetadT_bremsstrahlung(TK); // In J.m^{3}.s^{-1}.K^{-1}
+        bre_prime = (bre_prime * Units::J() * Units::m3() / Units::s() / Units::K()).convert_to( code_joule_volume_over_time_temperature ); // Convert to code units
+        bre_prime *= ne * nHII;
 
         // Compton Cooling
-        com = baromega(T, a_exp) * ne; // TODO function
-        com_prime = dbaromega_dT(T, a_exp) * ne; // TODO function
+        com = omega_compton(TK, a_exp); // In J.s^{-1}
+        com = (r_HII * Units::J() / Units::s()).convert_to( code_joule_over_time ); // Convert to code units
+        com *= ne;
+
+        com_prime = domegadT_compton(TK, a_exp); // J.s^{-1}.K^{-1}
+        com_prime = (r_HII * Units::J() / Units::s() / Units::K()).convert_to( code_joule_over_time_temperature ); // Convert to code units
+        com_prime *= ne;
 
         // Overall Cooling
         CoolRate = ci_HI + r_HII + ce_HI + com + bre;
@@ -392,7 +441,8 @@ public:
 
 
         // Total rate
-        X_nHkb = 1.0 / (1.5 * nH * kB);
+        // X_nHkb = 1.0 / (1.5 * nH * kB); // gamma=5/3 hardcoded here. should we change?
+        X_nHkb = (gamma0 - 1.0) / (nH * kB);
         rate = X_nHkb * (Hrate - Crate);
         dRate = -X_nHkb * (dCdTmu);
 
@@ -410,14 +460,18 @@ public:
         fracMax = std::max(fracMax, dUU);
 
         // Update temperature
-        TK = dTmu * mu;
+        // TK = dTmu * mu;
+        TK = (dTmu * mu * code_temperature).convert_to(Units::K()); // In K
 
 
         // ------------ Update hydrogen ------------
 
         // Update xHI (even if there is no H2, for stability)
-        alpha = alpha_HII_A(TK); // TODO function
-        beta = beta_HI(TK); // TODO function
+        alpha = get_alpha_a(TK); // In m^{3}.s^{-1}
+        beta = beta_HI(TK); // TODO function : in m^{3}.s^{-1}
+        alpha = (alpha * Units::m3() / Units::s()).convert_to( code_volume_over_time ); // Convert to code units
+        beta = (beta * Units::m3() / Units::s()).convert_to( code_volume_over_time ); // Convert to code units
+
         cr = alpha * ne * dxHII // HI creation
         photoRate = 0.0;
         photoRate = sigma_n_c  * dNp;
@@ -432,7 +486,7 @@ public:
         dxHII = std::min(std::max(dxHII, x_MIN), 1.0);
 
         // Atomic conservation of H
-        x_totx_tot = dxHI + dxHII;
+        x_tot = dxHI + dxHII;
         dxHI = dxHI / x_tot;
         dxHII = dxHII / x_tot;
 
@@ -496,8 +550,9 @@ public:
       real_t e_tot_new;
 
       mu = 1.0 / (1.0 + xHII);
-      TK = Tmu * mu;
-      pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1.0+xHII) * kB * TK
+      // TK = Tmu * mu;
+      // pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1.0+xHII) * kB * TK
+      pressure_new = (gamma0 - 1.0) * 1.5 * nH * kB * Tmu
       e_tot_new = e_cin + pressure_new/(gamma0-1.0);
 
       // Store results

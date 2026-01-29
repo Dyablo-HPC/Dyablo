@@ -28,7 +28,7 @@ namespace{
     // Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997). Valid between 3 and 1e9 K
     real_t get_alpha_a(const real_t temp)
     {
-        const real_t lambda = 2.0 * 157807.0 / temp;
+        const real_t lambda = 315614.0 / temp;
         real_t alpha_ah = 1.269e-13;
         alpha_ah *= pow(lambda, 1.503);
         alpha_ah /= pow(1.0 + pow(lambda / 0.522, 0.47), 1.923);
@@ -52,7 +52,7 @@ namespace{
     // Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997). Valid between 3 and 1e9 K
     real_t get_alpha_b(const real_t temp)
     {
-        const real_t lambda = 2.0 * 157807.0 / temp;
+        const real_t lambda = 315614.0 / temp;
 
         real_t alpha_bh = 2.753e-14;
         alpha_bh *= pow(lambda, 1.5);
@@ -115,13 +115,27 @@ namespace{
     real_t ksi_h0(const real_t temp)
     {
         const real_t t0 = sqrt(temp);
-        const real_t t1 = 0.0031622776601683;
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
         real_t res = 1.27e-21 * t0 / (1.0 + t0 * t1);
 
         res *= exp(-157809.1 / temp);
 
         // Convert to J.m^{3}.s^{-1}
         res *= 1e-13;
+        return res;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t dksidT_h0(const real_t temp)
+    {
+        const real_t t0 = sqrt(temp); 
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
+        const real_t f = 1.0 + t1 * t0;
+        const real_t hf = 0.5 / f;
+
+        real_t res = (hf + 157809.1 / temp);
+        res *= ksi_h0(temp) / temp; // In SI at this point
+
         return res;
     }
 
@@ -159,13 +173,27 @@ namespace{
     KOKKOS_INLINE_FUNCTION
     real_t psi_h0(const real_t temp)
     {
-        const real_t t0 = 0.0031622776601683;
-        real_t res = 7.5e-19 / (1.0 + t0 * sqrt(temp));
+        const real_t t0 = sqrt(temp);
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
+        real_t res = 7.5e-19 / (1.0 + t0 * t1);
 
         res *= exp(-118348.0 / temp);
 
         // Convert to J.m^{3}.s^{-1}
         res *= 1e-13;
+        return res;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t dpsidT_h0(const real_t temp)
+    {
+        const real_t t0 = sqrt(temp);
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
+        const real_t f = 1.0 + t1 * t0;
+
+        real_t res = 118348.0/temp - 0.5*t0/f;
+        res *= psi_h0(T) / temp; // In SI at this point
+
         return res;
     }
 
@@ -190,6 +218,13 @@ namespace{
     }
 
     KOKKOS_INLINE_FUNCTION
+    real_t dbetadT_bremsstrahlung(const real_t temp)
+    {
+        // Convert to J.m^{3}.s^{-1}.K^{-1} using * 1e-13
+        return 1.42e-40 * 0.5/sqrt(temp);
+    }
+
+    KOKKOS_INLINE_FUNCTION
     real_t beta_bremsstrahlung_cu_comoving(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, real_t aexp)
     {
         auto beta_brem_physical_u = beta_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s();
@@ -198,12 +233,30 @@ namespace{
         return beta_brem;
     }
 
+    // Compton cooling rate in erg.s^{-1} (Maselli et al. 2003)
+    KOKKOS_INLINE_FUNCTION
+    real_t omega_compton(const real_t temp, real_t aexp)
+    {
+        const real_t Ta = 2.727/aexp;
+        // Convert to J.s^{-1} using * 1e-7
+        return 1.017e-44 * Ta * Ta * Ta * Ta * (temp - Ta);
+    }
+
+KOKKOS_INLINE_FUNCTION
+    real_t domegadT_compton(const real_t temp, real_t aexp)
+    {
+        const real_t Ta = 2.727/aexp;
+        // Convert to J.s^{-1}.K^{-1} using * 1e-7
+        return 1.017e-44 * Ta * Ta * Ta * Ta;
+    }
+
+
     // Total cooling rate (sum of terms below) in J.m^{3}.s^{-1}
     KOKKOS_INLINE_FUNCTION
     real_t cooling_rate(const real_t temp, const real_t x)
     {
         return (beta_bremsstrahlung(temp) + eta_h0(temp)) * x * x +
-            (psi_h0(temp) + ksi_h0(temp)) * (1.0 - x)*(1.0 - x);
+            (psi_h0(temp) + ksi_h0(temp)) * (1.0 - x)*(1.0 - x); // It should be x * (1-x) ?
     }
 
     KOKKOS_INLINE_FUNCTION
