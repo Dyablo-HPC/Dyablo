@@ -29,11 +29,14 @@ private:
   real_t temperature_bb;
 
   using Volume_over_time = decltype( Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
+  using Length_over_time = decltype( Units::code_units().getUnit<Units::Length>()/Units::code_units().getUnit<Units::Time>() );
   using Joule_Volume_over_time = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
   using PhotonRate = decltype( Units::mol()/Units::s()/Units::kg());
   using PhotonDensity = decltype(Units::mol()/Units::m3());
+  using PhotonFlux = decltype(Units::mol()/Units::m2()/Units::s());
   using AtomDensity = PhotonDensity;
   using EnergyUnit = Units::Energy;
+  using MassDensity = decltype(Units::kg()/Units::m3());
 
   using Joule_over_Temperature = decltype( Units::code_units().getUnit<Units::Energy>() /Units::code_units().getUnit<Units::Temperature>() );
   real_t xmin,xmax,ymin,ymax,zmin,zmax;
@@ -93,50 +96,44 @@ public:
     // We convert to comoving variables at the very end
 
     // New function (ongoing)
-    real_t dt = scalar_data.get<real_t>("dt");
-    real_t aexp = scalar_data.get<real_t>("aexp");
 
-    real_t tleft = dt // Time left in dt
-    real_t ddt = dt // First guess at sub-timestep lengths
+    // Define variables
+    real_t dt;
+    real_t aexp;
+    real_t gamma0, kB, ctilde, mH;
+    real_t subcycling_nitmax;
 
-    real_t subcycling_nitmax = this->subcycling_nitmax;
-
-    // Initialize relevant variables for RC (units are probably wrong at the moment)
-
-    real_t xHII = Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII)/Uout.at(iCell_Uout, VarIndex_Chem::Irho);
-
-    // Derive pressure
-    real_t rho_u = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vx);
-    real_t rho_v = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vy);
-    real_t rho_w = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vz);
-    real_t gamma0 = this->gamma0;
-
-    real_t e_cin = Units::supercomoving_to_physical<Units::Energy>(0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho, aexp);
-    real_t e_tot = Units::supercomoving_to_physical<Units::Energy>(Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot, aexp);
-
-    real_t pressure = (e_tot - e_cin)*(gamma0-1.0);
-
-    // Derive temperature
-    real_t kB = Units::constant_to_code_units(Units::KBOLTZ());
-    real_t mu = 1.0 / (1.0 + xHII);
-    real_t TK = pressure /( (gamma0 - 1.0) * 1.5 * nH * kB) * mu;
-    real_t Tmu = TK / mu;
-
-    // Local photon number density
+    // Units
+    auto code_time = Units::code_units().getUnit(Units::s());
     auto code_atom_density = Units::code_units().getUnit<AtomDensity>();
     auto code_length = Units::code_units().getUnit<Units::Length>();
-    auto N_unit = Units::atom() / (code_length*code_length*code_length);
-    real_t Np = (Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) * code_atom_density).convert_to(N_unit);
+    auto code_volume_over_time = Units::code_units().getUnit<Volume_over_time>();
+    auto code_length_over_time = Units::code_units().getUnit<Length_over_time>();
+    auto code_mass_density = Units::code_units().getUnit<MassDensity>();
+    auto code_energy = Units::code_units().getUnit<Units::Energy>();
 
-    // Local Flux
-    real_t FpX = Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad);
-    real_t FpY = Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad);
-    real_t FpZ = Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad);
+    auto N_unit = Units::atom() / (code_length*code_length*code_length);
+    auto F_unit = Units::atom() / (code_length*code_length*code_time);
+
+
+    // Real global variables
+    aexp = scalar_data.get<real_t>("aexp");
+
+    dt = (scalar_data.get<real_t>("dt") * code_time).convert_to(Units::s()); // Convert to code units
+    dt = Units::supercomoving_to_physical<Units::Time>(dt, aexp); // Convert to physical units (non-comoving)
+
+
+    subcycling_nitmax = this->subcycling_nitmax;
+    gamma0 = this->gamma0;
+    ctilde = this->c_rad // Already in code units (SI)
+
+    // code units = SI ?
+    kB = Units::constant_to_code_units(Units::KBOLTZ()); // Convert to code units
+    mH = Units::constant_to_code_units(Units::PROTON_MASS()); // Convert to code units
 
 
     // Temporary arameters (to be relocated elsewhere)
-
-    real_t ctilde = this->c_rad;
+    // For now, these values are in CGS
 
     real_t x_MIN = 1e-20; // Minimum ionization fraction
     real_t x_FM = 1e-6; // Minimum ionization fraction at which to consider fraction
@@ -158,23 +155,6 @@ public:
     real_t one_over_Tmu_FRAC = 1.0/Tmu_FRAC;
 
 
-    // Ensure variables are within bounds
-
-    Tmu = std::max(Tmu, Tmu_min_fix);
-    xHII = std::min(std::max(xHII, x_MIN));
-    Np = std::max(Np_MIN, Np);
-
-    real_t fred = std::sqrt(FpX*FpX + FpY*FpY + FpZ*FpZ)/(ctilde * Np);
-    if (fred > 1.0)
-    {
-      FpX = FpX/fred;
-      FpY = FpY/fred;
-      FpZ = FpZ/fred;
-    }
-
-    real_t mH = Units::constant_to_code_units(Units::PROTON_MASS());
-
-    
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
     foreach_cell.foreach_cell( "SourceUpdate_Ionization_Chem", Uout.getShape(), 
@@ -184,78 +164,167 @@ public:
       DYABLO_ASSERT_KOKKOS_DEBUG( size[IX] == size[IY] && size[IX] == size[IZ], "Only square cells supported" );
       real_t V = size[IX]*size[IY]*size[IZ];
 
-      bool continue_loop = true;
-      int nb_iter = 0;
-
       // current zreion value
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
-      while (continue_loop && nb_iter <subcycling_nitmax)
+      
+      // Start thermochemistry loop (in full code units, i.e. in SI units)
+      real_t tleft, ddt;
+      real_t rho, rho_u, rho_v, rho_w;
+      real_t e_cin, e_tot, pressure;
+
+      real_t mu, TK, fred;
+      real_t xHI, xHII, Tmu, Np, FpX, FpY, FpZ;
+
+      int nb_iter;
+      bool continue_loop;
+      
+
+      // Read local variables
+      // For now, they are comoving
+      rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho); 
+      rho_u = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vx);
+      rho_v = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vy);
+      rho_w = Uout.at(iCell_Uout, VarIndex_Chem::Irho_vz);
+
+
+      // Compute hydrogen ionisation fraction
+      xHII = Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII) / Uout.at(iCell_Uout, VarIndex_Chem::Irho); // Dimensionless and non-comoving due to the fraction
+      mu = 1.0 / (1.0 + xHII);
+
+
+      // Compute temperatures
+      e_cin = 0.5 * (rho_u*rho_u + rho_v*rho_v + rho_w*rho_w)/rho;
+      e_tot = Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot;
+      e_cin = Units::supercomoving_to_physical<Units::Energy>(e_cin, aexp); // Convert to physical units
+      e_tot = Units::supercomoving_to_physical<Units::Energy>(e_tot, aexp); // Convert to physical units
+      rho = Units::supercomoving_to_physical<MassDensity>(rho, aexp); // Convert to physical units
+
+      pressure = (e_tot - e_cin)*(gamma0-1.0);
+      TK = pressure /( (gamma0 - 1.0) * 1.5 * nH * kB) * mu;
+      Tmu = TK / mu;
+
+      TK = (TK * code_temperature).convert_to(Units::K()); // Convert to code units
+      Tmu = (Tmu * code_temperature).convert_to(Units::K()); // Convert to code units
+      rho = (rho * code_mass_density).convert_to(MassDensity); // Convert to code units
+
+
+      // Compute photon density
+      Np = (Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) * code_atom_density).convert_to(N_unit); // Convert to code units
+      Np = Units::supercomoving_to_physical<PhotonDensity>(Np, aexp); // Convert to physical units (non-comoving)
+
+
+      // Local Flux
+      FpX = (Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad) * code_photon_flux).convert_to(F_unit); // Convert to code units;
+      FpY = (Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad) * code_photon_flux).convert_to(F_unit); // Convert to code units;
+      FpZ = (Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad) * code_photon_flux).convert_to(F_unit); // Convert to code units;
+      FpX = Units::supercomoving_to_physical<PhotonFlux>(FpX, aexp); // Convert to physical units (non-comoving)
+      FpY = Units::supercomoving_to_physical<PhotonFlux>(FpY, aexp); // Convert to physical units (non-comoving)
+      FpZ = Units::supercomoving_to_physical<PhotonFlux>(FpZ, aexp); // Convert to physical units (non-comoving)
+
+
+      // Ensure variables are within bounds
+      Tmu = std::max(Tmu, Tmu_min_fix);
+      xHII = std::min(std::max(xHII, x_MIN));
+      Np = std::max(Np_MIN, Np);
+
+      fred = std::sqrt(FpX*FpX + FpY*FpY + FpZ*FpZ)/(ctilde * Np);
+      if (fred > 1.0)
+      {
+        FpX = FpX/fred;
+        FpY = FpY/fred;
+        FpZ = FpZ/fred;
+      }
+      
+
+      // Initialize time budget in that cell
+      tleft = dt // Time left in dt
+      ddt = dt // First guess at sub-timestep lengths
+
+      continue_loop = true;
+      nb_iter = 0;
+
+      real_t dt_rec;
+      real_t x_tot;
+      real_t dxHI; dxHII, dTmu, dNp, dFpX, dFpY, dFpZ;
+      real_t nH, nHI, nHII;
+      real_t ne, neInit;
+      real_t fracMax, dUU;
+
+      real_t recRad, phAbs;
+      real_t alpha, beta;
+      real_t sigma_n_c, sigma_e_c;
+      real_t dNpdt_time_ddt;
+      real_t PHrate, Hrate, CoolRate, dCooldT, dCdTmu;
+      real_t ebar_HI, eion_HI;
+      real_t ci_HI, ce_HI, r_HII, bre, com;
+      real_t ci_HI_prime, ce_HI_prime, r_HII_prime, bre_prime, com_prime;
+      real_t X_nHkb, rate, dRate;
+      real_t photoRate, cr, de;
+
+      while (continue_loop && (nb_iter < subcycling_nitmax))
       {
 
         // ------------------------------- cool_step() function from Ramses -------------------------------
         
-        // real_t dt_ok = false;
-        real_t dt_rec = ddt;
+        dt_rec = ddt;
 
         // Define variables for update values (we use the notation from RAMSES)
-        // We use these variables during the update, whicb allow use to systematically use the updated values, whevener available
-        real_t dTmu = Tmu;
-        real_t dxHII = xHII;
-        real_t dNp = Np;
-        real_t dFpX = FpX;
-        real_t dFpY = FpY;
-        real_t dFpZ = FpZ;
+        // We use these variables during the update, which allows us to systematically use the updated values, whevener available
+        dTmu = Tmu;
+        dxHII = xHII;
+        dNp = Np;
+        dFpX = FpX;
+        dFpY = FpY;
+        dFpZ = FpZ;
 
-        // Local Gaz density
-        real_t rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho); // TODO : convert to physical and code units
-        real_t nH = rho/mH;
+        // Local abundances
+        nH = rho/mH;
+        xHI = std::max(1.0 - dxHII, x_MIN);
+        nHI = nH * xHI;
+        nHII = nH * dxHII;
+        ne = nH * dxHII;
+        neInit = ne;
 
-        real_t xHI = std::max(1.0 - dxHII, x_MIN);
-        real_t nHI = nH * xHI;
-        real_t nHII = nH * dxHII;
-
+        // Temperature
         mu = 1.0 / (1.0 + dxHII); // Assume there is only hydrogen HI and HII
         TK = dTmu * mu;
 
-        real_t ne = nH * dxHII;
-        real_t neInit = ne;
-
-        real_t fracMax = 0.0;
+        // Criterion used to compute the timestep of the next TC subcycle
+        fracMax = 0.0;
 
 
         // ------------ Update photon density and flux ------------
 
-        real_t recRad = 0.0;
-        real_t phAbs = 0.0;
+        recRad = 0.0;
+        phAbs = 0.0;
 
         // Emision from gas
-        real_t alpha = alpha_HII_A(TK) - alpha_HII_B(TK); // todo: define these functions
+        alpha = alpha_HII_A(TK) - alpha_HII_B(TK); // todo: define these functions
         recRad = recRad + alpha * nHII * ne
 
         // Absorption/Scattering of photons by gas
-        real_t sigma_n_c = this->sigma_n_c; // TODO : to code units
+        sigma_n_c = this->sigma_n_c; // Already in code units
         phAbs = nHI * sigma_n_c;
        
-        // Time derivatives
-        real_t dNpdt = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit); // Increase the photons number density due to sources
-        real_t dFpdt = 0.0; // No flux derivative (to check ?)
+        // Update N
+        dNpdt_time_ddt = (spawn_rate * ddt * stell_mass * code_atom_density).convert_to(N_unit); // Increase the photons number density due to sources. In code units.
+        dNp = std::max(smallNp, (ddt * recRad + dNpdt_time_dt + dNp) / (1.0 + ddt * phAbs));
 
-        // Update of N
-        dNp = std::max(smallNp, (ddt * (recRad + dNpdt) + dNp) / (1.0 + ddt * phAbs));
-
-        real_t dUU = abs(dNp - Np) / (Np + Np_MIN) * one_over_Np_FRAC;
+        // Check ddt size
+        dUU = std::abs(dNp - Np) / (Np + Np_MIN) * one_over_Np_FRAC;
         if (dUU > 1.0) // ddt is too big
         {
           ddt = ddt / 2.0;
           continue; // restart the loop with a small ddt
         }
-        fracMax = max(fracMax, dUU);
+        fracMax = std::max(fracMax, dUU);
 
-        // Update of F
-        dFpX = (ddt * dFpdt + dFpX) / (1.0 + ddt * phAbs);
-        dFpY = (ddt * dFpdt + dFpY) / (1.0 + ddt * phAbs);
-        dFpZ = (ddt * dFpdt + dFpZ) / (1.0 + ddt * phAbs);
+        // Update F
+        // dFp/dt = 0
+        dFpX = dFpX / (1.0 + ddt * phAbs);
+        dFpY = dFpY / (1.0 + ddt * phAbs);
+        dFpZ = dFpZ / (1.0 + ddt * phAbs);
 
         fred = std::sqrt(dFpX*dFpX + dFpY*dFpY + dFpZ*dFpZ)/(ctilde * dNp);
         if (fred > 1.0)
@@ -265,7 +334,8 @@ public:
           dFpZ = dFpZ/fred;
         }
 
-        dUU = abs(dFpX - FpX) / abs(FpX + Fp_MIN) * one_over_Fp_FRAC;
+        // Check ddt size
+        dUU = std::abs(dFpX - FpX) / abs(FpX + Fp_MIN) * one_over_Fp_FRAC;
         dUU = std::max(dUU, abs(dFpY - FpY) / abs(FpY + Fp_MIN) * one_over_Fp_FRAC);
         dUU = std::max(dUU, abs(dFpZ - FpZ) / abs(FpY + Fp_MIN) * one_over_Fp_FRAC);
         if (dUU > 1.0) // ddt is too big
@@ -273,7 +343,8 @@ public:
           ddt = ddt / 2.0;
           continue; // restart the loop with a small ddt
         }
-        fracMax = max(fracMax, dUU);
+        fracMax = std::max(fracMax, dUU);
+
 
         // ------------ Momentum transfer from photons to gas ?  ------------
 
@@ -283,50 +354,47 @@ public:
         // ------------ Update temperature ------------
 
         // Heating rate
-        real_t Hrate = 0.0;
-
-        real_t sigma_e_c = this->sigma_e_c;
-        real_t ebar_HI = this->typical_energy; // units ?
-        real_t eion_HI = 13.6 * Units::eV().convert_to(code_energy);
-
-        real_t PHrate = sigma_e_c * ebar_HI - sigma_n_c * eion_HI;
-        PHrate = max(PHrate, 0.0);
+        Hrate = 0.0;
+        sigma_e_c = this->sigma_e_c; // Already in code units
+        ebar_HI = this->typical_energy; // Already in code units
+        eion_HI = 13.6 * Units::eV().convert_to(code_energy); // Convert 13.6 eV to code units
+        PHrate = sigma_e_c * ebar_HI - sigma_n_c * eion_HI;
+        PHrate = std::max(PHrate, 0.0);
         Hrate = Hrate + dNp * nHI * PHrate;
 
 
         // Cooling rate
 
         // Coll. Ionization Cooling
-        real_t ci_HI = zeta_HI(T) * ne * nHI; // TODO function
-        real_t ci_HI_prime = dzeta_HI_dT(T) * ne * nHI; // TODO function
+        ci_HI = zeta_HI(T) * ne * nHI; // TODO function
+        ci_HI_prime = dzeta_HI_dT(T) * ne * nHI; // TODO function
 
         // Collisional excitation cooling
-        real_t ce_HI = psi_HI(T)* ne * nHI; // TODO function
-        real_t ce_HI_prime = dpsi_HI_dT(T) * ne * nHI; // TODO function
+        ce_HI = psi_HI(T)* ne * nHI; // TODO function
+        ce_HI_prime = dpsi_HI_dT(T) * ne * nHI; // TODO function
 
         // Recombination Cooling
-        real_t r_HII = eta_HII_A(T) * ne * nHII; // TODO function
-        real_t r_HII_prime = deta_HII_A_dT(T) * ne * nHII; // TODO function
+        r_HII = eta_HII_A(T) * ne * nHII; // TODO function
+        r_HII_prime = deta_HII_A_dT(T) * ne * nHII; // TODO function
 
         // Bremsstrahlung
-        real_t bre = theta(T) * ne * nHII; // TODO function
-        real_t bre_prime = dtheta_dT(T) * ne * nHII; // TODO function
+        bre = theta(T) * ne * nHII; // TODO function
+        bre_prime = dtheta_dT(T) * ne * nHII; // TODO function
 
         // Compton Cooling
-        real_t com = baromega(T, a_exp) * ne; // TODO function
-        real_t com_prime = dbaromega_dT(T, a_exp) * ne; // TODO function
+        com = baromega(T, a_exp) * ne; // TODO function
+        com_prime = dbaromega_dT(T, a_exp) * ne; // TODO function
 
         // Overall Cooling
-        real_t CoolRate = ci_HI + r_HII + ce_HI + com + bre;
-        real_t dCooldT = ci_HI_prime + r_HII_prime + ce_HI_prime + com_prime + bre_prime;
-
-        real_t dCdTmu = dCdT * mu;
+        CoolRate = ci_HI + r_HII + ce_HI + com + bre;
+        dCooldT = ci_HI_prime + r_HII_prime + ce_HI_prime + com_prime + bre_prime;
+        dCdTmu = dCdT * mu;
 
 
         // Total rate
-        real_t X_nHkb = 1.0 / (1.5 * nH * kB);
-        real_t rate = X_nHkb * (Hrate - Crate);
-        real_t dRate = -X_nHkb * (dCdTmu);
+        X_nHkb = 1.0 / (1.5 * nH * kB);
+        rate = X_nHkb * (Hrate - Crate);
+        dRate = -X_nHkb * (dCdTmu);
 
         // First order dt constrain
         dUU = std::abs(std::max(Tmu_min_fix, Tmu + rate * ddt) - Tmu);
@@ -339,7 +407,9 @@ public:
           ddt = ddt / 2.0;
           continue; // restart the loop with a small ddt
         }
-        fracMax = max(fracMax, dUU);
+        fracMax = std::max(fracMax, dUU);
+
+        // Update temperature
         TK = dTmu * mu;
 
 
@@ -347,25 +417,22 @@ public:
 
         // Update xHI (even if there is no H2, for stability)
         alpha = alpha_HII_A(TK); // TODO function
-        real_t beta = beta_HI(TK); // TODO function
-        real_t cr = alpha * ne * dxHII // HI creation
-
-        real_t photoRate = 0.0;
+        beta = beta_HI(TK); // TODO function
+        cr = alpha * ne * dxHII // HI creation
+        photoRate = 0.0;
         photoRate = sigma_n_c  * dNp;
-        real_t de = beta * ne + photoRate;
-
-        real_t dxHI = (cr * ddt + xHI) / (1.0 + de * ddt);
+        de = beta * ne + photoRate;
+        dxHI = (cr * ddt + xHI) / (1.0 + de * ddt);
         dxHI = std::min(std::max(dxHI, x_MIN), 1.0);
 
         // Update xHII
         cr = (beta * ne + photoRate) * dxHI;
         de = alpha * ne;
-
         dxHII = (cr * ddt + dxHII) / (1.0 + de * ddt);
         dxHII = std::min(std::max(dxHII, x_MIN), 1.0);
 
         // Atomic conservation of H
-        real_t x_tot = dxHI + dxHII;
+        x_totx_tot = dxHI + dxHII;
         dxHI = dxHI / x_tot;
         dxHII = dxHII / x_tot;
 
@@ -378,20 +445,20 @@ public:
           ddt = ddt / 2.0;
           continue; // restart the loop with a small ddt
         }
-        fracMax = max(fracMax, dUU);
+        fracMax = std::max(fracMax, dUU);
 
 
         // Check fractional change in election abundance
         ne = nH * dxHII;
-        dUU = abs((ne - neInit)) / (neInit + x_FM) * one_over_x_FRAC;
+        dUU = std::abs((ne - neInit)) / (neInit + x_FM) * one_over_x_FRAC;
         if (dUU > 1.0) // ddt is too big
         {
           ddt = ddt / 2.0;
           continue; // restart the loop with a small ddt
         }
-        fracMax = max(fracMax, dUU);
+        fracMax = std::max(fracMax, dUU);
 
-        // Check if we are safe to use a bigger timestep in next iteration
+        // Determine the timestep for the next TC subcycle
         if (fracMax < 0.5)
         {
           dt_rec = ddt * 2.0;
@@ -402,7 +469,7 @@ public:
         }
 
 
-        // ------------------------------- Update variables -------------------------------
+        // ------------------------------- Update TC variables -------------------------------
 
         Tmu = dTmu;
         xHII = dxHII;
@@ -413,7 +480,7 @@ public:
 
         nb_iter += 1;
         tleft = tleft - ddt;
-        if (tleft <= 0.0)
+        if (tleft <= 0.0) // Stop at the end of the TC cycle, when a time dt (local dyablo timestep) has passed
         {
           continue_loop = false;
         }
@@ -423,25 +490,25 @@ public:
       }
 
 
-      
-
       // ------------------------------- Save final variables at the end of the TC cycle -------------------------------
 
-      // TODO : placeholder for now
-      // Switch from physical code units to user comoving units
+      real_t pressure_new;
+      real_t e_tot_new;
 
       mu = 1.0 / (1.0 + xHII);
       TK = Tmu * mu;
-      real_t pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1.0+xHII) * kB * TK
-      real_t e_tot_new = e_cin + pressure_new/(gamma0-1.0);
+      pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1.0+xHII) * kB * TK
+      e_tot_new = e_cin + pressure_new/(gamma0-1.0);
 
       // Store results
-      Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) = (Np * N_unit).convert_to(code_atom_density); 
-      Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad) = FpX;
-      Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad) = FpY;
-      Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad) = FpZ;
-      Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII) = xHII * rho;
-      Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot) = e_tot_new;
+      // Convert to comoving variables
+      // Stay in code units ?
+      Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) = Units::physical_to_supercomoving<PhotonDensity>((Np * N_unit).convert_to(code_atom_density), aexp); 
+      Uout.at(iCell_Uout, VarIndex_Chem::Ifx_rad) = Units::physical_to_supercomoving<PhotonFlux>(FpX, aexp);
+      Uout.at(iCell_Uout, VarIndex_Chem::Ify_rad) = Units::physical_to_supercomoving<PhotonFlux>(FpY, aexp);
+      Uout.at(iCell_Uout, VarIndex_Chem::Ifz_rad) = Units::physical_to_supercomoving<PhotonFlux>(FpZ, aexp);
+      Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII) = Units::physical_to_supercomoving<MassDensity>(xHII * rho, aexp);
+      Uout.at(iCell_Uout, VarIndex_Chem::Ie_tot) = Units::physical_to_supercomoving<Units::Energy>(e_tot_new, aexp);
 
       if((zreion>0)&&(xnew>0.5)){
         //record the reionization redshift
@@ -453,6 +520,7 @@ public:
     );
 
 
+    
 
     
 
