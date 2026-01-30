@@ -329,9 +329,8 @@ private:
   real_t astart, omegam;
   real_t H0;
   real_t rhoc;
-  int32_t n_tiles;
 
-  // Hydro params
+  int32_t n_tiles;
   real_t gamma0;
   real_t smallr,smallc,smallp;
   real_t temp;
