@@ -148,15 +148,51 @@ namespace{
         return ksi_h0;
     }
 
-    // Recombination cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
+    // // Recombination cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
+    // // Case A or B or total ?
+    // KOKKOS_INLINE_FUNCTION
+    // real_t eta_h0(const real_t temp)
+    // {
+    //     real_t res = 8.7e-27 * sqrt(temp) * pow(temp / 1.e3, -0.2) / (1.0 + pow(temp / 1.e6, 0.7));
+
+    //     // Convert to J.m^{3}.s^{-1}
+    //     res *= 1e-13;
+    //     return res;
+    // }
+
+    //  KOKKOS_INLINE_FUNCTION
+    // real_t detadT_h0(const real_t temp)
+    // {
+    //     real_t t1 = 1.e-6;
+    //     real_t res = -0.4 + 1.0/(1.42857 + 1.42857*std::pow(temp/t1, 0.7));
+    //     res *= eta_h0(temp) / temp; // In SI at this point 
+
+    //     return res;
+    // }
+
+    // Recombination cooling for H0 in erg.cm^{3}.s^{-1} (Hui & Gnedin 1997)
     // Case A or B or total ?
     KOKKOS_INLINE_FUNCTION
     real_t eta_h0(const real_t temp)
     {
-        real_t res = 8.7e-27 * sqrt(temp) * pow(temp / 1.e3, -0.2) / (1.0 + pow(temp / 1.e6, 0.7));
+        const real_t lambda = 315614.0 / temp;
+        real_t f = 1.0 + std::pow(lambda/0.541, 0.502);
+        real_t res = 1.778e-29 * std::pow(lambda, 1.965) / std::pow(f, 2.697) * temp;
 
         // Convert to J.m^{3}.s^{-1}
         res *= 1e-13;
+        return res;
+    }
+
+     KOKKOS_INLINE_FUNCTION
+    real_t detadT_h0(const real_t temp)
+    {
+        const real_t lambda = 315614.0 / temp;
+        real_t f = 1.0 + std::pow(lambda/0.541, 0.502);
+
+        real_t res = -0.965 + 1.35389 * (f - 1.0)/f; 
+        res *= eta_h0(temp) / temp;// In SI at this point 
+
         return res;
     }
 
@@ -192,7 +228,7 @@ namespace{
         const real_t f = 1.0 + t1 * t0;
 
         real_t res = 118348.0/temp - 0.5*t0/f;
-        res *= psi_h0(T) / temp; // In SI at this point
+        res *= psi_h0(temp) / temp; // In SI at this point
 
         return res;
     }

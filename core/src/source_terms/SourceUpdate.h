@@ -10,6 +10,7 @@ class SourceUpdate_Cooling_FF;
 class SourceUpdate_GLM;
 class SourceUpdate_Photons_Beam;
 class SourceUpdate_Ionization_Chem;
+class SourceUpdate_Ionization_Chem_Ramses;
 
 template< typename Policy >
 class SourceUpdate_cooling_grackle_table;
@@ -24,6 +25,7 @@ inline bool dyablo::SourceUpdateFactory::init()
   DECLARE_REGISTERED(dyablo::SourceUpdate_GLM);
   DECLARE_REGISTERED(dyablo::SourceUpdate_Photons_Beam);
   DECLARE_REGISTERED(dyablo::SourceUpdate_Ionization_Chem);
+  DECLARE_REGISTERED(dyablo::SourceUpdate_Ionization_Chem_Ramses);
 
   DECLARE_REGISTERED(dyablo::SourceUpdate_cooling_grackle_table<dyablo::HyperbolicPolicy_Hydro>);
   DECLARE_REGISTERED(dyablo::SourceUpdate_cooling_grackle_table<dyablo::HyperbolicPolicy_GLMMHD>);
