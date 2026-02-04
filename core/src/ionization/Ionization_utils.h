@@ -8,6 +8,7 @@ namespace{
 
     using Volume_over_time = decltype( Units::code_units().getUnit<Units::Volume>()/Units::code_units().getUnit<Units::Time>() );
     using Joule_Volume_over_time = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>() / Units::code_units().getUnit<Units::Time>() );
+    using Joule_Volume_over_time_Temperature = decltype( Units::code_units().getUnit<Units::Energy>() * Units::code_units().getUnit<Units::Volume>() / Units::code_units().getUnit<Units::Time>() / Units::code_units().getUnit<Units::Temperature>() );
     using EnergyUnit = dyablo::Units::Energy;
 
     // Collisional ionisation rate in cm^{3}.s^{-1} (Maselli et al. 2003)
@@ -49,6 +50,15 @@ namespace{
     }
 
     KOKKOS_INLINE_FUNCTION
+    real_t get_alpha_a_cu(const real_t temperature, Volume_over_time code_volume_over_time, const real_t aexp)
+    {
+        auto alpha_physical_u = get_alpha_a(temperature) * Units::m3() / Units::s();
+        real_t alpha_physical = alpha_physical_u.convert_to( code_volume_over_time );
+        real_t alpha  = alpha_physical;
+        return alpha;
+    }
+
+    KOKKOS_INLINE_FUNCTION
     // Recombination rate from in cm^{3}.s^{-1} (Hui & Gnedin 1997). Valid between 3 and 1e9 K
     real_t get_alpha_b(const real_t temp)
     {
@@ -73,6 +83,15 @@ namespace{
         return alphab;
     }
 
+    KOKKOS_INLINE_FUNCTION
+    real_t get_alpha_b_cu(const real_t temperature, Volume_over_time code_volume_over_time, const real_t aexp)
+    {
+        auto alphab_physical_u = get_alpha_b(temperature) * Units::m3() / Units::s();
+        real_t alphab_physical = alphab_physical_u.convert_to( code_volume_over_time );
+        real_t alphab = alphab_physical;
+        return alphab;
+    }
+
     // HI collisional ionisation coefficient in cm^{3}.s^{-1}.K^{3/2} (Hui & Gnedin 1997). Valid between 1e4 and 1e9 K
     KOKKOS_INLINE_FUNCTION
     real_t get_beta(const real_t temp)
@@ -94,6 +113,15 @@ namespace{
         auto beta_physical_u = get_beta(temp) * Units::m3() / Units::s();
         real_t beta_physical   = beta_physical_u.convert_to( code_volume_over_time );
         real_t beta = Units::physical_to_supercomoving<Volume_over_time>(beta_physical, aexp);
+        return beta;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t get_beta_cu(const real_t temp, Volume_over_time code_volume_over_time, const real_t aexp)
+    {
+        auto beta_physical_u = get_beta(temp) * Units::m3() / Units::s();
+        real_t beta_physical   = beta_physical_u.convert_to( code_volume_over_time );
+        real_t beta = beta_physical;
         return beta;
     }
 
@@ -145,6 +173,24 @@ namespace{
         auto ksi_h0_u = ksi_h0(temperature) * Units::J() * Units::m3() / Units::s();
         real_t ksi_h0_physical = ksi_h0_u.convert_to( code_joule_volume_over_time );
         real_t ksi_h0 = Units::physical_to_supercomoving<Joule_Volume_over_time>(ksi_h0_physical, aexp);
+        return ksi_h0;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t ksi_h0_cu(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, const real_t aexp)
+    {
+        auto ksi_h0_u = ksi_h0(temperature) * Units::J() * Units::m3() / Units::s();
+        real_t ksi_h0_physical = ksi_h0_u.convert_to( code_joule_volume_over_time );
+        real_t ksi_h0 = ksi_h0_physical;
+        return ksi_h0;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_ksi_h0_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, const real_t aexp)
+    {
+        auto ksi_h0_u = dksidT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        real_t ksi_h0_physical = ksi_h0_u.convert_to( code_joule_volume_over_time_temperature );
+        real_t ksi_h0 = ksi_h0_physical;
         return ksi_h0;
     }
 
@@ -205,6 +251,25 @@ namespace{
         return eta_h0;
     }
 
+    KOKKOS_INLINE_FUNCTION
+    real_t eta_h0_cu(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, const real_t aexp)
+    {
+        auto eta_h0_u = eta_h0(temperature) * Units::J() * Units::m3() / Units::s();
+        real_t eta_h0_physical = eta_h0_u.convert_to( code_joule_volume_over_time );
+        real_t eta_h0  = eta_h0_physical;
+        return eta_h0;
+    }
+
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_eta_h0_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, const real_t aexp)
+    {
+        auto eta_h0_u = detadT_h0_ramses(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        real_t eta_h0_physical = eta_h0_u.convert_to( code_joule_volume_over_time_temperature );
+        real_t eta_h0 = eta_h0_physical;
+        return eta_h0;
+    }
+
     // Collisional exciation cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
     KOKKOS_INLINE_FUNCTION
     real_t psi_h0(const real_t temp)
@@ -243,6 +308,25 @@ namespace{
         return psi_h0;
     }
 
+    KOKKOS_INLINE_FUNCTION
+    real_t psi_h0_cu(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, real_t aexp)
+    {
+        auto psi_h0_u = psi_h0(temperature) * Units::J() * Units::m3() / Units::s();
+        real_t psi_h0_physical = psi_h0_u.convert_to( code_joule_volume_over_time );
+        real_t psi_h0 = psi_h0_physical;
+        return psi_h0;
+    }
+
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_psi_h0_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, real_t aexp)
+    {
+        auto psi_h0_u = dpsidT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        real_t psi_h0_physical = psi_h0_u.convert_to( code_joule_volume_over_time_temperature );
+        real_t psi_h0 = psi_h0_physical;
+        return psi_h0;
+    }
+
     // Bremsstrahlung cooling in erg.cm^{3}.s^{-1} (Maselli et al. 2003) WARNING: we
     // took the densities out of the formula so one needs to multiply the result by
     // rho_electrons^2 (in case of pure Hydrogen chemistry)
@@ -266,6 +350,25 @@ namespace{
         auto beta_brem_physical_u = beta_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s();
         real_t beta_brem_physical = beta_brem_physical_u.convert_to( code_joule_volume_over_time );
         real_t beta_brem = Units::physical_to_supercomoving<Joule_Volume_over_time>(beta_brem_physical, aexp);
+        return beta_brem;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t beta_bremsstrahlung_cu(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, real_t aexp)
+    {
+        auto beta_brem_physical_u = beta_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s();
+        real_t beta_brem_physical = beta_brem_physical_u.convert_to( code_joule_volume_over_time );
+        real_t beta_brem = beta_brem_physical;
+        return beta_brem;
+    }
+
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_beta_bremsstrahlung_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, real_t aexp)
+    {
+        auto beta_brem_physical_u = dbetadT_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        real_t beta_brem_physical = beta_brem_physical_u.convert_to( code_joule_volume_over_time_temperature );
+        real_t beta_brem = beta_brem_physical;
         return beta_brem;
     }
 
@@ -317,6 +420,30 @@ KOKKOS_INLINE_FUNCTION
 
 
     KOKKOS_INLINE_FUNCTION
+    real_t cooling_rate_density_cu_ramses(const real_t temp, const real_t nH, const real_t x_n, Joule_Volume_over_time code_joule_volume_over_time, const real_t aexp)
+    {
+        const real_t nh_xnew_square = (nH * x_n) * (nH * x_n);
+        // const real_t fact = (nH * x_n) * nH - nh_xnew_square;
+        const real_t fact = (nH * x_n) * nH * (1.0 - x_n);
+
+
+        return (beta_bremsstrahlung_cu(temp, code_joule_volume_over_time, aexp) + eta_h0_cu(temp, code_joule_volume_over_time, aexp)) * nh_xnew_square 
+        + (psi_h0_cu(temp, code_joule_volume_over_time, aexp) + ksi_h0_cu(temp, code_joule_volume_over_time, aexp)) * fact;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_cooling_rate_density_cu_ramses(const real_t temp, const real_t nH, const real_t x_n, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, const real_t aexp)
+    {
+        const real_t nh_xnew_square = (nH * x_n) * (nH * x_n);
+        // const real_t fact = (nH * x_n) * nH - nh_xnew_square;
+        const real_t fact = (nH * x_n) * nH * (1.0 - x_n);
+
+
+        return (gradT_beta_bremsstrahlung_cu(temp, code_joule_volume_over_time_temperature, aexp) + gradT_eta_h0_cu(temp, code_joule_volume_over_time_temperature, aexp)) * nh_xnew_square 
+        + (gradT_psi_h0_cu(temp, code_joule_volume_over_time_temperature, aexp) + gradT_ksi_h0_cu(temp, code_joule_volume_over_time_temperature, aexp)) * fact;
+    }
+
+    KOKKOS_INLINE_FUNCTION
     real_t heating_rate(const real_t nH, const real_t x_n, const real_t N, const real_t sigma_n, const real_t sigma_e, const real_t typical_energy)
     {
         const real_t e = (typical_energy*sigma_e - 13.6*sigma_n) * 1.60218e-19;
@@ -332,6 +459,19 @@ KOKKOS_INLINE_FUNCTION
         // real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
         real_t base_energy_phy = 13.6 * Units::eV().convert_to(code_energy);
         real_t base_energy = Units::physical_to_supercomoving<EnergyUnit>(base_energy_phy, aexp); // is this fine ?
+
+        const real_t e = (typical_energy*sigma_e -  base_energy*sigma_n); 
+
+        // Short time step
+        return nH * (1.0 - x_n) * N * e;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t heating_rate_cu_ramses(const real_t nH, const real_t x_n, const real_t N, const real_t sigma_n, const real_t sigma_e, const real_t typical_energy, EnergyUnit code_energy, const real_t aexp)
+    {
+        // real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
+        real_t base_energy_phy = 13.6 * Units::eV().convert_to(code_energy);
+        real_t base_energy = base_energy_phy; // is this fine ?
 
         const real_t e = (typical_energy*sigma_e -  base_energy*sigma_n); 
 
