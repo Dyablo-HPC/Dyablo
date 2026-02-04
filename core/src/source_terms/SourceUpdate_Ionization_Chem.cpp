@@ -198,7 +198,7 @@ public:
        
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
         //N_new = N_new - nH*(xnew-x_old)+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local ;
-        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
+        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab) * dt_local) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
         if(N_new<0) N_new = small_erad;
