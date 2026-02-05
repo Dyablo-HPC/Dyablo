@@ -209,6 +209,32 @@ public:
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
 
+
+        // real_t photoRate = sigma_n_c  * N_new;
+        // real_t ne = nH * x_old;
+        // real_t xHI = nH * (1.0 - x_old);
+        // real_t cr = alpha * ne * x_old; // HI creation;
+        // real_t de = beta * ne + photoRate;
+
+        // real_t dxHI = (cr * dt_local + xHI) / (1.0 + de * dt_local);
+        // dxHI = std::min(std::max(dxHI, 1e-8), 1.0);
+
+        // // real_t dxHI = xHI;
+
+        // cr = (beta * ne + photoRate) * dxHI;
+        // de = alpha * ne;
+        // real_t xnew2 = (cr * dt_local + x_old) / (1.0 + de * dt_local);
+        // xnew2 = std::min(std::max(xnew2, 1e-8), 1.0);
+
+        // // Atomic conservation of H
+        // real_t x_tot = dxHI + xnew2;
+        // dxHI = dxHI / x_tot;
+        // xnew2 = xnew2 / x_tot;
+
+        // // printf("xold : %e || xnew : raphson = %e | exact = %e \n", x_old, xnew, xnew2);
+
+        // xnew = xnew2;
+
         
        
         // // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
@@ -249,27 +275,28 @@ public:
         const real_t dcoef = 2. * (- gradT_c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); 
 
 
-        temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
-        // temp_new = FMAX(temp_old + coef/(1.0 - dcoef), 0.01); // bug..... ionisation est trop rapide....
+        // temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
+        temp_new = FMAX(temp_old + coef/(1.0 - dcoef), 0.01); 
 
-       
+
         // Check if the temperature varies more than x%
+        real_t temp_variation_lin = abs(coef) / abs(temp_old + 0.01);
         real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old + 0.01);
-        // real_t x_variation = abs(xnew - x_old) / abs(x_old + 1e-8);
-        // real_t N_variation = abs(N_new - N) / abs(N + small_erad);
+        real_t x_variation = abs(xnew - x_old) / abs(x_old + 1e-8);
+        real_t N_variation = abs(N_new - N) / abs(N + small_erad);
         // real_t FX_variation = abs(FX_new - FX_old) / abs(FX_old);
         // real_t FY_variation = abs(FY_new - FY_old) / abs(FY_old);
         // real_t FZ_variation = abs(FZ_new - FZ_old) / abs(FZ_old);
 
         real_t max_variation = temp_variation;
-        // max_variation = FMAX(max_variation, x_variation);
-        // max_variation = FMAX(max_variation, N_variation);
+        max_variation = FMAX(max_variation, temp_variation_lin);
+        max_variation = FMAX(max_variation, x_variation);
+        max_variation = FMAX(max_variation, N_variation);
         // max_variation = FMAX(max_variation, FX_variation);
         // max_variation = FMAX(max_variation, FY_variation);
         // max_variation = FMAX(max_variation, FZ_variation);
 
 
-      // if(temp_variation >= subcycling_frac_change){
       if(max_variation >= subcycling_frac_change){
           dt_local /= 2;
         
@@ -284,7 +311,6 @@ public:
           
           time_sum += dt_local;
 
-          // if(temp_variation < subcycling_frac_change/2)
           if(max_variation < subcycling_frac_change/2)
               dt_local *= 2;
 
@@ -295,10 +321,6 @@ public:
           nb_iter++;
 
       } // end while
-
-      // Update e_tot value
-
-      // temp_new = Units::physical_to_supercomoving<Temperature>(temp_new_phy, aexp);
 
       // comobile
       real_t pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1+xnew) * kboltz_cu * temp_new;

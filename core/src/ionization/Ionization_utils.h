@@ -209,7 +209,7 @@ namespace{
      KOKKOS_INLINE_FUNCTION
     real_t detadT_h0(const real_t temp)
     {
-        real_t t1 = 1.e-6;
+        real_t t1 = 1.e6; 
         real_t res = -0.4 + 1.0/(1.42857 + 1.42857*std::pow(temp/t1, 0.7));
         res *= eta_h0(temp) / temp; // In SI at this point 
 
@@ -264,7 +264,7 @@ namespace{
     KOKKOS_INLINE_FUNCTION
     real_t gradT_eta_h0_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, const real_t aexp)
     {
-        auto eta_h0_u = detadT_h0_ramses(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        auto eta_h0_u = detadT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
         real_t eta_h0_physical = eta_h0_u.convert_to( code_joule_volume_over_time_temperature );
         real_t eta_h0 = eta_h0_physical;
         return eta_h0;
@@ -292,7 +292,7 @@ namespace{
         const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
         const real_t f = 1.0 + t1 * t0;
 
-        real_t res = 118348.0/temp - 0.5*t0/f;
+        real_t res = 118348.0/temp - 0.5*t0*t1/f;
         res *= psi_h0(temp) / temp; // In SI at this point
 
         return res;
