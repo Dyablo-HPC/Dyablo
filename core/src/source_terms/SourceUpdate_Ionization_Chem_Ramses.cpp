@@ -1,6 +1,8 @@
 #include "SourceUpdate_base.h"
 #include "ionization/Ionization_utils.h"
 
+#include <cmath>
+
 namespace dyablo{
 
 namespace{
@@ -91,6 +93,11 @@ public:
         {"src", Isrc},
       });
 
+
+    // -------------------------------------------------------------
+    // ------------------- Load global variables -------------------
+    // -------------------------------------------------------------
+
     real_t dt = scalar_data.get<real_t>("dt");
     real_t aexp = scalar_data.get<real_t>("aexp");
     dt = Units::supercomoving_to_physical<Units::Time>(dt, aexp);
@@ -108,20 +115,34 @@ public:
     real_t subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
-    real_t kboltz_cu = kboltz_cu_phys; // covert to comobile
-
+    real_t kboltz_cu = kboltz_cu_phys;
 
     real_t proton_mass_cu = Units::constant_to_code_units(Units::PROTON_MASS());
 
     auto code_length = Units::code_units().getUnit<Units::Length>();
     auto N_unit = Units::atom() / (code_length*code_length*code_length); 
-    auto code_density = Units::code_units().getUnit<Units::Density>();
     auto code_atom_density = Units::code_units().getUnit<AtomDensity>();
     auto code_temperature = Units::code_units().getUnit<Units::Temperature>();
     Volume_over_time code_volume_over_time = Units::code_units().getUnit<Volume_over_time>();
     Joule_Volume_over_time code_joule_volume_over_time = Units::code_units().getUnit<Joule_Volume_over_time>();
     Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature = Units::code_units().getUnit<Joule_Volume_over_time_Temperature>();
     EnergyUnit code_energy = Units::code_units().getUnit<Units::Energy>();
+
+    // --------------------------------------------------------------
+    // ------------------------- Safeguards -------------------------
+    // --------------------------------------------------------------
+
+    // In code units
+    
+    real_t x_MIN = 1.e-8;
+    real_t T_MIN = (0.01 * Units::K()).convert_to(code_temperature);
+    real_t Np_MIN = small_erad; // Unit in the INI file is a bit weird art the moment
+    real_t Fp_MIN = ctilde * Np_MIN;
+
+
+    // -------------------------------------------------------------
+    // ---------------------- Loop over cells ----------------------
+    // -------------------------------------------------------------
 
     ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
@@ -133,9 +154,14 @@ public:
       real_t V = size[IX]*size[IY]*size[IZ];
 
 
+      // ------------------------------------------------------------
+      // ------------------- Load local variables -------------------
+      // ------------------------------------------------------------
+
       // Local photon number density
       real_t N = (Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) * code_atom_density).convert_to(N_unit);
       N = Units::supercomoving_to_physical<PhotonDensity>(N, aexp);
+      N = std::max(N, Np_MIN);
       real_t N_new = N;
 
       // Local Flux
@@ -148,6 +174,7 @@ public:
 
       // Local ionisation fraction
       real_t x_old = Uout.at(iCell_Uout, VarIndex_Chem::Irho_HII)/Uout.at(iCell_Uout, VarIndex_Chem::Irho);
+      x_old = std::min(std::max(x_old, x_MIN), 1.0);
       real_t xnew = x_old;
 
       // Local Gaz density
@@ -165,15 +192,15 @@ public:
       real_t e_tot_new = e_tot;
 
 
-      // // Local atom number density
+      // Local atom number density
       rho = Units::supercomoving_to_physical<Units::Density>(rho, aexp);
       auto nH_u = rho / proton_mass_cu; // This assumes all gaz is made of Hydrogen. rho: m_cu/l_cu^3 and proton_mass_cu: m_cu
       real_t nH = nH_u; // Already in units of N_part
 
 
-
       // Derive temperature (comobile)
       real_t temp_old = pressure /( (gamma0 - 1.0) * 1.5 * nH*(1+x_old) * kboltz_cu);
+      temp_old = std::max(temp_old, T_MIN);
       real_t temp_new = temp_old;
 
       // Local timeStep
@@ -189,6 +216,11 @@ public:
       //current zreion value
       real_t zreion = Uout.at(iCell_Uout, VarIndex_Chem::Izreion);
 
+
+      // -----------------------------------------------------------
+      // ----------------- Thermochemistry subcyle -----------------
+      // -----------------------------------------------------------
+
       // Sub-cycling. We stop when we reach the expected time step
       while( time_sum<dt && nb_iter <subcycling_nitmax){
 
@@ -197,6 +229,7 @@ public:
         // -------------- Update photon density and flux --------------
         // ------------------------------------------------------------
 
+        // Eqs. (A9) and (A10) of Rosdahl & al. (2013)
 
         // Increase the photons number density due to sources
         real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
@@ -209,11 +242,12 @@ public:
         real_t alpha  = get_alpha_a_cu(temp_old_phy, code_volume_over_time, aexp);
         real_t alphab = get_alpha_b_cu(temp_old_phy, code_volume_over_time, aexp);
 
-        // // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
+        // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
         N_new = (N_new + x_old*x_old*nH*nH *(alpha-alphab)*dt_local) / ( 1 + dt_local * sigma_n_c * nH * (1-x_old) );
 
-        // Avoid negative values
-        if(N_new<0) N_new = small_erad;
+        // // Avoid negative values
+        // if(N_new<0) N_new = Np_MIN;
+        N_new = std::max(N_new,  Np_MIN);
 
 
         // Update fluxes
@@ -231,9 +265,12 @@ public:
           FZ_new = FZ_new/F*ctilde*N_new;
         }
 
+
         // ------------------------------------------------------------
         // -------------------- Update temperature --------------------
         // ------------------------------------------------------------
+
+        // Eq. (A18) of Rosdahl & al. (2013)
 
         // Compute cooling/heating effects and derive new temperature
 
@@ -245,12 +282,18 @@ public:
         const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + x_old) * kboltz_cu); 
         const real_t dcoef = 2. * (- gradT_c_rate) * dt_local / (3.0 * nH * (1.0 + x_old) * kboltz_cu); 
 
-        temp_new = FMAX(temp_old + coef/(1.0 - dcoef), 0.01); 
+        temp_new = FMAX(temp_old + coef/(1.0 - dcoef), T_MIN); 
 
 
-        // ------------------------------------------------------------
-        // --------------------- Update hydrogens ---------------------
-        // ------------------------------------------------------------
+        // -----------------------------------------------------------
+        // --------------------- Update hydrogen ---------------------
+        // -----------------------------------------------------------
+
+        // Eq. (A21) of Rosdahl & al. (2013)
+        // Solve semi-implicitly on xHII 
+        // R.h.s. is evaluated at xp=x(t+dt)
+        // Temperature T in the r.h.s. is taken to be the result from the "Update temperature" from above
+        // I.e. T = Tmu_new * mu_old where mu_old = 1/(1+x_old)
 
         real_t temp_new_phy = temp_new;
         temp_new_phy = (temp_new_phy * code_temperature).convert_to(Units::K());
@@ -258,51 +301,37 @@ public:
         beta   = get_beta_cu(temp_new_phy, code_volume_over_time, aexp);
         alpha  = get_alpha_a_cu(temp_new_phy, code_volume_over_time, aexp);
         alphab = get_alpha_b_cu(temp_new_phy, code_volume_over_time, aexp);
+        
+        // a0 xp^2 + b0 xp - c0 = 0
+        real_t a0 = beta*nH*dt_local + alpha*nH*dt_local; // > 0
+        real_t b0 = 1.0 - beta*nH*dt_local + sigma_n_c*N_new*dt_local;
+        real_t c0 = x_old + sigma_n_c*N_new*dt_local; // > 0
 
+        // Discriminant is b0^2 + 4*a0*c0 > 0
+        // Produit of roots is -c0/a0 < 0
+        // Therefore, both roots are real and of opposite sign
 
-        // Compute new ionisation fraction
-        xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
+        // Stable quadratic formula for both roots
+        real_t xp1 = (-b0 - std::copysign(std::sqrt(b0*b0 + 4.0*a0*c0), b0)) / (2.0 * a0);
+        real_t xp2 = -c0 / (a0 * xp1);
 
-
-        // real_t photoRate = sigma_n_c  * N_new;
-        // real_t ne = nH * x_old;
-        // real_t xHI = nH * (1.0 - x_old);
-        // real_t cr = alpha * ne * x_old; // HI creation;
-        // real_t de = beta * ne + photoRate;
-
-        // real_t dxHI = (cr * dt_local + xHI) / (1.0 + de * dt_local);
-        // dxHI = std::min(std::max(dxHI, 1e-8), 1.0);
-
-        // // real_t dxHI = xHI;
-
-        // cr = (beta * ne + photoRate) * dxHI;
-        // de = alpha * ne;
-        // real_t xnew2 = (cr * dt_local + x_old) / (1.0 + de * dt_local);
-        // xnew2 = std::min(std::max(xnew2, 1e-8), 1.0);
-
-        // // Atomic conservation of H
-        // real_t x_tot = dxHI + xnew2;
-        // dxHI = dxHI / x_tot;
-        // xnew2 = xnew2 / x_tot;
-
-        // // printf("xold : %e || xnew : raphson = %e | exact = %e \n", x_old, xnew, xnew2);
-
-        // xnew = xnew2;
+        // Take the positive root
+        xnew = std::max(xp1, xp2);
+        xnew = std::min(std::max(xnew, x_MIN), 1.0);
 
 
         // ------------------------------------------------------------
         // --------------------- Check variations ---------------------
         // ------------------------------------------------------------
 
-
-        // Check if the temperature varies more than x%
-        real_t temp_variation_lin = abs(coef) / abs(temp_old + 0.01);
-        real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old + 0.01);
-        real_t x_variation = abs(xnew - x_old) / abs(x_old + 1e-8);
-        real_t N_variation = abs(N_new - N) / abs(N + small_erad);
-        // real_t FX_variation = abs(FX_new - FX_old) / abs(FX_old);
-        // real_t FY_variation = abs(FY_new - FY_old) / abs(FY_old);
-        // real_t FZ_variation = abs(FZ_new - FZ_old) / abs(FZ_old);
+        // Check if the temperature varies more than x% (given by subcycling_frac_change in the INI file)
+        real_t temp_variation_lin = abs(coef) / abs(temp_old + T_MIN);
+        real_t temp_variation = abs(temp_new - temp_old) / abs(temp_old + T_MIN);
+        real_t x_variation = abs(xnew - x_old) / abs(x_old + x_MIN);
+        real_t N_variation = abs(N_new - N) / abs(N + Np_MIN);
+        // real_t FX_variation = abs(FX_new - FX_old) / abs(FX_old + Fp_MIN);
+        // real_t FY_variation = abs(FY_new - FY_old) / abs(FY_old + Fp_MIN);
+        // real_t FZ_variation = abs(FZ_new - FZ_old) / abs(FZ_old + Fp_MIN);
 
         real_t max_variation = temp_variation;
         max_variation = FMAX(max_variation, temp_variation_lin);
@@ -328,7 +357,7 @@ public:
           time_sum += dt_local;
 
           if(max_variation < subcycling_frac_change/2)
-              dt_local *= 2;
+            dt_local *= 2;
 
           // Adjust the last time step to not exceed the total time step
           if(time_sum + dt_local > dt)
