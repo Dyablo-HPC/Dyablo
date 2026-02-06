@@ -108,8 +108,6 @@ public:
     real_t subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
-    // real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
-
     real_t kboltz_cu = kboltz_cu_phys; // covert to comobile
 
 
@@ -193,11 +191,17 @@ public:
 
       // Sub-cycling. We stop when we reach the expected time step
       while( time_sum<dt && nb_iter <subcycling_nitmax){
+
+
+        // ------------------------------------------------------------
+        // -------------- Update photon density and flux --------------
+        // ------------------------------------------------------------
+
+
         // Increase the photons number density due to sources
         real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
         N_new = N + deltaN;   // mol/s/kg * s * kg/V => mol/V 
 
-        // real_t temp_old_phy = Units::supercomoving_to_physical<Units::Temperature>(temp_old, aexp);
         real_t temp_old_phy = temp_old;
         temp_old_phy = (temp_old_phy * code_temperature).convert_to(Units::K());
 
@@ -205,7 +209,57 @@ public:
         real_t alpha  = get_alpha_a_cu(temp_old_phy, code_volume_over_time, aexp);
         real_t alphab = get_alpha_b_cu(temp_old_phy, code_volume_over_time, aexp);
 
-        
+        // // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
+        N_new = (N_new + x_old*x_old*nH*nH *(alpha-alphab)*dt_local) / ( 1 + dt_local * sigma_n_c * nH * (1-x_old) );
+
+        // Avoid negative values
+        if(N_new<0) N_new = small_erad;
+
+
+        // Update fluxes
+        real_t fact = 1.0 + sigma_n_c*nH*dt_local*(1-x_old); //fact is dimensionless
+        FX_new = FX_old/fact;
+        FY_new = FY_old/fact;
+        FZ_new = FZ_old/fact;
+
+        real_t F = sqrt(FX_new*FX_new + FY_new*FY_new + FZ_new*FZ_new);
+        real_t Fred = F/(ctilde*N_new);
+
+        if(Fred > 1.0){
+          FX_new = FX_new/F*ctilde*N_new;
+          FY_new = FY_new/F*ctilde*N_new;
+          FZ_new = FZ_new/F*ctilde*N_new;
+        }
+
+        // ------------------------------------------------------------
+        // -------------------- Update temperature --------------------
+        // ------------------------------------------------------------
+
+        // Compute cooling/heating effects and derive new temperature
+
+        const real_t c_rate = cooling_rate_density_cu_ramses(temp_old_phy, nH, x_old, code_joule_volume_over_time, aexp);
+        const real_t h_rate = heating_rate_cu_ramses(nH, x_old, N_new, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
+        const real_t gradT_c_rate = gradT_cooling_rate_density_cu_ramses(temp_old_phy, nH, x_old, code_joule_volume_over_time_temperature, aexp);
+
+        // gamma0 - 1 = 2/3
+        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + x_old) * kboltz_cu); 
+        const real_t dcoef = 2. * (- gradT_c_rate) * dt_local / (3.0 * nH * (1.0 + x_old) * kboltz_cu); 
+
+        temp_new = FMAX(temp_old + coef/(1.0 - dcoef), 0.01); 
+
+
+        // ------------------------------------------------------------
+        // --------------------- Update hydrogens ---------------------
+        // ------------------------------------------------------------
+
+        real_t temp_new_phy = temp_new;
+        temp_new_phy = (temp_new_phy * code_temperature).convert_to(Units::K());
+
+        beta   = get_beta_cu(temp_new_phy, code_volume_over_time, aexp);
+        alpha  = get_alpha_a_cu(temp_new_phy, code_volume_over_time, aexp);
+        alphab = get_alpha_b_cu(temp_new_phy, code_volume_over_time, aexp);
+
+
         // Compute new ionisation fraction
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
 
@@ -235,48 +289,10 @@ public:
 
         // xnew = xnew2;
 
-        
-       
-        // // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)*dt_local) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
 
-     
-        // Avoid negative values
-        if(N_new<0) N_new = small_erad;
-
-
-        // Update fluxes
-        real_t fact = 1.0 + sigma_n_c*nH*dt_local*(1-xnew); //fact is dimensionless
-        FX_new = FX_old/fact;
-        FY_new = FY_old/fact;
-        FZ_new = FZ_old/fact;
-
-        real_t F = sqrt(FX_new*FX_new + FY_new*FY_new + FZ_new*FZ_new);
-        real_t Fred = F/(ctilde*N_new);
-
-        if(Fred > 1.0){
-          FX_new = FX_new/F*ctilde*N_new;
-          FY_new = FY_new/F*ctilde*N_new;
-          FZ_new = FZ_new/F*ctilde*N_new;
-        }
-
-
-
-        // Compute cooling/heating effects and derive new temperature
-
-        const real_t c_rate = cooling_rate_density_cu_ramses(temp_old_phy, nH, xnew, code_joule_volume_over_time, aexp);
-        const real_t h_rate = heating_rate_cu_ramses(nH, xnew, N, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
-
-        const real_t gradT_c_rate = gradT_cooling_rate_density_cu_ramses(temp_old_phy, nH, xnew, code_joule_volume_over_time_temperature, aexp);
-
-
-        // gamma0 - 1 = 2/3
-        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); 
-        const real_t dcoef = 2. * (- gradT_c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); 
-
-
-        // temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
-        temp_new = FMAX(temp_old + coef/(1.0 - dcoef), 0.01); 
+        // ------------------------------------------------------------
+        // --------------------- Check variations ---------------------
+        // ------------------------------------------------------------
 
 
         // Check if the temperature varies more than x%
