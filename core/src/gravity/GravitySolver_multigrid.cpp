@@ -33,8 +33,9 @@ struct GravitySolver_multigrid::Data{
   real_t four_Pi_G_physical;
   real_t MG_eps;
   uint32_t first_mpi_multigrid_level;
+  int mg_amr_level_range;
   level_t level_coarse, local_level_max_found, global_level_max_found;
-  uint32_t Npre, Npost, Ncycles;
+  uint32_t Npre, Npost;
 
   OctreeByLevel octree_by_level;
   UserData_fields::FieldAccessor U;
@@ -66,10 +67,10 @@ GravitySolver_multigrid::GravitySolver_multigrid(
       -1.0, // gravity_constant 4*Pi*G, defined later
       configMap.getValue<real_t>("gravity", "MG_eps", 1E-2),
       configMap.getValue<uint32_t>("gravity", "first_mpi_multigrid_level", 2),
+      configMap.getValue<int>("gravity", "mg_amr_level_range", 3),
       4, 4, 4,    // level coarse, local_level_max_found, global_level_max_found
       configMap.getValue<uint32_t>("gravity", "Npre", 2),
       configMap.getValue<uint32_t>("gravity", "Npost", 1),
-      configMap.getValue<uint32_t>("gravity", "Ncycles", 2),
     }))
 {
   int ndim = configMap.getValue<int>("mesh", "ndim", 3);
@@ -767,7 +768,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const level_t level_coarse = pdata->level_coarse = lmesh.get_level_min();
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= level_coarse, "Full coarse level cannot be common to all processes" );  
-
+  DYABLO_ASSERT_KOKKOS_DEBUG( pdata->mg_amr_level_range > 0, "AMR level range should be superior to zero" )
 
   // FIXME: Currently, we need to use Uintermediate.getShape() instead of U.getShape(), as the latter is not updated with new lmesh.
   U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
