@@ -54,8 +54,7 @@ namespace{
     {
         auto alpha_physical_u = get_alpha_a(temperature) * Units::m3() / Units::s();
         real_t alpha_physical = alpha_physical_u.convert_to( code_volume_over_time );
-        real_t alpha  = alpha_physical;
-        return alpha;
+        return alpha_physical;
     }
 
     KOKKOS_INLINE_FUNCTION
@@ -88,8 +87,7 @@ namespace{
     {
         auto alphab_physical_u = get_alpha_b(temperature) * Units::m3() / Units::s();
         real_t alphab_physical = alphab_physical_u.convert_to( code_volume_over_time );
-        real_t alphab = alphab_physical;
-        return alphab;
+        return alphab_physical;
     }
 
     // HI collisional ionisation coefficient in cm^{3}.s^{-1}.K^{3/2} (Hui & Gnedin 1997). Valid between 1e4 and 1e9 K
@@ -121,8 +119,7 @@ namespace{
     {
         auto beta_physical_u = get_beta(temp) * Units::m3() / Units::s();
         real_t beta_physical   = beta_physical_u.convert_to( code_volume_over_time );
-        real_t beta = beta_physical;
-        return beta;
+        return beta_physical;
     }
 
     // HII recombination cooling rate in erg.cm^{3}.s^{-1} (Hui & Gnedin 1997)
@@ -181,8 +178,7 @@ namespace{
     {
         auto ksi_h0_u = ksi_h0(temperature) * Units::J() * Units::m3() / Units::s();
         real_t ksi_h0_physical = ksi_h0_u.convert_to( code_joule_volume_over_time );
-        real_t ksi_h0 = ksi_h0_physical;
-        return ksi_h0;
+        return ksi_h0_physical;
     }
 
     KOKKOS_INLINE_FUNCTION
@@ -190,8 +186,7 @@ namespace{
     {
         auto ksi_h0_u = dksidT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
         real_t ksi_h0_physical = ksi_h0_u.convert_to( code_joule_volume_over_time_temperature );
-        real_t ksi_h0 = ksi_h0_physical;
-        return ksi_h0;
+        return ksi_h0_physical;
     }
 
     // Recombination cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
@@ -256,8 +251,7 @@ namespace{
     {
         auto eta_h0_u = eta_h0(temperature) * Units::J() * Units::m3() / Units::s();
         real_t eta_h0_physical = eta_h0_u.convert_to( code_joule_volume_over_time );
-        real_t eta_h0  = eta_h0_physical;
-        return eta_h0;
+        return eta_h0_physical;
     }
 
 
@@ -266,8 +260,7 @@ namespace{
     {
         auto eta_h0_u = detadT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
         real_t eta_h0_physical = eta_h0_u.convert_to( code_joule_volume_over_time_temperature );
-        real_t eta_h0 = eta_h0_physical;
-        return eta_h0;
+        return eta_h0_physical;
     }
 
     // Collisional exciation cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
@@ -313,8 +306,7 @@ namespace{
     {
         auto psi_h0_u = psi_h0(temperature) * Units::J() * Units::m3() / Units::s();
         real_t psi_h0_physical = psi_h0_u.convert_to( code_joule_volume_over_time );
-        real_t psi_h0 = psi_h0_physical;
-        return psi_h0;
+        return psi_h0_physical;
     }
 
 
@@ -323,8 +315,7 @@ namespace{
     {
         auto psi_h0_u = dpsidT_h0(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
         real_t psi_h0_physical = psi_h0_u.convert_to( code_joule_volume_over_time_temperature );
-        real_t psi_h0 = psi_h0_physical;
-        return psi_h0;
+        return psi_h0_physical;
     }
 
     // Bremsstrahlung cooling in erg.cm^{3}.s^{-1} (Maselli et al. 2003) WARNING: we
@@ -358,8 +349,7 @@ namespace{
     {
         auto beta_brem_physical_u = beta_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s();
         real_t beta_brem_physical = beta_brem_physical_u.convert_to( code_joule_volume_over_time );
-        real_t beta_brem = beta_brem_physical;
-        return beta_brem;
+        return beta_brem_physical;
     }
 
 
@@ -368,8 +358,7 @@ namespace{
     {
         auto beta_brem_physical_u = dbetadT_bremsstrahlung(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
         real_t beta_brem_physical = beta_brem_physical_u.convert_to( code_joule_volume_over_time_temperature );
-        real_t beta_brem = beta_brem_physical;
-        return beta_brem;
+        return beta_brem_physical;
     }
 
     // Compton cooling rate in erg.s^{-1} (Maselli et al. 2003)
@@ -469,9 +458,7 @@ KOKKOS_INLINE_FUNCTION
     KOKKOS_INLINE_FUNCTION
     real_t heating_rate_cu_ramses(const real_t nH, const real_t x_n, const real_t N, const real_t sigma_n, const real_t sigma_e, const real_t typical_energy, EnergyUnit code_energy, const real_t aexp)
     {
-        // real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
-        real_t base_energy_phy = 13.6 * Units::eV().convert_to(code_energy);
-        real_t base_energy = base_energy_phy; // is this fine ?
+        real_t base_energy = 13.6 * Units::eV().convert_to(code_energy);
 
         const real_t e = (typical_energy*sigma_e -  base_energy*sigma_n); 
 
