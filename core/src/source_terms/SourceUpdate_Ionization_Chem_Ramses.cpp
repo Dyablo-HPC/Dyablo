@@ -195,7 +195,7 @@ public:
       real_t a0, b0, c0;
       real_t xHII_p1, xHII_p2;
       real_t temp_variation_lin, temp_variation, xHII_variation, N_variation;
-      real_t FX_variation, FY_variation, FZ_variation, F_variation, max_variation;
+      real_t F_variation, max_variation;
 
 
       // ------------------------------------------------------------
@@ -315,19 +315,7 @@ public:
           FZ_new = FZ_new/Fred;
         }
 
-        // This criterion seems to break the code's behaviour ?
-        // FX_variation = abs(FX_new - FX_old) / abs(FX_old + Fp_FM);
-        // FY_variation = abs(FY_new - FY_old) / abs(FY_old + Fp_FM);
-        // FZ_variation = abs(FZ_new - FZ_old) / abs(FZ_old + Fp_FM);
-        // F_variation = std::max(FX_variation, FY_variation);
-        // F_variation = std::max(F_variation, FZ_variation) * one_over_Fp_FRAC;
-        // if(F_variation >= 1.0){
-        //   dt_local /= 2;
-        //   continue;
-        // }
-        // max_variation = std::max(max_variation, F_variation);
-
-        F_variation = std::sqrt(std::pow(FX_new - FX_old, 2.0) + std::pow(FY_new - FY_old, 2.0) + std::pow(FZ_new - FZ_old, 2.0)) / std::sqrt(FX_old*FX_old + FY_old*FY_old + FZ_old*FZ_old + Fp_FM*Fp_FM) 
+        F_variation = std::sqrt(std::pow(FX_new - FX_old, 2.0) + std::pow(FY_new - FY_old, 2.0) + std::pow(FZ_new - FZ_old, 2.0)) / std::sqrt(FX_old*FX_old + FY_old*FY_old + FZ_old*FZ_old + Fp_FM*Fp_FM);
         F_variation *= one_over_Fp_FRAC;
         if(F_variation >= 1.0){
           dt_local /= 2;
@@ -464,8 +452,6 @@ public:
     communicator.MPI_Allreduce( &xion_mean, &xion_mean, 1, MpiComm::MPI_Op_t::SUM );
     xion_mean /= Vtot;
     scalar_data.set<real_t>("xion_mean", xion_mean);
-
-    print("Iter=%d aexp=%lf xion=%lf\n", scalar_data.get<int>( "iter" ), aexp, xion_mean);
 
     timers.get("SourceUpdate_Ionization_Chem_Ramses").stop();
   }
