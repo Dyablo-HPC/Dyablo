@@ -218,7 +218,7 @@ public:
         const real_t c_rate = cooling_rate_density_cu_comoving(temp_old_phy, nH, xnew, code_joule_volume_over_time, aexp);
         const real_t h_rate = heating_rate_cu_comoving(nH, xnew, N, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
 
-        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu);
+        const real_t coef = 2. * (h_rate - c_rate) * dt_local / (3.0 * nH * (1.0 + xnew) * kboltz_cu); // pas COMOBILE
         temp_new = FMAX((coef + temp_old) / (1.0 + xnew - x_old), 0.01);
 
        

@@ -5,9 +5,8 @@
 #include "kokkos_shared.h"
 #include "FieldManager.h"
 #include "amr/LightOctree.h"
-#include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator.h"
-#include "gravity/GravitySolver_multigrid.h"
+#include "Multigrid_types.h"
 
 class Timers;
 class ConfigMap;
@@ -17,18 +16,6 @@ namespace dyablo {
 struct GhostCommPair {
   GhostCommunicator minimal;
   GhostCommunicator blockwide;
-};
-
-enum class Target {
-  LEAVES,
-  INTERMEDIATES,
-  BOTH,
-  GHOST_LEAVES,
-  GHOST_INTERMEDIATES,
-  BOTH_GHOSTS,
-  ALL_LEAVES,
-  ALL_INTERMEDIATES,
-  ALL,
 };
 
 using level_t = uint8_t;
@@ -644,7 +631,7 @@ namespace mesh_utils
     // Get coarse cell values to interpolate from
     CellIndex iCell_p = iCell.getParent(iter_space);
     iCell_p.status = CellIndex::LOCAL_TO_BLOCK;
-    const real_t tmp000 = Uintermediate.at( iCell_p, Isolution );
+    const real_t tmp000 = Uintermediate.at( iCell_p, Ifield );
     const real_t tmp001 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {0, 0, shift_z}, Ifield);
     const real_t tmp010 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {0, shift_y, 0}, Ifield);
     const real_t tmp100 = get_neighbor_value(U, Uintermediate, level_p, iCell_p, iter_space, {shift_x, 0, 0}, Ifield);
