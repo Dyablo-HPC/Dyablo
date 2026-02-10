@@ -189,6 +189,51 @@ namespace{
         return ksi_h0_physical;
     }
 
+    // Collisional ionisation cooling for HeI, in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
+    KOKKOS_INLINE_FUNCTION
+    real_t ksi_heI(const real_t temp)
+    {
+        const real_t t0 = sqrt(temp);
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
+        real_t res = 9.38e-22 * t0 / (1.0 + t0 * t1);
+
+        res *= exp(-285335.4 / temp);
+
+        // Convert to J.m^{3}.s^{-1}
+        res *= 1e-13;
+        return res;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t dksidT_heI(const real_t temp)
+    {
+        const real_t t0 = sqrt(temp); 
+        const real_t t1 = 0.0031622776601683; // = 1/sqrt(10^5)
+        const real_t f = 1.0 + t1 * t0;
+        const real_t hf = 0.5 / f;
+
+        real_t res = (hf + 285335.4 / temp);
+        res *= ksi_h0(temp) / temp; // In SI at this point
+
+        return res;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t ksi_heI_cu(const real_t temperature, Joule_Volume_over_time code_joule_volume_over_time, const real_t aexp)
+    {
+        auto ksi_heI_u = ksi_heI(temperature) * Units::J() * Units::m3() / Units::s();
+        real_t ksi_heI_physical = ksi_heI_u.convert_to( code_joule_volume_over_time );
+        return ksi_heI_physical;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t gradT_ksi_heI_cu(const real_t temperature, Joule_Volume_over_time_Temperature code_joule_volume_over_time_temperature, const real_t aexp)
+    {
+        auto ksi_heI_u = dksidT_heI(temperature) * Units::J() * Units::m3() / Units::s() / Units::K();
+        real_t ksi_heI_physical = ksi_heI_u.convert_to( code_joule_volume_over_time_temperature );
+        return ksi_heI_physical;
+    }
+
     // Recombination cooling for H0 in erg.cm^{3}.s^{-1} (Maselli et al. 2003)
     // Case A or B or total ?
     KOKKOS_INLINE_FUNCTION
