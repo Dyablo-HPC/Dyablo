@@ -19,7 +19,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
-  real_t subcycling_nitmax;
+  int subcycling_nitmax;
   real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
@@ -48,7 +48,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
-    subcycling_nitmax(configMap.getValue<real_t>("rad", "subcycling_nitmax", 1000)),
+    subcycling_nitmax(configMap.getValue<int>("rad", "subcycling_nitmax", 1000)),
     spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
@@ -102,7 +102,7 @@ public:
 
     real_t gamma0 = this->gamma0;
     real_t subcycling_frac_change = this->subcycling_frac_change;
-    real_t subcycling_nitmax = this->subcycling_nitmax;
+    int subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
     real_t kboltz_cu = Units::physical_to_supercomoving<Joule_over_Temperature>(kboltz_cu_phys, aexp); // covert to comobile

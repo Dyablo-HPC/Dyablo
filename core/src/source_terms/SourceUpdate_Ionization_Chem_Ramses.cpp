@@ -21,7 +21,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
-  real_t subcycling_nitmax;
+  int subcycling_nitmax;
   real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
@@ -51,7 +51,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
-    subcycling_nitmax(configMap.getValue<real_t>("rad", "subcycling_nitmax", 1000)),
+    subcycling_nitmax(configMap.getValue<int>("rad", "subcycling_nitmax", 1000)),
     spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e-50 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
@@ -111,7 +111,7 @@ public:
 
     real_t gamma0 = this->gamma0;
     // real_t subcycling_frac_change = this->subcycling_frac_change;
-    real_t subcycling_nitmax = this->subcycling_nitmax;
+    int subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
 
@@ -147,18 +147,18 @@ public:
     real_t x_FM = 1.e-6;
     real_t T_FM = (0.1 * Units::K()).convert_to(code_temperature);
     real_t Np_FM = (1.e-13 * Units::atom()/Units::cm3()).convert_to(N_unit);
-    // real_t Fp_FM = ctilde * Np_FM;
+    real_t Fp_FM = ctilde * Np_FM;
 
     // Tolerence for each relative variations
     real_t x_FRAC = 0.10; // 10%
     real_t T_FRAC = 0.10; // 10%
     real_t Np_FRAC = 0.20; // 20%
-    // real_t Fp_FRAC = 0.50; // 50%
+    real_t Fp_FRAC = 0.50; // 50%
 
     real_t one_over_x_FRAC = 1.0/x_FRAC;
     real_t one_over_T_FRAC = 1.0/T_FRAC;
     real_t one_over_Np_FRAC = 1.0/Np_FRAC;
-    // real_t one_over_Fp_FRAC = 1.0/Fp_FRAC;
+    real_t one_over_Fp_FRAC = 1.0/Fp_FRAC;
 
 
     // -------------------------------------------------------------
@@ -326,6 +326,14 @@ public:
         //   continue;
         // }
         // max_variation = std::max(max_variation, F_variation);
+
+        F_variation = std::sqrt(std::pow(FX_new - FX_old, 2.0) + std::pow(FY_new - FY_old, 2.0) + std::pow(FZ_new - FZ_old, 2.0)) / std::sqrt(FX_old*FX_old + FY_old*FY_old + FZ_old*FZ_old + Fp_FM*Fp_FM) 
+        F_variation *= one_over_Fp_FRAC;
+        if(F_variation >= 1.0){
+          dt_local /= 2;
+          continue;
+        }
+        max_variation = std::max(max_variation, F_variation);
         
 
         // ------------------------------------------------------------
@@ -456,6 +464,8 @@ public:
     communicator.MPI_Allreduce( &xion_mean, &xion_mean, 1, MpiComm::MPI_Op_t::SUM );
     xion_mean /= Vtot;
     scalar_data.set<real_t>("xion_mean", xion_mean);
+
+    print("Iter=%d aexp=%lf xion=%lf\n", scalar_data.get<int>( "iter" ), aexp, xion_mean);
 
     timers.get("SourceUpdate_Ionization_Chem_Ramses").stop();
   }
