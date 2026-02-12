@@ -19,7 +19,7 @@ private:
 
   real_t gamma0;
   real_t subcycling_frac_change;
-  real_t subcycling_nitmax;
+  int subcycling_nitmax;
   real_t spawn_rate_physical;
   real_t sigma_n_c;
   real_t sigma_e_c;
@@ -48,7 +48,7 @@ public:
 
     gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.666)),
     subcycling_frac_change(configMap.getValue<real_t>("rad", "subcycling_frac_change", 0.1)),
-    subcycling_nitmax(configMap.getValue<real_t>("rad", "subcycling_nitmax", 1000)),
+    subcycling_nitmax(configMap.getValue<int>("rad", "subcycling_nitmax", 1000)),
     spawn_rate_physical(configMap.getValue_in_code_unit<PhotonRate>("rad", "spawn_rate", 1e10)),  // photons/s/kg
     small_erad(configMap.getValue<real_t>( "rad", "small_erad", 1e30 )),
     c_rad(configMap.getValue_in_code_unit<Units::Velocity>("rad", "c_rad", "speedoflight")),
@@ -102,11 +102,9 @@ public:
 
     real_t gamma0 = this->gamma0;
     real_t subcycling_frac_change = this->subcycling_frac_change;
-    real_t subcycling_nitmax = this->subcycling_nitmax;
+    int subcycling_nitmax = this->subcycling_nitmax;
 
     real_t kboltz_cu_phys = Units::constant_to_code_units(Units::KBOLTZ());
-    // real_t kboltz_cu = Units::constant_to_code_units(Units::KBOLTZ());
-
     real_t kboltz_cu = Units::physical_to_supercomoving<Joule_over_Temperature>(kboltz_cu_phys, aexp); // covert to comobile
 
 
@@ -114,7 +112,6 @@ public:
 
     auto code_length = Units::code_units().getUnit<Units::Length>();
     auto N_unit = Units::atom() / (code_length*code_length*code_length); 
-    auto code_density = Units::code_units().getUnit<Units::Density>();
     auto code_atom_density = Units::code_units().getUnit<AtomDensity>();
     auto code_temperature = Units::code_units().getUnit<Units::Temperature>();
     Volume_over_time code_volume_over_time = Units::code_units().getUnit<Volume_over_time>();
@@ -134,8 +131,8 @@ public:
       real_t rho = Uout.at(iCell_Uout, VarIndex_Chem::Irho);
 
       // Local atom number density
-      auto nH_u = rho*code_density / Units::PROTON_MASS() * Units::atom();
-      real_t nH = nH_u.convert_to( N_unit );  // atom / length^3
+      auto nH_u = rho / proton_mass_cu;
+      real_t nH = nH_u;
 
       // Local photon number density
       real_t N = (Uout.at(iCell_Uout, VarIndex_Chem::Ie_rad) * code_atom_density).convert_to(N_unit);
@@ -184,7 +181,6 @@ public:
         // Increase the photons number density due to sources
         real_t deltaN = (spawn_rate * dt_local * stell_mass * code_atom_density).convert_to(N_unit);
         N_new = N + deltaN;   // mol/s/kg * s * kg/V => mol/V 
-     // N = N + (dt_local*spawn_rate/V * code_atom_density).convert_to(N_unit);  // stromgren
 
         real_t temp_old_phy = Units::supercomoving_to_physical<Units::Temperature>(temp_old, aexp);
 
@@ -197,8 +193,7 @@ public:
         xnew = solve_raphson_newton(x_old, alpha, alphab, beta, sigma_n_c, nH, N_new, dt_local);
        
         // Compute new N value (equation 5 from  Aubert & Teyssier 2008)
-        //N_new = N_new - nH*(xnew-x_old)+ beta*nH*nH*(1.-xnew)*xnew*dt_local - alphab*nH*nH*xnew*xnew*dt_local ;
-        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab)) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
+        N_new = (N_new + xnew*xnew*nH*nH *(alpha-alphab) * dt_local) / ( 1 + dt_local * sigma_n_c * nH * (1-xnew) );
      
         // Avoid negative values
         if(N_new<0) N_new = small_erad;
@@ -219,10 +214,6 @@ public:
         }
 
         // Compute cooling/heating effects and derive new temperature
-
-        // typical_energy is comoving
-        // sigma_e_c comoving
-        // heating_rate_cu_comoving might works by happenstance ?
 
         const real_t c_rate = cooling_rate_density_cu_comoving(temp_old_phy, nH, xnew, code_joule_volume_over_time, aexp);
         const real_t h_rate = heating_rate_cu_comoving(nH, xnew, N, sigma_n_c, sigma_e_c, typical_energy, code_energy, aexp);  // Here we use the non-updated N value
@@ -258,10 +249,6 @@ public:
           nb_iter++;
 
       } // end while
-
-      // Update e_tot value
-
-      // temp_new = Units::physical_to_supercomoving<Temperature>(temp_new_phy, aexp);
 
       // comobile
       real_t pressure_new = (gamma0 - 1.0) * 1.5 * nH*(1+xnew) * kboltz_cu * temp_new;
