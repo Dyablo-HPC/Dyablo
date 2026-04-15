@@ -37,6 +37,7 @@ class InitialConditions_particles_uniform;
 
 // Cosmology
 class InitialConditions_grafic_fields;
+class InitialConditions_grafic_zoom;
 
 // Convection
 class AnalyticalFormula_C91;
@@ -77,7 +78,7 @@ bool dyablo::InitialConditionsFactory::init()
   DECLARE_REGISTERED( dyablo::InitialConditions_zeldovitch_particles );
 
   DECLARE_REGISTERED( dyablo::InitialConditions_grafic_fields );
-
+  DECLARE_REGISTERED( dyablo::InitialConditions_grafic_zoom );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_C91> );
   DECLARE_REGISTERED( dyablo::InitialConditions_analytical<dyablo::AnalyticalFormula_tri_layer> );
 

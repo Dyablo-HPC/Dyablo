@@ -8,6 +8,7 @@ class RefineCondition_second_derivative_error;
 class RefineCondition_pseudo_gradient;
 class RefineCondition_pseudo_gradient_rad;
 class RefineCondition_mass;
+class RefineCondition_zoom;
 class RefineCondition_downflows;
 
 } //namespace dyablo 
@@ -20,6 +21,7 @@ inline bool dyablo::RefineConditionFactory::init()
   DECLARE_REGISTERED(dyablo::RefineCondition_pseudo_gradient);
   DECLARE_REGISTERED(dyablo::RefineCondition_pseudo_gradient_rad);
   DECLARE_REGISTERED(dyablo::RefineCondition_mass);
+  DECLARE_REGISTERED(dyablo::RefineCondition_zoom);
   DECLARE_REGISTERED(dyablo::RefineCondition_downflows);
 
   return true;
