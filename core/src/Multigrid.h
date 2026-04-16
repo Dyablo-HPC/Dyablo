@@ -110,7 +110,7 @@ using CellIndex = typename ForeachCell::CellIndex;
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
 
 class UniformGrid {
-public:
+public: //TODO: Add non-periodic BCs
   static constexpr int level_min = 2; // Minimum supported level
   UniformGrid() = default;
   UniformGrid(level_t level_coarse, Shape_t iter_space) 
@@ -963,7 +963,7 @@ void exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vect
   for(uint8_t i(0); i < exchange_vars.size(); i++)
     field_info.push_back( {exchange_vars[i],i} );
 
-  auto Uexchange = U_.getAccessor_intermediates(field_info);
+  auto Uexchange = U_.getAccessor_fulltree(field_info);
   if constexpr (target == Target::LEAVES || target == Target::BOTH) 
   {
     const auto ghostcomm = ghost_comm.leaves;
@@ -994,7 +994,7 @@ void reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector
   for(uint8_t i(0); i < exchange_vars.size(); i++)
     field_info.push_back( {exchange_vars[i], i} );
 
-  auto Uexchange = U_.getAccessor_intermediates(field_info);
+  auto Uexchange = U_.getAccessor_fulltree(field_info);
   if constexpr (target == Target::LEAVES || target == Target::BOTH) 
   {
     auto ghostcomm = ghost_comm.leaves;

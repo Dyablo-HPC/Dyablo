@@ -38,7 +38,7 @@ struct GravitySolver_multigrid::Data{
   uint32_t Npre, Npost;
 
   UserData::FieldAccessor U;
-  UserData::FieldAccessor_intermediates Ufulltree;
+  UserData::FieldAccessor_fulltree Ufulltree;
 
 };
 
@@ -743,7 +743,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   fields_info_leaves.push_back({"gz", Igz});
 
   UserData::FieldAccessor U = U_.getAccessor({fields_info_leaves});
-  UserData::FieldAccessor_intermediates Ufulltree = U_.getAccessor_intermediates({fields_info}); // TODO: rename by getAccessor_fulltree ?
+  UserData::FieldAccessor_fulltree Ufulltree = U_.getAccessor_fulltree({fields_info});
   pdata->U = U;
   pdata->Ufulltree = Ufulltree;
 

@@ -42,7 +42,7 @@ static constexpr Kokkos::Array<T, sizeof...(Ts)> kokkos_array(const Ts... vals)
 template <size_t N>
 KOKKOS_INLINE_FUNCTION
 void accumulate_up_tree(
-    const UserData::FieldAccessor_intermediates& U,
+    const UserData::FieldAccessor_fulltree& U,
     const LightOctree& lmesh,
     CellIndex& iCell,
     const CellArray_shape& iter_space,
@@ -519,7 +519,7 @@ void test_Prolongation_AMR()
   U.new_fields({"dummy", "px", "py", "pz", "px_tmp", "py_tmp", "pz_tmp"} );
   U.new_intermediate_fields( {"px","py","pz", "px_tmp", "py_tmp", "pz_tmp"} );
   enum VarIndex_test{Dummy,Px,Py,Pz,Px_tmp,Py_tmp,Pz_tmp};
-  UserData::FieldAccessor_intermediates Ua = U.getAccessor_intermediates( 
+  UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree( 
     {{"px", Px}, {"py", Py}, {"pz", Pz}, {"px_tmp",Px_tmp}, {"py_tmp",Py_tmp}, {"pz_tmp",Pz_tmp}});
 
   if (mpi_rank == 0) std::cout << "Initialize User Data..." << std::endl;
@@ -627,7 +627,7 @@ void test_Restriction_AMR()
   U.new_fields({"rx","ry","rz"} );
   U.new_intermediate_fields( {"rx","ry","rz"} );
   enum VarIndex_test{Rx,Ry,Rz};
-  UserData::FieldAccessor_intermediates Ua = U.getAccessor_intermediates({{"rx",Rx}, {"ry",Ry}, {"rz",Rz}});
+  UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree({{"rx",Rx}, {"ry",Ry}, {"rz",Rz}});
 
   if (mpi_rank == 0) std::cout << "Initialize User Data..." << std::endl;
 
@@ -727,7 +727,7 @@ void test_Restriction_to_fixed_grid()
   U.new_fields({"rx", "ry", "rz"} );
   U.new_intermediate_fields( {"rx","ry","rz"} );
   enum VarIndex_test{Rx,Ry,Rz,COUNT};
-  UserData::FieldAccessor_intermediates Ua = U.getAccessor_intermediates({{"rx", Rx}, {"ry", Ry}, {"rz", Rz}});
+  UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree({{"rx", Rx}, {"ry", Ry}, {"rz", Rz}});
 
   if (mpi_rank == 0) std::cout << "Initialize User Data..." << std::endl;
 
@@ -989,7 +989,7 @@ void test_Prolongation_fixed_grid_to_coarse()
   U.new_fields({"px", "py", "pz"} );
   U.new_intermediate_fields( {"px","py","pz"} );
   enum VarIndex_test{Px,Py,Pz,COUNT};
-  UserData::FieldAccessor_intermediates Ua = U.getAccessor_intermediates({{"px", Px}, {"py", Py}, {"pz", Pz}});
+  UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree({{"px", Px}, {"py", Py}, {"pz", Pz}});
 
   if (mpi_rank == 0) std::cout << "Initialize User Data..." << std::endl;
 
@@ -1101,7 +1101,7 @@ void test_Multigrid_utils()
   enum VarIndex_test{Px,Py,Pz,Px_tmp,Py_tmp,ICx, ICy, ICz,Pz_tmp,Dummy,Rx,Ry,Rz};
   enum VarIndex_grid{Px_grid,Py_grid,Pz_grid,Rx_grid,Ry_grid,Rz_grid, COUNT};
 
-  UserData::FieldAccessor_intermediates Ua = U.getAccessor_intermediates( 
+  UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree( 
     {{"icx", ICx}, {"icy", ICy}, {"icz", ICz},
     {"px", Px}, {"py", Py}, {"pz", Pz}, 
     {"px_tmp",Px_tmp}, {"py_tmp",Py_tmp}, {"pz_tmp",Pz_tmp},
