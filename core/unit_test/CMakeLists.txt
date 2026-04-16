@@ -95,18 +95,14 @@ dyablo_add_test(utest_MapUserData ON
   block_data/test_MapUserData.cpp
   main.cpp)
 
-dyablo_add_test(utest_GravitySolver_cg ON
-  gravity/test_GravitySolver_cg.cpp
+dyablo_add_test(utest_GravitySolver ON
+  gravity/test_GravitySolver.cpp
   main.cpp)
 
-dyablo_add_test(utest_GravitySolver_multigrid ON
-  gravity/test_GravitySolver_multigrid.cpp
-  main.cpp)
-
-foreach( test "${utest_GravitySolver_cg_TEST_LIST}" )
+foreach( test "${utest_GravitySolver_TEST_LIST}" )
   set_tests_properties(${test} PROPERTIES TIMEOUT 100) 
 endforeach()
-set_tests_properties(utest_GravitySolver_cg_MPI PROPERTIES TIMEOUT 100) 
+set_tests_properties(utest_GravitySolver_MPI PROPERTIES TIMEOUT 100) 
 
 dyablo_add_test(utest_HyperbolicConservativity ON
   hyperbolic/test_HyperbolicConservativity.cpp

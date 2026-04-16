@@ -1,6 +1,6 @@
 /**
  * \author A. Durocher
- * Tests Conjuguate Gradient gravity solver
+ * Tests Gravity solvers
  * 
  * This file tests the self-gravity solver.
  * An AMR mesh is created and filled with a Herquist density profile 
@@ -23,8 +23,9 @@
 #include "gtest/gtest.h"
 #include "amr/AMRmesh.h"
 #include "mpi/GhostCommunicator.h"
-#include "gravity/GravitySolver_multigrid.h"
+#include "gravity/GravitySolver.h"
 #include "io/IOManager.h"
+#include "user_data/FieldAccessor.h"
 
 namespace dyablo {
 namespace constants{
@@ -86,9 +87,9 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
 
 
   std::cout << "// =========================================\n";
-  std::cout << "// Testing GravitySolver_multigrid...\n";
+  std::cout << "// Testing GravitySolver...\n";
   std::cout << "// Grid : amr - blocks " << bx << " -  levels " << level_min << " -> " << level_max << " \n";
-  std::cout << "// Boundary conditions : (absorbing, absorbing, absorbing) \n";
+  std::cout << "// Boundary conditions : (absorbing, absorbing, periodic) \n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -98,9 +99,9 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
 
     amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{true,true,true}, level_min, level_max);
 
-    for(int level=level_min+1; level <= level_max; level++)
+    for(int level=level_min+1; level<=level_max; level++)
     {
-      const auto lmesh_host = amr_mesh->getStorage(); // TODO: Should be storage_host?
+      const auto lmesh_host = amr_mesh->getStorage();
       for( uint32_t iOct=0; iOct<amr_mesh->getNumOctants(); iOct++ )
       {
         auto oct_pos = lmesh_host.getCorner({iOct, false});
@@ -128,7 +129,7 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
       amr_mesh->adapt();
     }
 
-    uint8_t levels = 6;
+    int levels = 6;
     amr_mesh->loadBalance(levels);
   }
 
@@ -147,7 +148,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "[run]\n"
     "solver_name=Hydro_Muscl_Block_3D \n"
     "[output]\n"
-    "outputPrefix=test_GravitySolver_mg\n"
+    "outputPrefix=test_GravitySolver\n"
     "write_variables=rho,gphi,gx,gy,gz\n"
     "[amr]\n"
     "use_block_data=yes\n"
@@ -160,8 +161,8 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "boundary_type_xmax=absorbing\n"
     "boundary_type_ymin=absorbing\n"
     "boundary_type_ymax=absorbing\n"
-    "boundary_type_zmin=absorbing\n"
-    "boundary_type_zmax=absorbing\n"
+    "boundary_type_zmin=periodic\n"
+    "boundary_type_zmax=periodic\n"
     "[gravity]\n"
     "gravity_type=field\n"
     "G=1\n"
@@ -212,8 +213,8 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
 
   Timers timers;
 
-  // TODO use factory here instead?
-  GravitySolver_multigrid gravitysolver( 
+  std::unique_ptr<GravitySolver> gravitysolver = GravitySolverFactory::make_instance( 
+    "GravitySolver_multigrid",
     configMap,
     foreach_cell,
     timers
@@ -227,7 +228,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
 
   ScalarSimulationData scalar_data;
   
-  gravitysolver.update_gravity_field( U_, scalar_data);
+  gravitysolver->update_gravity_field( U_, scalar_data);
 
   int iter = 0;
   int time = 0;
@@ -265,17 +266,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     Phi_num_mean /= Vcore;
 
     int err_count=0;
-
-    // Need another accessor
-    UserData::FieldAccessor Uout = U_.getAccessor({
-      {"rho", Irho},
-      {"gx", Igx},
-      {"gy", Igy},
-      {"gz", Igz},
-      {"gphi", Iphi}
-    });
-
-    foreach_cell.reduce_cell( "Init", Uout.getShape(),
+    foreach_cell.reduce_cell( "Init", U.getShape(),
       KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell, int err_count )
     {
       auto pos = cells.getCellCenter(iCell);
@@ -286,16 +277,16 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
       real_t r2 = x*x + y*y + z*z;
 
       real_t Phi_ana = Hernquist::phi_periodic(x,y,z);
-      real_t Phi_num = Uout.at( iCell, Iphi ) + (Phi_ana_mean-Phi_num_mean);
+      real_t Phi_num = U.at( iCell, Iphi ) + (Phi_ana_mean-Phi_num_mean);
       real_t Phi_err = std::abs(Phi_ana-Phi_num)/std::abs(Phi_ana);
 
       if( r2 < rcore*rcore )
         if( abs(Phi_ana - Phi_num) > 1E-2 )
           err_count ++;
-
-      Uout.at(iCell, Igx) = Phi_ana;
-      Uout.at(iCell, Igy) = Phi_num;
-      Uout.at(iCell, Igz) = Phi_err;
+      
+      U.at(iCell, Igx) = Phi_ana;
+      U.at(iCell, Igy) = Phi_num;
+      U.at(iCell, Igz) = Phi_err;
     }, err_count);
 
     EXPECT_EQ(err_count, 0);
