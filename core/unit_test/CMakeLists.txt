@@ -99,6 +99,10 @@ dyablo_add_test(utest_GravitySolver_cg ON
   gravity/test_GravitySolver_cg.cpp
   main.cpp)
 
+dyablo_add_test(utest_GravitySolver_multigrid ON
+  gravity/test_GravitySolver_multigrid.cpp
+  main.cpp)
+
 foreach( test "${utest_GravitySolver_cg_TEST_LIST}" )
   set_tests_properties(${test} PROPERTIES TIMEOUT 100) 
 endforeach()
@@ -154,6 +158,10 @@ dyablo_add_test(utest_UserData ON
 
 dyablo_add_test(utest_FullTree ON
   block_data/test_FullTree.cpp
+  main.cpp)
+
+dyablo_add_test(utest_Multigrid_utils ON
+  block_data/test_Multigrid_utils.cpp
   main.cpp)
 
   dyablo_add_test(utest_dyablo_tuple OFF
