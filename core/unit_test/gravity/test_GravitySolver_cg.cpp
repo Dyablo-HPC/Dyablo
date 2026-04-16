@@ -97,9 +97,9 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
   {
     int ndim = 3;   
 
-    amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{false,false,true}, level_min, level_max);
+    amr_mesh = std::make_shared<AMRmesh>(ndim, std::array<bool,3>{true,true,true}, level_min, level_max);
 
-    for(int level=level_min+1; level<level_max; level++)
+    for(int level=level_min+1; level<=level_max; level++)
     {
       const auto lmesh_host = amr_mesh->getStorage();
       for( uint32_t iOct=0; iOct<amr_mesh->getNumOctants(); iOct++ )
@@ -214,7 +214,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
   Timers timers;
 
   std::unique_ptr<GravitySolver> gravitysolver = GravitySolverFactory::make_instance( 
-    "GravitySolver_cg",
+    "GravitySolver_multigrid",
     configMap,
     foreach_cell,
     timers
