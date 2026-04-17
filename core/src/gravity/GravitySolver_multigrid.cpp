@@ -526,18 +526,18 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
 
   // Compute rho on intermediate levels
   // Apply restriction up to coarse level
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LEAVES>(U_, global_max_level_found, {"rho"}, ghost_comms, subset_levels);
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(U_, global_max_level_found, {"rho"}, ghost_comms, subset_levels);
   for (level_t level = global_max_level_found - 1; level >= level_coarse; level--)
   {
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"rho"}, ghost_comms, subset_levels);
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"rho"}, ghost_comms, subset_levels);
   }
   // Compute RHS
-  constexpr bool with_locals = true;
-  constexpr bool with_intermediates = true;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
-  ForeachCell::IterationSpace_fullArray_impl<with_locals, without_ghosts, with_intermediates, without_intermediate_ghosts> iter_space_fulltree(Ufulltree.getShape());
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
+  ForeachCell::IterationSpace_fullArray_impl<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost> iter_space_fulltree(Ufulltree.getShape());
   foreach_cell.foreach_cell("Set RHS of Laplacian, based on rho", iter_space_fulltree,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   {
@@ -571,14 +571,14 @@ void GravitySolver_multigrid::initialise_lhs_from_rhs(const level_t level, Itera
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
 
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
   const real_t factor = - 1.0 / (2.0 / (size[IX]*size[IX]) + 2.0 / (size[IY]*size[IY]) + 2.0 / (size[IZ]*size[IZ]));
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, iter_space);
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, iter_space);
   foreach_cell.foreach_cell("Initialise potential", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
@@ -682,14 +682,14 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, IterationSpace_
   }
 
   if (step == 0)
-    initialise_lhs_from_rhs<Target::BOTH>(level_coarse, iterationspace_levels);
+    initialise_lhs_from_rhs<Target::LOCALS>(level_coarse, iterationspace_levels);
   else
   {
-    multigrid_utils::copy_fields<Target::LEAVES>(foreach_cell, pdata->U, level_coarse, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
-    initialise_lhs_from_rhs<Target::INTERMEDIATES>(level_coarse, iterationspace_levels); // TODO: if we keep intermediate levels, maybe just copy?
+    multigrid_utils::copy_fields<Target::LEAVES_LOCAL>(foreach_cell, pdata->U, level_coarse, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
+    initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_coarse, iterationspace_levels); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels);
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels);
 }
 
 

@@ -27,31 +27,31 @@ enum KernelMode {
   COUNT
 };
 enum class Target {
+  LEAVES_LOCAL,
+  INTERMEDIATES_LOCAL,
+  LOCALS, // FIXME: LOCALS instead of BOTH?
+  LEAVES_GHOST,
+  INTERMEDIATES_GHOST,
+  GHOSTS,
   LEAVES,
   INTERMEDIATES,
-  BOTH, // FIXME: LOCALS instead of BOTH?
-  GHOST_LEAVES,
-  GHOST_INTERMEDIATES,
-  BOTH_GHOSTS,
-  ALL_LEAVES,
-  ALL_INTERMEDIATES,
   ALL,
 };
 
 template <Target target>
-constexpr bool is_local() // TODO: "locals" should mean leaves+intermediates (no ghosts)?
-{return (target == Target::LEAVES || target == Target::BOTH || target == Target::ALL_LEAVES || target == Target::ALL);};
+constexpr bool has_leaves_local() // TODO: "locals" should mean leaves+intermediates (no ghosts)?
+{return (target == Target::LEAVES_LOCAL || target == Target::LOCALS || target == Target::LEAVES || target == Target::ALL);};
 template <Target target>
-constexpr bool is_intermediate()
-{return (target == Target::INTERMEDIATES || target == Target::BOTH || target == Target::ALL_INTERMEDIATES || target == Target::ALL);};
+constexpr bool has_intermediates_local()
+{return (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
 template <Target target>
-constexpr bool is_ghost() // TODO: "ghosts" should mean ghost leaves + ghost intermediates
-{return (target == Target::GHOST_LEAVES || target == Target::BOTH_GHOSTS || target == Target::ALL_LEAVES || target == Target::ALL);};
+constexpr bool has_leaves_ghost() // TODO: "ghosts" should mean ghost leaves + ghost intermediates
+{return (target == Target::LEAVES_GHOST || target == Target::GHOSTS || target == Target::LEAVES || target == Target::ALL);};
 
 template <Target target>
-constexpr bool is_intermediate_ghost()
-{return (target == Target::GHOST_INTERMEDIATES || target == Target::BOTH_GHOSTS || target == Target::ALL_INTERMEDIATES || target == Target::ALL);};
+constexpr bool has_intermediates_ghost()
+{return (target == Target::INTERMEDIATES_GHOST || target == Target::GHOSTS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
 enum class Cycle { V, F, W, COUNT }; // Add K later?
 enum class MgGrid { COARSE, AMR, COUNT };
@@ -74,8 +74,8 @@ struct CyclePolicy<Cycle::W>
 };
 struct TargetSelector 
 {
-    static constexpr Target fine    = Target::BOTH;
-    static constexpr Target coarser = Target::INTERMEDIATES;
+    static constexpr Target fine    = Target::LOCALS;
+    static constexpr Target coarser = Target::INTERMEDIATES_LOCAL;
 };
 template<MgGrid grid>
 struct KernelSelector;
@@ -110,7 +110,7 @@ using CellIndex = typename ForeachCell::CellIndex;
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
 
 class UniformGrid {
-public: //TODO: Add non-periodic BCs
+public: //TODO: Add non-periodic BCs and getNeighbor
   static constexpr int level_min = 2; // Minimum supported level
   UniformGrid() = default;
   UniformGrid(level_t level_coarse, Shape_t iter_space) 
@@ -621,15 +621,15 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
   IterationSpace_levels& iterationspace_levels, 
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
-  static_assert( (Target::INTERMEDIATES == target) | (Target::GHOST_INTERMEDIATES == target) | (Target::ALL_INTERMEDIATES == target) , "Restriction target should be an intermediate" );
+  static_assert( (Target::INTERMEDIATES_LOCAL == target) | (Target::INTERMEDIATES_GHOST == target) | (Target::INTERMEDIATES == target) , "Restriction target should be an intermediate" );
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
   const int ndim = foreach_cell.getDim();
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell("average_parent_cell", iter_space_level,
     KOKKOS_LAMBDA( CellIndex& iCell)
   {
@@ -671,12 +671,12 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
 template <Target target, typename Array, typename T, size_t N>
 void copy_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst)
 {
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell("Copy leaves", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
@@ -707,90 +707,17 @@ void copy_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
 template <Target target, typename Array, typename Integer_t, typename Real_t, size_t N>
 void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<Real_t, N>& values)
 {
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell("Fill leaves", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
     for (size_t i(0ul); i < N; i++)
       U.at(iCell, iFields[i]) = values[i];
-  });
-}
-
-/**
-* @brief Compute interpolated fine-level value from coarse parent cells.
-*
-* Performs first-order prolongation (trilinear interpolation) using the parent
-* and neighboring coarse cells to compute an interpolated value for a fine-level cell.
-*
-* @tparam Array_t Type of data arrays.
-* @tparam Integer_t Integer type for field index.
-* @param U Main data array.
-* @param level Current grid level.
-* @param iCell Index of the fine cell to interpolate.
-* @param Ifield Field index being interpolated.
-* @return Interpolated value for the fine cell.
-*/
-template< typename Array_t, typename Integer_t >
-KOKKOS_INLINE_FUNCTION
-real_t prolongation_from_children_kernel(const Array_t& U, const level_t level, const CellIndex& iCell, const LightOctree& lmesh, const Integer_t Ifield) 
-{
-  ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-
-  const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
-  const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
-  const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
-  // Get coarse cell values to interpolate from
-  CellIndex iCell_p = iCell.getParent(lmesh);
-  iCell_p.status = CellIndex::LOCAL_TO_BLOCK;
-  real_t result(0);
-  for( int8_t dk=0; dk<2; dk++ )
-  for( int8_t dj=0; dj<2; dj++ )
-  for( int8_t di=0; di<2; di++ )
-  {
-    const real_t f = (0.75 - 0.5*di)*(0.75 - 0.5*dj)*(0.75 - 0.5*dk);
-    const int8_t offset_x = di * shift_x;
-    const int8_t offset_y = dj * shift_y;
-    const int8_t offset_z = dk * shift_z;
-    CellIndex iCell_n = iCell_p.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor );
-    result += f * U.at(iCell_n, Ifield);
-  }
-  return result;
-}
-
-/**
-* @brief Apply first-order prolongation (interpolation) from coarse to fine levels.
-*
-* Uses parent cell data to interpolate fine-level field values for selected cell types
-* (leaves, intermediates, or both). Operates at the specified level.
-*
-* @tparam target Target cell type(s) for prolongation (LEAVES, INTERMEDIATES, BOTH, etc.).
-* @tparam Array Type of field data array.
-* @tparam Integer_t Integer type for field index.
-* @param foreach_cell ForeachCell utility for iterating through octants.
-* @param U Main field array.
-* @param level Grid level to apply prolongation at.
-* @param Ifield Field index to interpolate.
-*/
-template <Target target, typename Array, typename Integer_t>
-void prolongation_from_children(ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Integer_t Ifield) 
-{
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
-  
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
-  foreach_cell.foreach_cell( "Prolongation", iter_space_level,
-    KOKKOS_LAMBDA( const CellIndex& iCell)
-  {
-    const real_t result = prolongation_from_children_kernel(U, level, iCell, lmesh, Ifield);
-    U.at(iCell, Ifield) += result;
   });
 }
 
@@ -913,13 +840,13 @@ real_t cic_interface_kernel(const Array_t& U, const level_t level, const CellInd
 template <Target target, typename Array, size_t N>
 void injection_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
-  
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  //TODO: FOr MASKED_UNIFORM, should only account for mask > 0
   // Straight injection from parent (Zeroth order prolongation)
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Injection", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
@@ -932,12 +859,14 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
 template <Target target, typename Array, size_t N>
 void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+
+  //TODO: FOr MASKED_UNIFORM, should only account for mask > 0
   // First-order prolongation
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
@@ -964,13 +893,13 @@ void exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vect
     field_info.push_back( {exchange_vars[i],i} );
 
   auto Uexchange = U_.getAccessor_fulltree(field_info);
-  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+  if constexpr (target == Target::LEAVES_LOCAL || target == Target::LOCALS) 
   {
     const auto ghostcomm = ghost_comm.leaves;
     auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
     ghostcomm.exchange_ghosts_subset( Uexchange, subset_level );
   }
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+  if constexpr (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS) 
   {
     const auto ghostcomm = ghost_comm.intermediates;
     auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
@@ -995,14 +924,14 @@ void reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector
     field_info.push_back( {exchange_vars[i], i} );
 
   auto Uexchange = U_.getAccessor_fulltree(field_info);
-  if constexpr (target == Target::LEAVES || target == Target::BOTH) 
+  if constexpr (target == Target::LEAVES_LOCAL || target == Target::LOCALS) 
   {
     auto ghostcomm = ghost_comm.leaves;
     auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
     ghostcomm.reduce_ghosts_subset( Uexchange, subset_level );
 
   }
-  if constexpr (target == Target::INTERMEDIATES || target == Target::BOTH) 
+  if constexpr (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS) 
   {
     auto ghostcomm = ghost_comm.intermediates;
     auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
@@ -1111,18 +1040,18 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   if (mpi_rank == 0) printf("AMR Multigrid\n");
   for (level_t ilevel = level_coarse+1; ilevel <= global_level_max_found; ilevel++) 
   {
-    multigrid_utils::injection_from_children<Target::BOTH>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"tmp"}, ghost_comms, subset_levels);
+    multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"tmp"}, ghost_comms, subset_levels);
     compute_coarse_fine_transition(ilevel, iterationspace_levels);
     // TODO: compute_coarse-fine and prolongation are very close in terms of stencil and neighbours. Maybe merge the two?
-    multigrid_utils::prolongation<Target::BOTH>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, ilevel, {"solution"}, ghost_comms, subset_levels);
+    multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"solution"}, ghost_comms, subset_levels);
     const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
     compute_mask(U_, uniform_grid,coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, ilevel - 1, {"solution"}, ghost_comms, subset_levels);
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, ilevel - 1, {"solution"}, ghost_comms, subset_levels);
     operator_stencil<KernelMode::MASKED_UNIFORM>(ilevel - 1, iterationspace_levels);
     const real_t truncation = truncation_norm(ilevel - 1, iterationspace_levels);
     const real_t threshold = epsilon * truncation;
@@ -1194,7 +1123,7 @@ void Multigrid<Theory_impl>::mg_cycle_pass(UserData& U_, UniformGrid& uniform_gr
     [this]<KernelMode km>(auto& U, auto ugrid, auto l, auto c, auto& i, auto& g, auto& s) 
   {
     // Coarser levels always solve correction equations on intermediates
-    this->mg_cycle_kernel<grid, CyclePolicy<cycle>::next[I], km, Target::INTERMEDIATES>(U, ugrid, l, c, i, g, s);
+    this->mg_cycle_kernel<grid, CyclePolicy<cycle>::next[I], km, Target::INTERMEDIATES_LOCAL>(U, ugrid, l, c, i, g, s);
   });
 }
 template<class Theory_impl>
@@ -1209,7 +1138,7 @@ void Multigrid<Theory_impl>::mg_descent(UserData& U_, UniformGrid& uniform_grid,
   if (level == coarsest_level)
   {
     smoothing<coarser_kernel>(U_, pdata->Npre, level, iterationspace_levels, ghost_comms, subset_levels);
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES>(U_, level, {"solution"}, ghost_comms, subset_levels);
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"solution"}, ghost_comms, subset_levels);
   }
   else
   {
@@ -1229,8 +1158,8 @@ void Multigrid<Theory_impl>::mg_descent(UserData& U_, UniformGrid& uniform_grid,
     }
     else
     {
-      multigrid_utils::restriction_from_parents<Target::INTERMEDIATES>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
-      m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES>(level - 1, iterationspace_levels);
+      multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
+      m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level - 1, iterationspace_levels);
       if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level - 1, {"solution"}, ghost_comms, subset_levels);
       recurse.template operator()<coarser_kernel>(U_, uniform_grid, level - 1, coarsest_level, iterationspace_levels, ghost_comms, subset_levels);
       Prolongation<target>(U_, level, iterationspace_levels, ghost_comms, subset_levels);
@@ -1247,8 +1176,8 @@ void Multigrid<Theory_impl>::Prolongation(UserData& U_, const level_t level, Ite
   const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
   
   //TODO: No need to do it for all leaves, only those that are close to intermediates?
-  multigrid_utils::injection_from_children<Target::BOTH>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"tmp"}, ghost_comms, subset_levels);
+  multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level, {"tmp"}, ghost_comms, subset_levels);
   multigrid_utils::prolongation<target>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
   if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms, subset_levels);
 }
@@ -1325,12 +1254,12 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const level_t level_grid_max = uniform_grids.get_level_max();
   auto grid = uniform_grids.at_level(level_grid_max);
-  constexpr bool locals = is_local<target>();
-  constexpr bool ghosts = is_ghost<target>();
-  constexpr bool intermediates = is_intermediate<target>();
-  constexpr bool intermediate_ghosts = is_intermediate_ghost<target>();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<locals, ghosts, intermediates, intermediate_ghosts>(level_coarse, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level_coarse, U.getShape());
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
@@ -1366,12 +1295,12 @@ real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_level
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   real_t tmp_sqr(0.);
 
-  constexpr bool with_locals = true;
-  constexpr bool with_intermediates = true;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<with_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.reduce_cell("Compute residual norm", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_tmp_sqr)
   {
@@ -1402,14 +1331,14 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level, IterationSpa
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   real_t truncation_sqr(0.);
-  constexpr bool with_intermediates = true;
-  constexpr bool without_locals = false;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
 
   // TODO: Should be only for mask > 0 for MASKED_UNIFORM right?
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<without_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, U.getShape());
+  auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.reduce_cell("Compute truncation norm", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_truncation_sqr)
   {
@@ -1437,12 +1366,12 @@ bool Multigrid<Theory_impl>::check_parents()
   auto& amr_mesh = foreach_cell.get_amr_mesh();
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const level_t level_coarse = amr_mesh.get_level_min();
-  constexpr bool with_locals = true;
-  constexpr bool with_intermediates = true;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
 
-  ForeachCell::IterationSpace_fullArray_impl<with_locals, without_ghosts, with_intermediates, without_intermediate_ghosts> iter_space_with_intermediates(pdata->Ufulltree.getShape());
+  ForeachCell::IterationSpace_fullArray_impl<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost> iter_space_with_intermediates(pdata->Ufulltree.getShape());
   foreach_cell.foreach_cell("Set solution to zero", iter_space_with_intermediates,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
@@ -1521,12 +1450,12 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   // Compute mask on AMR levels
   for (level_t level = level_max - 1; level >= level_min_amrgrid; level--)
   {
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level+1, {"mask"}, ghost_comms, subset_levels);
-    multigrid_utils::fill_fields<Target::ALL_LEAVES>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(-1));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level+1, {"mask"}, ghost_comms, subset_levels);
+    multigrid_utils::fill_fields<Target::LEAVES>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(-1));
     // No need to initialise intermediates
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
   }
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level_min_amrgrid, {"mask"}, ghost_comms, subset_levels);
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_min_amrgrid, {"mask"}, ghost_comms, subset_levels);
 
   // Compute mask on uniform grids
   if (level_min < level_coarse)
@@ -1551,13 +1480,13 @@ void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level, Itera
   const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr bool with_locals = true;
-  constexpr bool without_intermediates = false;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_leaves_local = true;
+  constexpr bool without_intermediates_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
   constexpr int BIGGER_CELL = CellIndex::INVALID;
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<with_locals, without_ghosts, without_intermediates, without_intermediate_ghosts>(level, iter_space);
+  auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
   foreach_cell.foreach_cell( "Gravity_mg::compute_coarse_fine_transition", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
@@ -1597,16 +1526,16 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  constexpr bool with_locals = true;
-  constexpr bool with_intermediates = true;
-  constexpr bool without_locals = false;
-  constexpr bool without_intermediates = false;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_local = false;
+  constexpr bool without_intermediates_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
 
   if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR) //TODO: CHeck again the whole function
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<with_locals, without_ghosts, without_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Residual", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1616,7 +1545,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
   }
   if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<without_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Residual", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1628,7 +1557,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
   }
   else
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<without_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Residual", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1667,16 +1596,16 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
   const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition = pdata->boundarycondition;
-  constexpr bool with_locals = true;
-  constexpr bool with_intermediates = true;
-  constexpr bool without_locals = false;
-  constexpr bool without_intermediates = false;
-  constexpr bool without_ghosts = false;
-  constexpr bool without_intermediate_ghosts = false;
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_local = false;
+  constexpr bool without_intermediates_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
 
   if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR)
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<with_locals, without_ghosts, without_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Operator", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1686,7 +1615,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
   }
   if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<without_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Operator", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1698,7 +1627,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
   }
   else 
   {
-    auto iter_space_level = iterationspace_levels.getIterationSpace<without_locals, without_ghosts, with_intermediates, without_intermediate_ghosts>(level, iter_space);
+    auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Operator", iter_space_level,
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
@@ -1761,7 +1690,7 @@ void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations,
   for (uint32_t i(0u); i < nIterations; i++) 
   {
     gauss_seidel<kernel_mode>(U_, level, iterationspace_levels, ghost_comm, subset_levels);
-    if (has_MPI && i < nIterations - 1u) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm, subset_levels);
+    if (has_MPI && i < nIterations - 1u) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level, {"solution"}, ghost_comm, subset_levels);
   }
 }
 /**
@@ -1783,7 +1712,7 @@ void Multigrid<Theory_impl>::gauss_seidel(UserData& U_, const level_t level, Ite
   constexpr bool is_red = true;
   constexpr bool is_black = false;
   gauss_seidel_color<kernel_mode, is_red>(level, iterationspace_levels);
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::BOTH>(U_, level, {"solution"}, ghost_comm, subset_levels);
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level, {"solution"}, ghost_comm, subset_levels);
   gauss_seidel_color<kernel_mode, is_black>(level, iterationspace_levels); 
 }
 
