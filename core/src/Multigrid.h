@@ -29,7 +29,7 @@ enum KernelMode {
 enum class Target {
   LEAVES_LOCAL,
   INTERMEDIATES_LOCAL,
-  LOCALS, // FIXME: LOCALS instead of BOTH?
+  LOCALS,
   LEAVES_GHOST,
   INTERMEDIATES_GHOST,
   GHOSTS,
@@ -39,14 +39,14 @@ enum class Target {
 };
 
 template <Target target>
-constexpr bool has_leaves_local() // TODO: "locals" should mean leaves+intermediates (no ghosts)?
+constexpr bool has_leaves_local()
 {return (target == Target::LEAVES_LOCAL || target == Target::LOCALS || target == Target::LEAVES || target == Target::ALL);};
 template <Target target>
 constexpr bool has_intermediates_local()
 {return (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
 template <Target target>
-constexpr bool has_leaves_ghost() // TODO: "ghosts" should mean ghost leaves + ghost intermediates
+constexpr bool has_leaves_ghost()
 {return (target == Target::LEAVES_GHOST || target == Target::GHOSTS || target == Target::LEAVES || target == Target::ALL);};
 
 template <Target target>
@@ -112,10 +112,10 @@ using UniformOffset_t = Kokkos::Array<int, 3>;
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
 
 class UniformGrid {
-public: //TODO: Add non-periodic BCs and getNeighbor
+public: //TODO: Add non-periodic BCs
   static constexpr int level_min = 2; // Minimum supported level
   UniformGrid() = default;
-  UniformGrid(level_t level_coarse, Shape_t iter_space) 
+  UniformGrid(const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition ) 
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -130,6 +130,7 @@ public: //TODO: Add non-periodic BCs and getNeighbor
       uniform_grids[level] = Kokkos::View<real_t**>( "cell_fields", nCells_1d*nCells_1d*nCells_1d , VarIndex_uniform::COUNT_uniform );
     }
     this->uniform_grids = uniform_grids;
+    this->boundary_conditions = boundarycondition;
   };
   ~UniformGrid() = default;
 
@@ -359,9 +360,8 @@ public: //TODO: Add non-periodic BCs and getNeighbor
   }
 
   KOKKOS_INLINE_FUNCTION
-  real_t prolongation_kernel(const Kokkos::View<real_t**> grid_parent, const UniformIndices_t& child_lc, const level_t level) const
+  real_t prolongation_kernel(const Kokkos::View<real_t**> grid_parent, const UniformIndices_t& child_lc, const size_t ncells_1d) const
   {
-    const size_t nbCells_1d_parent = 1 << (level - 1);
     const size_t k = child_lc[IZ] >> 1;
     const size_t j = child_lc[IY] >> 1;
     const size_t i = child_lc[IX] >> 1;
@@ -377,7 +377,7 @@ public: //TODO: Add non-periodic BCs and getNeighbor
     {
       const real_t f = (0.75 - 0.5*di)*(0.75 - 0.5*dj)*(0.75 - 0.5*dk);
       const UniformOffset_t offset{ di*shift_x, dj*shift_y, dk*shift_z};
-      const size_t index_n = getNeighbour({i,j,k}, offset, nbCells_1d_parent);
+      const size_t index_n = getNeighbour({i,j,k}, offset, ncells_1d);
       result += f * grid_parent(index_n, Sol);
     }
     return result;
@@ -389,14 +389,15 @@ public: //TODO: Add non-periodic BCs and getNeighbor
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid_fine = this->uniform_grids[level];
     auto grid_coarse = this->uniform_grids[level-1];
-    const real_t nbCells_1d = 1 << level;
+    const size_t nbCells_1d = 1 << level;
+    const size_t nbCells_1d_parent = nbCells_1d / 2;
     Kokkos::parallel_for("Prolongation", grid_fine.extent(0),
       KOKKOS_CLASS_LAMBDA(const size_t index)
     { 
       const size_t kk = index/(nbCells_1d*nbCells_1d);
       const size_t jj = (index - kk*nbCells_1d*nbCells_1d)/nbCells_1d;
       const size_t ii = index - jj*nbCells_1d - kk*nbCells_1d*nbCells_1d;
-      grid_fine(index, Sol) += prolongation_kernel(grid_coarse, {ii, jj, kk}, level);
+      grid_fine(index, Sol) += prolongation_kernel(grid_coarse, {ii, jj, kk}, nbCells_1d_parent);
     });
   }
 
@@ -429,9 +430,9 @@ public: //TODO: Add non-periodic BCs and getNeighbor
 
   level_t get_level_max() const { return this->level_max; };
 private:
-  level_t level_max; // Max cell level
   std::vector<Kokkos::View<real_t**>> uniform_grids;
-
+  Kokkos::Array<BoundaryConditionType, 3> boundary_conditions;
+  level_t level_max; // Max cell level
   // TODO: Find a way to connect the stencils to the theory implementation 
   // without having to rewrite them for each implementation. 
   // Maybe by having a stencil provider in the theory implementation that can be called in the kernels?
@@ -1035,7 +1036,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
   if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
   // Create uniform grid
-  UniformGrid uniform_grid(level_coarse, pdata->U.getShape());
+  UniformGrid uniform_grid(level_coarse, pdata->U.getShape(), pdata->boundarycondition);
   
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
@@ -1273,6 +1274,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  const size_t ncells_1d = 1 << level_grid_max;
 
   auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level_coarse, U.getShape());
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
@@ -1285,7 +1287,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
       static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])), 
       static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) 
     };
-    auto result = uniform_grids.prolongation_kernel(grid, cell_lc, level_grid_max+1); // TODO: Not fan of the API with level_grid_max+1
+    auto result = uniform_grids.prolongation_kernel(grid, cell_lc, ncells_1d);
     U.at( iCell, Isolution ) += result;
   });
 }
@@ -1548,7 +1550,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
   constexpr bool without_leaves_ghost = false;
   constexpr bool without_intermediates_ghost = false;
 
-  if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR) //TODO: CHeck again the whole function
+  if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR)
   {
     auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
     foreach_cell.foreach_cell( "Residual", iter_space_level,
