@@ -410,10 +410,6 @@ public: //TODO: Add non-periodic BCs and getNeighbor
     Kokkos::parallel_for("Gauss-Seidel", grid.extent(0)/2,
       KOKKOS_CLASS_LAMBDA(size_t index)
     { 
-      auto get_index = [nbCells_1d](const size_t i, const size_t j, const size_t k)
-      {
-        return k * nbCells_1d * nbCells_1d + j * nbCells_1d + i;
-      };
       index *= 2;
       const size_t k = index/(nbCells_1d*nbCells_1d);
       const size_t j = (index - k*nbCells_1d*nbCells_1d)/nbCells_1d;
@@ -426,7 +422,7 @@ public: //TODO: Add non-periodic BCs and getNeighbor
       {
         i += (i + j + k) % 2;
       }
-      const size_t index_new = get_index(i,j,k);
+      const size_t index_new = k * nbCells_1d * nbCells_1d + j * nbCells_1d + i;
       relax_kernel<kernel_mode>(grid, index_new, nbCells_1d);
     });
   };
