@@ -115,7 +115,8 @@ class UniformGrid {
 public: //TODO: Add non-periodic BCs
   static constexpr int level_min = 2; // Minimum supported level
   UniformGrid() = default;
-  UniformGrid(const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition ) 
+  UniformGrid(const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t xmin, const real_t xmax, const real_t ymin, const real_t ymax, const real_t zmin, const real_t zmax)
+   : xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax)
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -131,6 +132,12 @@ public: //TODO: Add non-periodic BCs
     }
     this->uniform_grids = uniform_grids;
     this->boundarycondition = boundarycondition;
+    this->xmin = xmin;
+    this->xmax = xmax;
+    this->ymin = ymin;
+    this->ymax = ymax;
+    this->zmin = zmin;
+    this->zmax = zmax;
   };
   ~UniformGrid() = default;
 
@@ -241,11 +248,16 @@ public: //TODO: Add non-periodic BCs
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t nbCells_1d = 1 << level;
+    const Kokkos::Array<real_t, 3> size = {
+        (this->xmax-this->xmin)/nbCells_1d, 
+        (this->ymax-this->ymin)/nbCells_1d, 
+        (this->zmax-this->zmin)/nbCells_1d
+    };
     const Kokkos::Array<BoundaryConditionType, 3> boundarycondition = this->boundarycondition;
     Kokkos::parallel_for("Operator", grid.extent(0),
       KOKKOS_CLASS_LAMBDA(const size_t index)
     { 
-      grid(index, Res) = operator_kernel<kernel_mode>(grid, index, nbCells_1d, boundarycondition);
+      grid(index, Res) = operator_kernel<kernel_mode>(grid, index, nbCells_1d, size, boundarycondition);
     });
   }
 
@@ -256,17 +268,22 @@ public: //TODO: Add non-periodic BCs
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t nbCells_1d = 1 << level;
+    const Kokkos::Array<real_t, 3> size = {
+        (this->xmax-this->xmin)/nbCells_1d, 
+        (this->ymax-this->ymin)/nbCells_1d, 
+        (this->zmax-this->zmin)/nbCells_1d
+    };
     const Kokkos::Array<BoundaryConditionType, 3> boundarycondition = this->boundarycondition;
     Kokkos::parallel_for("Residual", grid.extent(0),
       KOKKOS_CLASS_LAMBDA(const size_t index)
     { 
-      residual_kernel<kernel_mode>(grid, index, nbCells_1d, boundarycondition);
+      residual_kernel<kernel_mode>(grid, index, nbCells_1d, size, boundarycondition);
     });
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void residual_kernel(Kokkos::View<real_t**> grid, const size_t index, const size_t nbCells_1d, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) const
+  void residual_kernel(Kokkos::View<real_t**> grid, const size_t index, const size_t nbCells_1d, const Kokkos::Array<real_t, 3>& size,const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) const
   {
     real_t mask(0.);
     if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
@@ -274,7 +291,7 @@ public: //TODO: Add non-periodic BCs
       mask = grid(index, Mask);
       if (mask <= 0.) return;
     }
-    const real_t operator_value = operator_kernel<kernel_mode>(grid, index, nbCells_1d, boundarycondition, mask);
+    const real_t operator_value = operator_kernel<kernel_mode>(grid, index, nbCells_1d, size, boundarycondition, mask);
     grid(index, Res) = grid(index, Rhs) - operator_value;
   }
 
@@ -382,9 +399,9 @@ public: //TODO: Add non-periodic BCs
       const size_t index_n = getNeighbour({i,j,k}, offset, ncells_1d);
       real_t value = grid_parent(index_n, Sol);
 
-      if (  ( BC_ABSORBING == boundarycondition[IX] && (i+offset[IX] < 0 || i+offset[IX] >= ncells_1d) )
-         || ( BC_ABSORBING == boundarycondition[IY] && (j+offset[IY] < 0 || j+offset[IY] >= ncells_1d) )
-         || ( BC_ABSORBING == boundarycondition[IZ] && (k+offset[IZ] < 0 || k+offset[IZ] >= ncells_1d) )
+      if (  ( BC_ABSORBING == boundarycondition[IX] && ( static_cast<int>(i+offset[IX]) < 0 || (i+offset[IX]) >= ncells_1d) )
+         || ( BC_ABSORBING == boundarycondition[IY] && ( static_cast<int>(j+offset[IY]) < 0 || (j+offset[IY]) >= ncells_1d) )
+         || ( BC_ABSORBING == boundarycondition[IZ] && ( static_cast<int>(k+offset[IZ]) < 0 || (k+offset[IZ]) >= ncells_1d) )
       ) value = 0;
 
       result += f * value;
@@ -418,6 +435,11 @@ public: //TODO: Add non-periodic BCs
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t nbCells_1d = 1 << level;
+    const Kokkos::Array<real_t, 3> size = {
+        (this->xmax-this->xmin)/nbCells_1d, 
+        (this->ymax-this->ymin)/nbCells_1d, 
+        (this->zmax-this->zmin)/nbCells_1d
+    };
     const Kokkos::Array<BoundaryConditionType, 3> boundarycondition = this->boundarycondition;
     Kokkos::parallel_for("Gauss-Seidel", grid.extent(0)/2,
       KOKKOS_CLASS_LAMBDA(size_t index)
@@ -435,7 +457,7 @@ public: //TODO: Add non-periodic BCs
         i += (i + j + k) % 2;
       }
       const size_t index_new = k * nbCells_1d * nbCells_1d + j * nbCells_1d + i;
-      relax_kernel<kernel_mode>(grid, index_new, nbCells_1d, boundarycondition);
+      relax_kernel<kernel_mode>(grid, index_new, nbCells_1d, size, boundarycondition);
     });
   };
 
@@ -443,6 +465,7 @@ public: //TODO: Add non-periodic BCs
 private:
   std::vector<Kokkos::View<real_t**>> uniform_grids;
   Kokkos::Array<BoundaryConditionType, 3> boundarycondition;
+  real_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_max; // Max cell level
   // TODO: Find a way to connect the stencils to the theory implementation 
   // without having to rewrite them for each implementation. 
@@ -510,36 +533,36 @@ private:
       auto coeff = asymmetric_stencil_coeff(a, b);
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
     }
-    if ( ( BC_ABSORBING == boundarycondition[dir] && (indices[dir] + offset[dir]) < 0) ) phi_L = 0;
+    if ( ( BC_ABSORBING == boundarycondition[dir] && static_cast<int>(indices[dir] + offset[dir]) < 0) ) phi_L = 0;
     if ( ( BC_ABSORBING == boundarycondition[dir] && (indices[dir] + offset[dir]) >= nbCells_1d) ) phi_R = 0;
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_t operator_kernel(const Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask = 0) const
+  real_t operator_kernel(const Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask = 0) const
   {
-    const real_t invh2 = nbCells_1d*nbCells_1d;
     real_t result(0.);
     const real_t phi_C = grid(index, Sol);
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
       stencil_kernel<kernel_mode>(grid, index, nbCells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundarycondition, mask);
-      result += (f_L*phi_L + f_C*phi_C + f_R*phi_R);
+      const real_t invh2 = 1.0 / (size[dir] * size[dir]);
+      result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invh2;
     }
-    return result * invh2;
+    return result;
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_t update_kernel(const Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) const
+  real_t update_kernel(const Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) const
   {
     real_t neighbors(0.), stencil_diag_coeff(0.);
-    const real_t invh2 = nbCells_1d*nbCells_1d;
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
       stencil_kernel<kernel_mode>(grid, index, nbCells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundarycondition, mask);
+      const real_t invh2 = 1.0 / (size[dir] * size[dir]);
       neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
       stencil_diag_coeff += f_C * invh2;
     }
@@ -549,7 +572,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void relax_kernel(Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) const
+  void relax_kernel(Kokkos::View<real_t**> grid, const uint32_t index, const uint32_t nbCells_1d, const Kokkos::Array<real_t, 3>& size, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) const
   {
     constexpr real_t w_relax(1.25);
 
@@ -560,7 +583,7 @@ private:
       if (mask <= 0.) return;
     }
     
-    const real_t solution_update = update_kernel<kernel_mode>(grid, index, nbCells_1d, boundarycondition, mask);
+    const real_t solution_update = update_kernel<kernel_mode>(grid, index, nbCells_1d, size, boundarycondition, mask);
     real_t& solution = grid(index, Sol);
     const real_t solution_diff = solution_update - solution;
     solution += w_relax * solution_diff;
@@ -1050,7 +1073,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
   if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
   // Create uniform grid
-  UniformGrid uniform_grid(level_coarse, pdata->U.getShape(), pdata->boundarycondition);
+  UniformGrid uniform_grid(level_coarse, pdata->U.getShape(), pdata->boundarycondition, pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax);
   
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
@@ -1227,6 +1250,11 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   const level_t level_grid_max = uniform_grids.get_level_max();
   const uint32_t nCells_1d = 1 << level_grid_max;
   const real_t nCells_1d_coarse = 1 << (level_grid_max+1);
+  const Kokkos::Array<real_t, 3> size = {
+        (pdata->xmax-pdata->xmin)/(nCells_1d_coarse), 
+        (pdata->ymax-pdata->ymin)/(nCells_1d_coarse), 
+        (pdata->zmax-pdata->zmin)/(nCells_1d_coarse)
+  };
   auto grid = uniform_grids.at_level(level_grid_max);
   Kokkos::View<real_t**> grid_tmp("Temporary grid", grid.extent(0), N);
   constexpr real_t inv_ns = 1./8.;
@@ -1243,7 +1271,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     auto c = cells.getCellCenter( iCell );    
     Kokkos::Array<uint32_t,3> parent_lc;
     for (int dir: {IX,IY,IZ})
-      parent_lc[dir] = static_cast<uint32_t>(Kokkos::floor(c[dir] * nCells_1d_coarse)) >> 1;
+      parent_lc[dir] = static_cast<uint32_t>(Kokkos::floor(c[dir] / size[dir])) >> 1;
 
     const uint32_t index_parent_cell = (parent_lc[IZ] * nCells_1d * nCells_1d 
                                       + parent_lc[IY] * nCells_1d 
@@ -1254,15 +1282,20 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
 
   // First_mpi_level reduction, common to all tasks
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  #ifdef MPI_IS_CUDA_AWARE 
-    Kokkos::fence();
-    mpi_comm.MPI_Allreduce(grid_tmp.data(), grid_tmp.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
-    Kokkos::fence();
-  #else
-    auto hostArray = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), grid_tmp);
-    mpi_comm.MPI_Allreduce(hostArray.data(), hostArray.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
-    Kokkos::deep_copy(grid_tmp, hostArray);
-  #endif
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+
+  if (has_MPI)
+  {
+    #ifdef MPI_IS_CUDA_AWARE 
+      Kokkos::fence();
+      mpi_comm.MPI_Allreduce(grid_tmp.data(), grid_tmp.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
+      Kokkos::fence();
+    #else
+      auto hostArray = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), grid_tmp);
+      mpi_comm.MPI_Allreduce(hostArray.data(), hostArray.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
+      Kokkos::deep_copy(grid_tmp, hostArray);
+    #endif
+  }
 
   Kokkos::parallel_for("Copy back to grid", grid.extent(0),
     KOKKOS_LAMBDA (const uint32_t index)
