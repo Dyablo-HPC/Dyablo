@@ -301,8 +301,12 @@ public: //TODO: Add non-periodic BCs
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t nbCells_1d = 1 << level;
-    const real_t h2 = 1./(nbCells_1d*nbCells_1d);
-    const real_t factor = - h2/6.;
+    const Kokkos::Array<real_t, 3> size = {
+        (this->xmax-this->xmin)/nbCells_1d, 
+        (this->ymax-this->ymin)/nbCells_1d, 
+        (this->zmax-this->zmin)/nbCells_1d
+    };
+    const real_t factor = - 1.0 / (2.0 / (size[IX]*size[IX]) + 2.0 / (size[IY]*size[IY]) + 2.0 / (size[IZ]*size[IZ]));
     Kokkos::parallel_for("Initialise LHS", grid.extent(0),
       KOKKOS_LAMBDA(const size_t index)
     { 
