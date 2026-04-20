@@ -24,7 +24,7 @@ private:
   Timers& timers;
   std::unique_ptr<RefineCondition> refine_condition;
   std::vector<std::string> grafic_dirs;
-  uint32_t level_zoom_min, level_zoom_max;
+  uint32_t level_zoom_min, level_zoom_max, bx;
   real_t gamma0;
   real_t smallp, omegab;
   real_t xe_start;
@@ -46,6 +46,7 @@ InitialConditions_grafic_zoom(
       grafic_dirs(configMap.getValue<std::vector<std::string>>("grafic", "zoom_dirs", {})),
       level_zoom_min(configMap.getValue<uint32_t>("zoom", "level_zoom_min", 2)),
       level_zoom_max(configMap.getValue<uint32_t>("zoom", "level_zoom_max", 3)),
+      bx(configMap.getValue<uint32_t>("amr", "bx", 4)),
       gamma0(configMap.getValue<real_t>("hydro", "gamma0", 1.4)),
       smallp(configMap.getValue<real_t>("hydro", "smallp", 1e-10)),
       omegab(configMap.getValue<real_t>("cosmology", "omegab", 0.049)),
@@ -94,6 +95,7 @@ void fill_hydro_fields(UserData& U) {
     });
 
   ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
+  int bx = this->bx;
   real_t gamma0 = this->gamma0;
   real_t omegab = this->omegab;
   real_t astart = this->astart;
@@ -109,7 +111,6 @@ void fill_hydro_fields(UserData& U) {
   auto code_density = Units::code_units().getUnit(Units::kg() / Units::m3());
   auto code_vel = Units::code_units().getUnit(grafic_vel);
   auto code_pressure = Units::code_units().getUnit(Units::Pa());
-  auto code_length = Units::code_units().getUnit(Units::m());
 
   for (const std::string &grafic_dir : grafic_dirs) {
 
@@ -119,26 +120,25 @@ void fill_hydro_fields(UserData& U) {
     Kokkos::View<float***, Kokkos::LayoutLeft> grafic_vz;
 
     int nx, ny, nz;
-    real_t dx;
 
     // Read grafic data
-    read_grafic_field(grafic_dir + "/ic_deltab", grafic_rho, nx, ny, nz, dx);
-    read_grafic_field(grafic_dir + "/ic_velbx",  grafic_vx,  nx, ny, nz, dx);
-    read_grafic_field(grafic_dir + "/ic_velby",  grafic_vy,  nx, ny, nz, dx);
-    read_grafic_field(grafic_dir + "/ic_velbz",  grafic_vz,  nx, ny, nz, dx);
+    read_grafic_field(grafic_dir + "/ic_deltab", grafic_rho, nx, ny, nz);
+    read_grafic_field(grafic_dir + "/ic_velbx",  grafic_vx,  nx, ny, nz);
+    read_grafic_field(grafic_dir + "/ic_velby",  grafic_vy,  nx, ny, nz);
+    read_grafic_field(grafic_dir + "/ic_velbz",  grafic_vz,  nx, ny, nz);
 
-    dx = (dx * Units::Mpc()).convert_to(code_length);
-
-    printf("Filling mesh with grafic %s, nx=%d, dx=%f\n", grafic_dir.c_str(), nx, dx);
+    int level = (int)log2(nx/bx);
+    printf("Filling mesh with grafic %s, nx=%d, level=%d\n", grafic_dir.c_str(), nx, level);
 
     foreach_cell.foreach_cell("InitialConditions_grafic_zoom::fill", Uinout.getShape(),
       KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell) {
 
         auto c = cellmetadata.getCellCenter(iCell);
         auto s = cellmetadata.getCellSize(iCell);
+        int cell_level = cellmetadata.getLevel(iCell);
 
-        // Update cell when its size matches the grafic resolution
-        if (fabs(s[IX]-dx) < 1e-10 ) {
+        // Update cell when its level matches the one of grafic
+        if (cell_level == level) {
 
             uint32_t ix = (c[IX] - xmin) / s[IX];
             uint32_t iy = (c[IY] - ymin) / s[IY];
@@ -192,7 +192,7 @@ void fill_hydro_fields(UserData& U) {
 
 
 void read_grafic_field(const std::string& filename, Kokkos::View<float***, Kokkos::LayoutLeft>& field, 
- int& nx, int& ny, int& nz, real_t& dx) {
+ int& nx, int& ny, int& nz) {
     std::ifstream grafic_file(filename, std::ios::in | std::ios::binary);
     DYABLO_ASSERT_HOST_RELEASE(grafic_file, "Could not open grafic file: `" + filename + "`");
 
@@ -202,7 +202,6 @@ void read_grafic_field(const std::string& filename, Kokkos::View<float***, Kokko
     nx = header.nx;
     ny = header.ny;
     nz = header.nz;
-    dx = header.dx;
 
     field = Kokkos::View<float***, Kokkos::LayoutLeft>("field", nx, ny, nz);
     auto field_host = Kokkos::create_mirror_view(field);
@@ -218,7 +217,7 @@ void refine_mesh(UserData& U) {
 
       int cpt = 0;
 
-      for (uint8_t level=level_zoom_min; level<=level_zoom_max; level++){
+      for (uint8_t level=level_zoom_min; level<level_zoom_max; level++){
 
         ScalarSimulationData scalar_data;
         scalar_data.set<int>("zoom_radius_index", cpt);
