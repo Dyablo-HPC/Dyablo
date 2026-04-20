@@ -780,6 +780,12 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   gradient_5pt(); 
   pdata->timers.get("Force").stop();
 
+  //FIXME: Keep fields between steps?
+  for (std::string name : {"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz", "tmp" })
+    U_.delete_field(name);
+    
+  U_.clear_intermediates();
+
   if (mpi_rank == 0) printf("Out of multigrid\n");
 
   pdata->timers.get("GravitySolver_multigrid").stop();
