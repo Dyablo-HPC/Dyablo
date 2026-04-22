@@ -171,7 +171,6 @@ public: //TODO: Add non-periodic BCs
       initialise_lhs_from_rhs(level);
       smoothing<kernel_mode>(level, Npre);
       residual<kernel_mode>(level);
-      fill_fields(level-1, kokkos_array<int>(Res, Sol, Rhs), kokkos_array<real_t>(0.,0.,0.));
       restriction<mask_filter, Rhs, Res>(level - 1);
       V_cycle_impl<kernel_mode>(Npre, Npost, level - 1, level_min);
       prolongation<mask_filter>(level);
@@ -365,9 +364,8 @@ public: //TODO: Add non-periodic BCs
     { 
       const real_t mask = grid_coarse(index, Mask);
       if constexpr (mask_filter)
-      {
-        if (mask <= 0) return;
-      }
+      if (mask <= 0) return;
+      
       constexpr real_t inv_ns = 1./8.; // TODO: Do two versions, one with mask and one without?
       const size_t k = index/(nbCells_1d*nbCells_1d);
       const size_t j = (index - k*nbCells_1d*nbCells_1d)/nbCells_1d;
@@ -386,9 +384,8 @@ public: //TODO: Add non-periodic BCs
         const size_t index_c = getNeighbour_nonperiodic({ii,jj,kk}, {di,dj,dk}, nbCells_children_1d);
         const real_t mask = grid_fine(index_c, Mask);
         if constexpr (mask_filter)
-        {
-          if (mask <= 0) continue;
-        }
+        if (mask <= 0) continue;
+
         result += grid_fine(index_c, Ichildren);
         ns++;
       }
@@ -421,7 +418,7 @@ public: //TODO: Add non-periodic BCs
       {
         const real_t mask = grid_parent(index_n, Mask);
         if (mask <= 0) continue; 
-      } // TODO: Account for the exact boundary (i.e., change the value of f depending on mask)?
+      }
       real_t value = grid_parent(index_n, Sol);
       if (  ( BC_ABSORBING == boundarycondition[IX] && ( static_cast<int>(i+offset[IX]) < 0 || (i+offset[IX]) >= ncells_1d) )
          || ( BC_ABSORBING == boundarycondition[IY] && ( static_cast<int>(j+offset[IY]) < 0 || (j+offset[IY]) >= ncells_1d) )
@@ -448,9 +445,8 @@ public: //TODO: Add non-periodic BCs
     { 
       const real_t mask = grid_fine(index, Mask);
       if constexpr(mask_filter)
-      {
-        if (mask <= 0) return;
-      }
+      if (mask <= 0) return;
+
       const size_t kk = index/(nbCells_1d*nbCells_1d);
       const size_t jj = (index - kk*nbCells_1d*nbCells_1d)/nbCells_1d;
       const size_t ii = index - jj*nbCells_1d - kk*nbCells_1d*nbCells_1d;
@@ -718,9 +714,8 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
   {
     const real_t mask = U.at(iCell, Imask);
     if constexpr (mask_filter)
-    {
-      if (mask <= 0.) return;
-    }
+    if (mask <= 0.) return;
+
     Kokkos::Array<real_t, N> tmp;
     for (size_t i = 0; i < N; i++)
       tmp[i] = 0;
@@ -903,7 +898,6 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
   for (size_t i = 0; i < N; i++)
     result[i] = 0;
 
-  real_t f_norm(0.);
   for( int8_t dk=0; dk<2; dk++ )
   for( int8_t dj=0; dj<2; dj++ )
   for( int8_t di=0; di<2; di++ )
@@ -930,10 +924,7 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
       real_t cell_value = U.at( iCell_n, Ifields_parents[i] );
       result[i] += f * cell_value;
     }
-    f_norm += f;
   }
-  /* for (size_t i = 0; i < N; i++)
-    result[i] /= f_norm; */
   return result;
 }
 
@@ -1054,9 +1045,8 @@ void injection_correction_from_children(const ForeachCell& foreach_cell, Array& 
   {
     const real_t mask = U.at(iCell, Imask);
     if constexpr(mask_filter)
-    {
-      if (mask <= 0.) return;
-    }
+    if (mask <= 0.) return;
+
     const CellIndex iCell_p = iCell.getParent(lmesh);
     for (size_t i = 0; i < N; i++)
         U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]);
@@ -1118,9 +1108,8 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
   {
     const real_t mask = U.at(iCell, Imask);
     if constexpr(mask_filter)
-    {
-      if (mask <= 0.) return;
-    }
+    if (mask <= 0.) return;
+
     auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
     for (size_t i = 0; i < N; i++)
       U.at(iCell, Ifields_children[i]) += result[i];
@@ -1311,8 +1300,6 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     
     do
     { 
-      for (level_t level = coarsest_amr_level; level <= ilevel - 1; level++) // TODO: Multiple level_subset at once?
-        multigrid_utils::fill_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels, kokkos_array<int>(Isolution, Iresidual, Irhs), kokkos_array<real_t>(0., 0.,0.)); // TODO: Are all of these necessary?
       mg_cycle<MgGrid::AMR, Cycle::V>(U_, uniform_grid, ilevel, coarsest_amr_level, iterationspace_levels, ghost_comms, subset_levels);
       residual<KernelMode::AMR>(ilevel, iterationspace_levels);
       residual_value = L2_norm<Iresidual>(ilevel, iterationspace_levels);
@@ -1403,7 +1390,6 @@ void Multigrid<Theory_impl>::mg_descent(UserData& U_, UniformGrid& uniform_grid,
 
     if (level == level_coarse)
     {
-      uniform_grid.fill_fields(uniform_grid.get_level_max(), kokkos_array<int>(Rhs, Res), kokkos_array<real_t>(0.,0.));
       restrict_to_uniform_grid<mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
       const level_t level_diff = level_coarse - coarsest_level;
       uniform_grid.V_cycle<kernel_mode>(pdata->Npre, pdata->Npost, level_diff);
@@ -1541,9 +1527,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   {
     const real_t mask = U.at(iCell, Imask);
     if constexpr (mask_filter)
-    {
-      if (mask <= 0) return;
-    }
+    if (mask <= 0) return;
 
     auto c = cells.getCellCenter( iCell );
     auto size = cells.getCellSize( iCell );
@@ -1727,19 +1711,29 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
   constexpr bool without_mask_filter = false; // No mask yet. 
 
-  // Initialise mask
+  // Initialise mask for leaves to -1
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_leaves_ghost = true;
+  constexpr bool without_intermediates_local = false;
+  constexpr bool without_intermediates_ghost = false;
+  ForeachCell::IterationSpace_fullArray_impl<with_leaves_local, with_leaves_ghost, without_intermediates_local, without_intermediates_ghost> iter_space_leaves(pdata->U.getShape());
+  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space_leaves, 
+    KOKKOS_LAMBDA(const CellIndex& iCell)
+  { 
+    U.at(iCell, Imask)= -1.;
+  });
+  // Initialise mask on fine level to 1
   multigrid_utils::fill_fields<Target::ALL>(foreach_cell, U, level_max, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
+  // Initialise mask on first correction level (mask_leaf = -1, mask_intermediate = 1)
+  multigrid_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, U, level_max-1, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
 
   // Compute mask on AMR levels
-  for (level_t level = level_max - 1; level >= level_min_amrgrid; level--)
+  for (level_t level = level_max - 2; level >= level_min_amrgrid; level--)
   {
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level+1, {"mask"}, ghost_comms, subset_levels);
-    multigrid_utils::fill_fields<Target::LEAVES>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(-1));
-    // No need to initialise intermediates
-    //TODO: Possible to improve that to avoid unnecessary computations?
+    // No need to communicate level_max-1 because we already filled the ghosts with 1 and -1 for intermediate and leaves
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
+    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level, {"mask"}, ghost_comms, subset_levels);
   }
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_min_amrgrid, {"mask"}, ghost_comms, subset_levels);
 
   // Compute mask on uniform grids
   if (level_min < level_coarse)
