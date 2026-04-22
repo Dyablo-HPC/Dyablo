@@ -159,6 +159,8 @@ public: //TODO: Add non-periodic BCs
   void V_cycle_impl(const uint32_t Npre, const uint32_t Npost, const level_t level, const level_t level_min)
   {
     DYABLO_ASSERT_HOST_RELEASE( level >= this->level_min, "Cell level must be at least "+std::to_string(level_min)+" to enter a V cycle" );
+    constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
+
     if (level == level_min)
     {
       initialise_lhs_from_rhs(level);
@@ -170,9 +172,9 @@ public: //TODO: Add non-periodic BCs
       smoothing<kernel_mode>(level, Npre);
       residual<kernel_mode>(level);
       fill_fields(level-1, kokkos_array<int>(Res, Sol, Rhs), kokkos_array<real_t>(0.,0.,0.));
-      restriction<Rhs, Res>(level - 1);
+      restriction<mask_filter, Rhs, Res>(level - 1);
       V_cycle_impl<kernel_mode>(Npre, Npost, level - 1, level_min);
-      prolongation(level);
+      prolongation<mask_filter>(level);
       smoothing<kernel_mode>(level, Npost);
     }
   };
@@ -349,7 +351,7 @@ public: //TODO: Add non-periodic BCs
     return Kokkos::sqrt(tmp_sqr);
   }
 
-  template<VarIndex_uniform Iparent, VarIndex_uniform Ichildren>
+  template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren>
   void restriction(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
@@ -361,7 +363,12 @@ public: //TODO: Add non-periodic BCs
     Kokkos::parallel_for("Restriction", grid_coarse.extent(0),
       KOKKOS_CLASS_LAMBDA(const size_t index)
     { 
-      constexpr real_t inv_ns = 1./8.;
+      const real_t mask = grid_coarse(index, Mask);
+      if constexpr (mask_filter)
+      {
+        if (mask <= 0) return;
+      }
+      constexpr real_t inv_ns = 1./8.; // TODO: Do two versions, one with mask and one without?
       const size_t k = index/(nbCells_1d*nbCells_1d);
       const size_t j = (index - k*nbCells_1d*nbCells_1d)/nbCells_1d;
       const size_t i = index - j*nbCells_1d - k*nbCells_1d*nbCells_1d;
@@ -371,17 +378,26 @@ public: //TODO: Add non-periodic BCs
       const size_t jj = 2*j;
       const size_t ii = 2*i;
       real_t result(0);
+      uint32_t ns(0);
       for (int dk = 0; dk <= 1; dk++)
       for (int dj = 0; dj <= 1; dj++)
       for (int di = 0; di <= 1; di++)
       {
         const size_t index_c = getNeighbour_nonperiodic({ii,jj,kk}, {di,dj,dk}, nbCells_children_1d);
+        const real_t mask = grid_fine(index_c, Mask);
+        if constexpr (mask_filter)
+        {
+          if (mask <= 0) continue;
+        }
         result += grid_fine(index_c, Ichildren);
+        ns++;
       }
+
       grid_coarse(index, Iparent) = result * inv_ns;
     });
   }
 
+  template<bool mask_filter>
   KOKKOS_INLINE_FUNCTION
   real_t prolongation_kernel(const Kokkos::View<real_t**> grid_parent, const UniformIndices_t& child_lc, const size_t ncells_1d, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition) const
   {
@@ -401,8 +417,12 @@ public: //TODO: Add non-periodic BCs
       const real_t f = (0.75 - 0.5*di)*(0.75 - 0.5*dj)*(0.75 - 0.5*dk);
       const UniformOffset_t offset{ di*shift_x, dj*shift_y, dk*shift_z};
       const size_t index_n = getNeighbour({i,j,k}, offset, ncells_1d);
+      if constexpr (mask_filter)
+      {
+        const real_t mask = grid_parent(index_n, Mask);
+        if (mask <= 0) continue; 
+      } // TODO: Account for the exact boundary (i.e., change the value of f depending on mask)?
       real_t value = grid_parent(index_n, Sol);
-
       if (  ( BC_ABSORBING == boundarycondition[IX] && ( static_cast<int>(i+offset[IX]) < 0 || (i+offset[IX]) >= ncells_1d) )
          || ( BC_ABSORBING == boundarycondition[IY] && ( static_cast<int>(j+offset[IY]) < 0 || (j+offset[IY]) >= ncells_1d) )
          || ( BC_ABSORBING == boundarycondition[IZ] && ( static_cast<int>(k+offset[IZ]) < 0 || (k+offset[IZ]) >= ncells_1d) )
@@ -413,6 +433,7 @@ public: //TODO: Add non-periodic BCs
     return result;
   };
 
+  template<bool mask_filter>
   void prolongation(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
@@ -425,10 +446,15 @@ public: //TODO: Add non-periodic BCs
     Kokkos::parallel_for("Prolongation", grid_fine.extent(0),
       KOKKOS_CLASS_LAMBDA(const size_t index)
     { 
+      const real_t mask = grid_fine(index, Mask);
+      if constexpr(mask_filter)
+      {
+        if (mask <= 0) return;
+      }
       const size_t kk = index/(nbCells_1d*nbCells_1d);
       const size_t jj = (index - kk*nbCells_1d*nbCells_1d)/nbCells_1d;
       const size_t ii = index - jj*nbCells_1d - kk*nbCells_1d*nbCells_1d;
-      grid_fine(index, Sol) += prolongation_kernel(grid_coarse, {ii, jj, kk}, nbCells_1d_parent, boundarycondition);
+      grid_fine(index, Sol) += prolongation_kernel<mask_filter>(grid_coarse, {ii, jj, kk}, nbCells_1d_parent, boundarycondition);
     });
   }
 
@@ -624,13 +650,13 @@ public:
   template<MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target, std::size_t... Is> void mg_cycle_impl(UserData& U_, UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, std::index_sequence<Is...>);
   template<std::size_t I, MgGrid grid, Cycle cycle, KernelMode kernel_mode, Target target> void mg_cycle_pass(UserData& U_, UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<MgGrid grid, KernelMode kernel_mode, Target target, typename RecurseFn> void mg_descent(UserData& U_, UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, RecurseFn&& recurse);
-  template<Target target> void Prolongation(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  template<Target target, bool mask_filter> void Prolongation(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<VarIndex var_index> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   real_t truncation_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   bool check_parents();
   bool check_neighbors();
-  template <Target target> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
-  template <size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
+  template <Target target, bool mask_filter> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
+  template <bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <KernelMode kernel_mode> void smoothing(UserData& U_, const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);                 
   template <KernelMode kernel_mode> void operator_stencil(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode> void residual(const level_t level, IterationSpace_levels& iterationspace_levels); 
@@ -672,7 +698,7 @@ namespace multigrid_utils {
 * @param iFields_parents Indices of coarse-level fields to restrict to.
 */
 
-template< Target target, typename Array, size_t N >
+template< Target target, bool mask_filter, typename Array, size_t N >
 void restriction_from_parents(ForeachCell& foreach_cell, Array& U, 
   const level_t level, 
   IterationSpace_levels& iterationspace_levels, 
@@ -690,6 +716,11 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
   foreach_cell.foreach_cell("average_parent_cell", iter_space_level,
     KOKKOS_LAMBDA( CellIndex& iCell)
   {
+    const real_t mask = U.at(iCell, Imask);
+    if constexpr (mask_filter)
+    {
+      if (mask <= 0.) return;
+    }
     Kokkos::Array<real_t, N> tmp;
     for (size_t i = 0; i < N; i++)
       tmp[i] = 0;
@@ -698,6 +729,11 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
     int ns = foreach_sibling( ndim, iCell_c0, search_neighbor_intermediate,
       [&]( const ForeachCell::CellIndex& iCell_c )
     {
+      if constexpr (mask_filter)
+      {
+        const real_t mask_c = U.at(iCell_c, Imask);
+        if (mask_c <= 0.) return;
+      }
       for (size_t i(0); i < N; i++)
         tmp[i] += U.at(iCell_c, iFields_children[i]);
     });
@@ -780,6 +816,10 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
 
 /**
   * @brief Compute interpolated fine-level value from coarse parent cells.
+  * 
+  * IMPORTANT: This routine does not compute the prolongation for bigger neighbours
+  *            It is designed for Multigrid purposes, where bigger neighbours (mask < 0)
+  *            do not contribute to the prolongated result.
   *
   * Performs first-order prolongation (trilinear interpolation) using the parent
   * and neighboring coarse cells to compute an interpolated value for a fine-level cell.
@@ -802,7 +842,6 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
   const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
   const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
 
-  // If intermediate, neighbour is at same level. If leaf, neighbour is same level or bigger.
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
 
   Kokkos::Array<real_t, N> result;
@@ -826,6 +865,75 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
       result[i] += f * cell_value;
     }
   }
+  return result;
+}
+
+/**
+  * @brief Compute interpolated fine-level value from coarse parent cells.
+  * 
+  * IMPORTANT: This routine does not compute the prolongation for bigger neighbours
+  *            It is designed for Multigrid purposes, where bigger neighbours (mask < 0)
+  *            do not contribute to the prolongated result.
+  *
+  * Performs first-order prolongation (trilinear interpolation) using the parent
+  * and neighboring coarse cells to compute an interpolated value for a fine-level cell.
+  *
+  * @tparam Array_t Type of data arrays.
+  * @tparam Integer_t Integer type for field index.
+  * @param U Main data array.
+  * @param Uintermediate Intermediate data array.
+  * @param level Current grid level.
+  * @param iCell Index of the fine cell to interpolate.
+  * @param iter_space Iteration space describing the grid.
+  * @param Ifield Field index being interpolated.
+  * @return Interpolated value for the fine cell.
+  */
+template< bool mask_filter, typename Array_t, size_t N >
+KOKKOS_INLINE_FUNCTION
+Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+{ //TODO: Remove Ifields_children
+  const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
+  const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
+  const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
+
+  constexpr int BIGGER_CELL = CellIndex::INVALID;
+  ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+
+  Kokkos::Array<real_t, N> result;
+  for (size_t i = 0; i < N; i++)
+    result[i] = 0;
+
+  real_t f_norm(0.);
+  for( int8_t dk=0; dk<2; dk++ )
+  for( int8_t dj=0; dj<2; dj++ )
+  for( int8_t di=0; di<2; di++ )
+  {
+    const real_t f = (0.75 - 0.5*di)*(0.75 - 0.5*dj)*(0.75 - 0.5*dk);
+    const int8_t offset_x = di * shift_x;
+    const int8_t offset_y = dj * shift_y;
+    const int8_t offset_z = dk * shift_z;
+    CellIndex iCell_n = iCell.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor_intermediate );
+
+    if constexpr (mask_filter)
+    {
+      DYABLO_ASSERT_KOKKOS_DEBUG(iCell_n.status != BIGGER_CELL, "Prolongation on mask_filtered levels cannot have bigger neighbors because it cannot be a leaf")
+      const real_t mask = U.at(iCell_n, Imask);
+      if (mask <= 0.) continue;
+    }
+    else
+    {
+      if (iCell_n.status == BIGGER_CELL) continue;
+    }
+
+    for (size_t i = 0; i < N; i++)
+    {
+      real_t cell_value = U.at( iCell_n, Ifields_parents[i] );
+      result[i] += f * cell_value;
+    }
+    f_norm += f;
+  }
+  /* for (size_t i = 0; i < N; i++)
+    result[i] /= f_norm; */
   return result;
 }
 
@@ -901,7 +1009,6 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
-  //TODO: FOr MASKED_UNIFORM, should only account for mask > 0
   // Straight injection from parent (Zeroth order prolongation)
   auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Injection", iter_space_level,
@@ -913,6 +1020,63 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
   });
 }
 
+/**
+  * @brief Apply first-order prolongation (interpolation) from coarse to fine levels.
+  * 
+  * IMPORTANT: This routine does not necessarily compute the injection for all parent.
+  *            It is designed for Multigrid purposes, where parents can have (mask < 0)
+  *            and do not contribute to the prolongated result.
+  *
+  * Uses parent cell data to interpolate fine-level field values for selected cell types
+  * (leaves, intermediates, or both). Operates at the specified level.
+  *
+  * @tparam target Target cell type(s) for prolongation (LEAVES, INTERMEDIATES, BOTH, etc.).
+  * @tparam Array Type of field data array.
+  * @tparam Integer_t Integer type for field index.
+  * @param foreach_cell ForeachCell utility for iterating through octants.
+  * @param U Main field array.
+  * @param Uintermediate Intermediate field array.
+  * @param octree_by_level Octree structure organized by level.
+  * @param level Grid level to apply prolongation at.
+  * @param Ifield Field index to interpolate.
+  */
+template <Target target, bool mask_filter, typename Array, size_t N>
+void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+{
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  // Straight injection from parent (Zeroth order prolongation)
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
+  foreach_cell.foreach_cell( "Injection", iter_space_level,
+    KOKKOS_LAMBDA( const CellIndex& iCell)
+  {
+    const real_t mask = U.at(iCell, Imask);
+    if constexpr(mask_filter)
+    {
+      if (mask <= 0.) return;
+    }
+    const CellIndex iCell_p = iCell.getParent(lmesh);
+    for (size_t i = 0; i < N; i++)
+        U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]);
+
+    if constexpr(mask_filter)
+    {
+      const real_t mask_p = U.at(iCell_p, Imask);
+      if (mask_p <= 0.)
+      {
+        for (size_t i = 0; i < N; i++)
+          U.at(iCell, Ifields_children[i]) = 0.;
+      }
+    }
+  });
+}
+
+/**
+  * @brief Apply Linear prolongation (interpolation) from coarse to fine levels.
+  *
+  */
 template <Target target, typename Array, size_t N>
 void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
@@ -921,13 +1085,43 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
-  //TODO: FOr MASKED_UNIFORM, should only account for mask > 0
   // First-order prolongation
   auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
     auto result = cic_interpolation_kernel(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
+    for (size_t i = 0; i < N; i++)
+      U.at(iCell, Ifields_children[i]) += result[i];
+  });
+}
+
+/**
+  * @brief Apply Linear prolongation (interpolation) from coarse to fine levels.
+  *
+  * IMPORTANT: This routine does not compute the prolongation for bigger neighbours.
+  *            It is designed for Multigrid purposes, where bigger neighbours (mask < 0)
+  *            do not contribute to the prolongated result.
+  */
+template <Target target, bool mask_filter, typename Array, size_t N>
+void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+{
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+
+  // First-order prolongation
+  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
+  foreach_cell.foreach_cell( "Interpolation", iter_space_level,
+    KOKKOS_LAMBDA( const CellIndex& iCell )
+  {
+    const real_t mask = U.at(iCell, Imask);
+    if constexpr(mask_filter)
+    {
+      if (mask <= 0.) return;
+    }
+    auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
     for (size_t i = 0; i < N; i++)
       U.at(iCell, Ifields_children[i]) += result[i];
   });
@@ -1078,10 +1272,11 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
   // Create uniform grid
   UniformGrid uniform_grid(level_coarse, pdata->U.getShape(), pdata->boundarycondition, pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax);
+  constexpr bool without_mask_filter = false; 
   
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
-  restrict_to_uniform_grid(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
+  restrict_to_uniform_grid<without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
   uniform_grid.operator_stencil<KernelMode::UNIFORM>(uniform_grid.get_level_max());
   real_t truncation = uniform_grid.truncation_norm(uniform_grid.get_level_max());
   const real_t threshold = epsilon * truncation;
@@ -1104,10 +1299,11 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
     if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"solution"}, ghost_comms, subset_levels);
     const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
+    // TODO: compute_mask should also filter the iOcts?
     compute_mask(U_, uniform_grid,coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
     if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, ilevel - 1, {"solution"}, ghost_comms, subset_levels);
     operator_stencil<KernelMode::MASKED_UNIFORM>(ilevel - 1, iterationspace_levels);
     const real_t truncation = truncation_norm(ilevel - 1, iterationspace_levels);
@@ -1116,7 +1312,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     do
     { 
       for (level_t level = coarsest_amr_level; level <= ilevel - 1; level++) // TODO: Multiple level_subset at once?
-        multigrid_utils::fill_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels, kokkos_array<int>(Isolution, Iresidual), kokkos_array<real_t>(0., 0.));
+        multigrid_utils::fill_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels, kokkos_array<int>(Isolution, Iresidual, Irhs), kokkos_array<real_t>(0., 0.,0.)); // TODO: Are all of these necessary?
       mg_cycle<MgGrid::AMR, Cycle::V>(U_, uniform_grid, ilevel, coarsest_amr_level, iterationspace_levels, ghost_comms, subset_levels);
       residual<KernelMode::AMR>(ilevel, iterationspace_levels);
       residual_value = L2_norm<Iresidual>(ilevel, iterationspace_levels);
@@ -1191,6 +1387,7 @@ void Multigrid<Theory_impl>::mg_descent(UserData& U_, UniformGrid& uniform_grid,
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
+  constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
 
   if (level == coarsest_level)
   {
@@ -1207,41 +1404,40 @@ void Multigrid<Theory_impl>::mg_descent(UserData& U_, UniformGrid& uniform_grid,
     if (level == level_coarse)
     {
       uniform_grid.fill_fields(uniform_grid.get_level_max(), kokkos_array<int>(Rhs, Res), kokkos_array<real_t>(0.,0.));
-      restrict_to_uniform_grid(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
+      restrict_to_uniform_grid<mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
       const level_t level_diff = level_coarse - coarsest_level;
       uniform_grid.V_cycle<kernel_mode>(pdata->Npre, pdata->Npost, level_diff);
-      prolongation_from_uniform_grid<target>(uniform_grid, iterationspace_levels);
+      prolongation_from_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels);
       if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms, subset_levels);
     }
     else
     {
-      multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
+      multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, mask_filter>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
       m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level - 1, iterationspace_levels);
       if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level - 1, {"solution"}, ghost_comms, subset_levels);
       recurse.template operator()<coarser_kernel>(U_, uniform_grid, level - 1, coarsest_level, iterationspace_levels, ghost_comms, subset_levels);
-      Prolongation<target>(U_, level, iterationspace_levels, ghost_comms, subset_levels);
+      Prolongation<target, mask_filter>(U_, level, iterationspace_levels, ghost_comms, subset_levels);
     }
   }
 
 }
 template<class Theory_impl> 
-template<Target target> 
+template<Target target, bool mask_filter> 
 void Multigrid<Theory_impl>::Prolongation(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
   
-  //TODO: No need to do it for all leaves, only those that are close to intermediates?
-  multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level, {"tmp"}, ghost_comms, subset_levels);
-  multigrid_utils::prolongation<target>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
+  multigrid_utils::injection_correction_from_children<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
+  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"tmp"}, ghost_comms, subset_levels);
+  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
   if (has_MPI) multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comms, subset_levels);
 }
 
 
 template<class Theory_impl> 
-template< size_t N >
+template< bool mask_filter, size_t N >
 void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   UniformGrid& uniform_grids, 
   IterationSpace_levels& iterationspace_levels,
@@ -1268,10 +1464,16 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
+  // TODO: Iterate over parents? If so, take care of not counting ghosts
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   foreach_cell.foreach_cell( "Restriction", iter_space_level, 
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
+    if (mask_filter)
+    {
+      const real_t mask = U.at(iCell, Imask);
+      if (mask <= 0.) return;
+    }
     auto c = cells.getCellCenter( iCell );    
     Kokkos::Array<uint32_t,3> parent_lc;
     for (int dir: {IX,IY,IZ})
@@ -1280,6 +1482,11 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     const uint32_t index_parent_cell = (parent_lc[IZ] * nCells_1d * nCells_1d 
                                       + parent_lc[IY] * nCells_1d 
                                       + parent_lc[IX]);
+    if (mask_filter)
+    {
+      const real_t mask_p = grid(index_parent_cell, Mask);
+      if (mask_p <= 0) return;
+    }
     for (size_t i(0); i < N; i++)
       Kokkos::atomic_add(&grid_tmp(index_parent_cell, i), U.at(iCell, iFields_children[i]) * inv_ns);  
   });
@@ -1310,7 +1517,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
 }
 
 template<class Theory_impl>
-template<Target target>
+template<Target target, bool mask_filter>
 void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels)
@@ -1332,6 +1539,12 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
+    const real_t mask = U.at(iCell, Imask);
+    if constexpr (mask_filter)
+    {
+      if (mask <= 0) return;
+    }
+
     auto c = cells.getCellCenter( iCell );
     auto size = cells.getCellSize( iCell );
     const UniformIndices_t cell_lc = { 
@@ -1339,7 +1552,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
       static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])), 
       static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) 
     };
-    auto result = uniform_grids.prolongation_kernel(grid, cell_lc, ncells_1d, boundarycondition);
+    auto result = uniform_grids.prolongation_kernel<mask_filter>(grid, cell_lc, ncells_1d, boundarycondition);
     U.at( iCell, Isolution ) += result;
   });
 }
@@ -1512,6 +1725,7 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   const level_t level_coarse = pdata->level_coarse;
   const level_t level_min_amrgrid = (level_min < level_coarse) ? level_coarse : level_min;
   const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
+  constexpr bool without_mask_filter = false; // No mask yet. 
 
   // Initialise mask
   multigrid_utils::fill_fields<Target::ALL>(foreach_cell, U, level_max, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
@@ -1522,7 +1736,8 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
     if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level+1, {"mask"}, ghost_comms, subset_levels);
     multigrid_utils::fill_fields<Target::LEAVES>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(-1));
     // No need to initialise intermediates
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
+    //TODO: Possible to improve that to avoid unnecessary computations?
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
   }
   if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_min_amrgrid, {"mask"}, ghost_comms, subset_levels);
 
@@ -1530,9 +1745,9 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   if (level_min < level_coarse)
   {
     const level_t level_diff = level_coarse - level_min;
-    restrict_to_uniform_grid(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
+    restrict_to_uniform_grid<without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
-      uniform_grids.restriction<Mask, Mask>(uniform_grids.get_level_max() - ilevel_diff);
+      uniform_grids.restriction<without_mask_filter, Mask, Mask>(uniform_grids.get_level_max() - ilevel_diff);
   }
 }
 /**

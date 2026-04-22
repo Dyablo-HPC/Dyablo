@@ -527,9 +527,10 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   // Compute rho on intermediate levels
   // Apply restriction up to coarse level
   if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(U_, global_max_level_found, {"rho"}, ghost_comms, subset_levels);
+  constexpr bool without_mask_filter = false;
   for (level_t level = global_max_level_found - 1; level >= level_coarse; level--)
   {
-    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
+    multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
     if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"rho"}, ghost_comms, subset_levels);
   }
   // Compute RHS
