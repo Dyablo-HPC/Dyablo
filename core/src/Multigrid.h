@@ -552,6 +552,9 @@ private:
   KOKKOS_INLINE_FUNCTION
   void stencil_kernel(const Kokkos::View<real_t**> grid, const size_t index, const size_t nbCells_1d, ComponentIndex3D dir, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const Kokkos::Array<BoundaryConditionType, 3>& boundarycondition, const real_t mask) const
   {
+
+    static_assert((kernel_mode == KernelMode::UNIFORM) | (kernel_mode == KernelMode::MASKED_UNIFORM), "Stencil kernel on uniform grid should be 'UNIFORM' or 'MASKED_UNIFORM'");
+
     const size_t k = index/(nbCells_1d*nbCells_1d);
     const size_t j = (index - k*nbCells_1d*nbCells_1d)/nbCells_1d;
     const size_t i = index - j*nbCells_1d - k*nbCells_1d*nbCells_1d;
@@ -569,8 +572,6 @@ private:
     {
       stencil_kernel_masked_uniform(grid, index_L, index_R, phi_L, phi_R, f_L, f_C, f_R, mask);
     }
-    else
-      static_assert(false, "Stencil kernel on uniform grid should be 'UNIFORM' or 'MASKED_UNIFORM'");
 
     if ( ( BC_ABSORBING == boundarycondition[dir] && static_cast<int>(indices[dir] + offset[dir]) < 0) ) phi_L = 0;
     if ( ( BC_ABSORBING == boundarycondition[dir] && (indices[dir] + offset[dir]) >= nbCells_1d) ) phi_R = 0;
