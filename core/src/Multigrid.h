@@ -1216,48 +1216,6 @@ inline GhostCommPair make_ghost_comms(AMRmesh& amr_mesh, const Shape_t& iter_spa
   return {ghost_comm_leaves, ghost_comm_intermediates};
 }
 
-/**
- * @brief Find max level in octree.
- * 
- */
-struct maxLevels {
-    level_t local;
-    level_t global;
-};
-
-/**
-* @brief Determine the maximum refinement level across all local and ghost cells.
-*
-* Scans all distributed subdomains and returns the highest active multigrid level,
-* ensuring synchronization across MPI ranks if necessary.
-*
-* @return Maximum refinement level detected in the domain.
-*/
-inline maxLevels find_max_levels(ForeachCell& foreach_cell)
-{
-  AMRmesh& amr_mesh = foreach_cell.get_amr_mesh();
-  const LightOctree& lmesh = amr_mesh.getLightOctree();
-  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
-
-  // Min/max AMR level
-  Kokkos::MinMax<level_t>::value_type minmax_result;
-  const size_t numOctants = lmesh.getNumOctants();
-  Kokkos::parallel_reduce ( " Get min/max level in AMR ", numOctants,
-    KOKKOS_LAMBDA ( const uint32_t iOct , Kokkos::MinMax<level_t>::value_type& minmax_result_tmp ) 
-  {
-    const level_t level_tmp = lmesh.getLevel({iOct, false});
-    if ( level_tmp > minmax_result_tmp.max_val ) minmax_result_tmp.max_val = level_tmp;
-    if ( level_tmp < minmax_result_tmp.min_val ) minmax_result_tmp.min_val = level_tmp;
-  }, Kokkos::MinMax<level_t>(minmax_result));
-  DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.max_val <= amr_mesh.get_level_max(), "Max level found in AMR should not be higher than that stored when building the tree" );
-  DYABLO_ASSERT_KOKKOS_DEBUG( minmax_result.min_val == amr_mesh.get_level_min(), "Min level found in AMR different from coarse level" );
-
-  const level_t local_level_max_found = minmax_result.max_val;
-  level_t global_level_max_found;
-  mpi_comm.MPI_Allreduce( &local_level_max_found, &global_level_max_found, 1, MpiComm::MPI_Op_t::MAX );
-  return {local_level_max_found, global_level_max_found};
-}
-
 } // namespace multigrid_utils
 
 /**
@@ -1272,11 +1230,12 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const LightOctree& lmesh = amr_mesh.getLightOctree();
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
-  const level_t level_coarse = pdata->level_coarse;
-  const level_t global_level_max_found = pdata->global_level_max_found;
+  const level_t level_coarse = amr_mesh.get_level_min();
+  const level_t level_max = amr_mesh.get_level_max();
   const real_t epsilon = pdata->MG_eps;
   if (mpi_rank == 0) printf("Coarse Multigrid\n");
   real_t residual_value = std::numeric_limits<real_t>::max();
@@ -1303,7 +1262,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   
   if (mpi_rank == 0) printf("AMR Multigrid\n");
-  for (level_t ilevel = level_coarse+1; ilevel <= global_level_max_found; ilevel++) 
+  for (level_t ilevel = level_coarse+1; ilevel <= level_max; ilevel++) 
   {
     const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
     compute_mask(U_, uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
@@ -1543,7 +1502,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
   const size_t ncells_1d = 1 << level_grid_max;
-  const uint32_t nocts1d = 1 << pdata->level_coarse;
+  const uint32_t nocts1d = 1 << level_coarse;
   const auto iter_space = pdata->U.getShape();
   const Kokkos::Array<real_t, 3> size = {
         (pdata->xmax-pdata->xmin)/(nocts1d * iter_space.bx), 
@@ -1733,9 +1692,10 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
 {
   auto U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const level_t level_coarse = pdata->level_coarse;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_min_amrgrid = (level_min < level_coarse) ? level_coarse : level_min;
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
   constexpr bool without_mask_filter = false; // No mask yet. 
 
   // Initialise mask for leaves to -1
