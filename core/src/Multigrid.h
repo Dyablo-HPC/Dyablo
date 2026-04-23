@@ -1525,6 +1525,13 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
   const size_t ncells_1d = 1 << level_grid_max;
+  const uint32_t nocts1d = 1 << pdata->level_coarse;
+  const auto iter_space = pdata->U.getShape();
+  const Kokkos::Array<real_t, 3> size = {
+        (pdata->xmax-pdata->xmin)/(nocts1d * iter_space.bx), 
+        (pdata->ymax-pdata->ymin)/(nocts1d * iter_space.by), 
+        (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
+  };
   const Kokkos::Array<BoundaryConditionType, 3> boundarycondition = pdata->boundarycondition;
 
   auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level_coarse, U.getShape());
@@ -1536,7 +1543,6 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
     if (mask <= 0) return;
 
     auto c = cells.getCellCenter( iCell );
-    auto size = cells.getCellSize( iCell );
     const UniformIndices_t cell_lc = { 
       static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])), 
       static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])), 
@@ -1672,7 +1678,6 @@ bool Multigrid<Theory_impl>::check_neighbors()
 {
   const auto iter_space = pdata->Ufulltree.getShape();
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   foreach_cell.foreach_cell( "Test octs", iter_space,
     KOKKOS_LAMBDA( const CellIndex& iCell )
@@ -1759,7 +1764,6 @@ void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level, Itera
   auto& U = pdata->U;
   const auto iter_space = U.getShape();
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   constexpr bool with_leaves_local = true;
