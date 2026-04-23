@@ -491,7 +491,6 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
-  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
   const level_t level_coarse = pdata->level_coarse;
   const level_t global_max_level_found = pdata->global_level_max_found;
 
@@ -526,12 +525,12 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
 
   // Compute rho on intermediate levels
   // Apply restriction up to coarse level
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(U_, global_max_level_found, {"rho"}, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(U_, global_max_level_found, {"rho"}, ghost_comms, subset_levels, mpi_comm);
   constexpr bool without_mask_filter = false;
   for (level_t level = global_max_level_found - 1; level >= level_coarse; level--)
   {
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
-    if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"rho"}, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"rho"}, ghost_comms, subset_levels, mpi_comm);
   }
   // Compute RHS
   constexpr bool with_leaves_local = true;
@@ -666,8 +665,8 @@ uint32_t nbOcts_before_level(const uint32_t level)
 void GravitySolver_multigrid::initialise_solution( UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, ScalarSimulationData& scalar_data )
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  const bool has_MPI = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_size() > 1;
-  const int mpi_rank = foreach_cell.get_amr_mesh().getMpiComm().MPI_Comm_rank();
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = pdata->level_coarse;
   // If not initial step, read potential from last step
   int step = 0;
@@ -690,7 +689,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, IterationSpace_
     initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_coarse, iterationspace_levels); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
-  if (has_MPI) multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels, mpi_comm);
 }
 
 
