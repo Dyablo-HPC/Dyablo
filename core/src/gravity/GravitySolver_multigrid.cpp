@@ -92,7 +92,7 @@ GravitySolver_multigrid::~GravitySolver_multigrid()
 void GravitySolver_multigrid::gradient_3pt()
 {
   auto& U = pdata->U;
-  auto& Ufulltree = pdata->Ufulltree;
+  const auto& Ufulltree = pdata->Ufulltree;
   const auto iter_space = U.getShape();
   const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
   const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
@@ -165,7 +165,7 @@ void GravitySolver_multigrid::gradient_3pt()
 void GravitySolver_multigrid::gradient_5pt()
 {
   auto& U = pdata->U;
-  auto& Ufulltree = pdata->Ufulltree;
+  const auto& Ufulltree = pdata->Ufulltree;
   const auto iter_space = U.getShape();
   const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
   const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
@@ -288,7 +288,7 @@ void GravitySolver_multigrid::gradient_5pt()
 void GravitySolver_multigrid::gradient_7pt()
 {
   auto& U = pdata->U;
-  auto& Ufulltree = pdata->Ufulltree;
+  const auto& Ufulltree = pdata->Ufulltree;
   const auto iter_space = U.getShape();
   const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
   const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
@@ -485,7 +485,7 @@ void GravitySolver_multigrid::gradient_7pt()
 void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, ScalarSimulationData& scalar_data) 
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  auto& U = pdata->U;
+  const auto& U = pdata->U;
   auto& Ufulltree = pdata->Ufulltree;
   const auto iter_space = U.getShape();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -578,7 +578,7 @@ void GravitySolver_multigrid::initialise_lhs_from_rhs(const level_t level, Itera
 
   const real_t factor = - 1.0 / (2.0 / (size[IX]*size[IX]) + 2.0 / (size[IY]*size[IY]) + 2.0 / (size[IZ]*size[IZ]));
 
-  auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, iter_space);
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, iter_space);
   foreach_cell.foreach_cell("Initialise potential", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
@@ -712,7 +712,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->timers.get("Prepare Multigrid").start();
 
   // Find max level in octree
-  auto max_levels = multigrid_utils::find_max_levels(foreach_cell);
+  const auto max_levels = multigrid_utils::find_max_levels(foreach_cell);
   pdata->global_level_max_found = max_levels.global;
   const level_t local_level_max_found = pdata->local_level_max_found = max_levels.local;
   const level_t level_coarse = pdata->level_coarse = amr_mesh.get_level_min();
