@@ -707,7 +707,8 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   ForeachCell& foreach_cell = pdata->foreach_cell;
   auto& amr_mesh = foreach_cell.get_amr_mesh();
   const level_t level_coarse = amr_mesh.get_level_min();
-  const level_t level_max = amr_mesh.get_level_max();  const LightOctree& lmesh = amr_mesh.getLightOctree();
+  const level_t level_max = amr_mesh.get_level_max();  
+  const LightOctree& lmesh = amr_mesh.getLightOctree();
   const int mpi_rank = amr_mesh.getMpiComm().MPI_Comm_rank();
 
   pdata->timers.get("Prepare Multigrid").start();
@@ -717,7 +718,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->mg_amr_level_range > 0, "AMR level range should be superior to zero" )
 
   U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz", "tmp" });
-  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask", "phix", "phiy", "phiz", "tmp"} ); 
+  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask", "tmp"} ); 
   const std::vector<UserData::FieldAccessor_FieldInfo> fields_info = {
     {"rho", Irho},
     {"gphi", Iphi},
@@ -726,16 +727,16 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     {"rhs", Irhs},
     {"res", Iresidual},
     {"mask", Imask},
-    {"tmp", Itmp},
-    {"phix", Iphix},
-    {"phiy", Iphiy},
-    {"phiz", Iphiz} // TODO: These should only exist for leaves
+    {"tmp", Itmp}, // TODO: Should use another field instead of tmp?
   };
 
   std::vector<UserData::FieldAccessor_FieldInfo> fields_info_leaves(fields_info);
   fields_info_leaves.push_back({"gx", Igx});
   fields_info_leaves.push_back({"gy", Igy});
   fields_info_leaves.push_back({"gz", Igz});
+  fields_info_leaves.push_back({"phix", Iphix});
+  fields_info_leaves.push_back({"phiy", Iphiy});
+  fields_info_leaves.push_back({"phiz", Iphiz});
 
   UserData::FieldAccessor U = U_.getAccessor({fields_info_leaves});
   UserData::FieldAccessor_fulltree Ufulltree = U_.getAccessor_fulltree({fields_info});
