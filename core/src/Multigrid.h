@@ -393,7 +393,7 @@ public: //TODO: Add non-periodic BCs
       if constexpr (mask_filter)
       if (mask <= 0) return;
       
-      constexpr real_t inv_ns = 1./8.; // TODO: Do two versions, one with mask and one without?
+      constexpr real_t inv_ns = 1./8.;
       const size_t k = index/(nbCells_1d*nbCells_1d);
       const size_t j = (index - k*nbCells_1d*nbCells_1d)/nbCells_1d;
       const size_t i = index - j*nbCells_1d - k*nbCells_1d*nbCells_1d;
@@ -932,8 +932,8 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
   */
 template< bool mask_filter, typename Array_t, size_t N >
 KOKKOS_INLINE_FUNCTION
-Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
-{ //TODO: Remove Ifields_children
+Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents) 
+{
   const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
   const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
   const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
@@ -1157,7 +1157,7 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
     if constexpr(mask_filter)
     if (mask <= 0.) return;
 
-    const auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
+    const auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents);
     for (size_t i = 0; i < N; i++)
       U.at(iCell, Ifields_children[i]) += result[i];
   });
