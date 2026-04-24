@@ -21,7 +21,6 @@ namespace dyablo{
 class InitialConditions_particle_grid : public InitialConditions{ 
     ForeachCell& foreach_cell;
     ForeachParticle foreach_particle;
-    uint32_t nx, ny, nz;
     const real_t xmin, xmax;
     const real_t ymin, ymax;
     const real_t zmin, zmax;
@@ -41,15 +40,7 @@ public:
     zmin( configMap.getValue<real_t>("mesh", "zmin", 0.0) ), zmax( configMap.getValue<real_t>("mesh", "zmax", 1.0) ),
     
     particle_array_name(configMap.getValue<std::string>("particle_grid", "particle_array_name", "particles"))
-  {
-    AMRmesh& pmesh = foreach_cell.get_amr_mesh();
-    uint32_t default_nx = foreach_cell.blockSize()[IX]*pmesh.get_coarse_grid_size()[IX];
-    uint32_t default_ny = foreach_cell.blockSize()[IY]*pmesh.get_coarse_grid_size()[IY];
-    uint32_t default_nz = foreach_cell.blockSize()[IZ]*pmesh.get_coarse_grid_size()[IZ];
-    this->nx = configMap.getValue<uint32_t>("particle_grid", "nx", default_nx);
-    this->ny = configMap.getValue<uint32_t>("particle_grid", "ny", default_ny);
-    this->nz = configMap.getValue<uint32_t>("particle_grid", "nz", default_nz);
-    
+  {    
     real_t default_total_mass=1.0, default_dt_perturb=0.0;
     bool cosmo = configMap.hasValue("cosmology", "astart");
     if( cosmo )
@@ -115,43 +106,48 @@ public:
     int mpi_size = GlobalMpiSession::get_comm_world().MPI_Comm_size();
     int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
 
-    uint32_t nx = this->nx;
-    uint32_t ny = this->ny;
-    uint32_t nz = this->nz;
-    uint64_t nbpart_global = nx*ny*nz;
-    uint64_t ipart_global_begin = nbpart_global*mpi_rank/mpi_size;
-    uint64_t ipart_global_end = nbpart_global*(mpi_rank+1)/mpi_size;
-    uint32_t nbpart_local = ipart_global_end-ipart_global_begin;
+    uint64_t nbpart_global = foreach_cell.getNumCells()*mpi_size;
+    uint64_t ipart_global_begin = nbpart_global * mpi_rank / mpi_size;
+    uint64_t ipart_global_end = nbpart_global * (mpi_rank + 1) / mpi_size;
+    uint32_t nbpart_local = ipart_global_end - ipart_global_begin;
 
     U.new_ParticleArray(particle_array_name, nbpart_local);
 
     real_t Lx = this->xmax-this->xmin;
     real_t Ly = this->ymax-this->ymin;
     real_t Lz = this->zmax-this->zmin;
-    real_t dx = (Lx)/this->nx;
-    real_t dy = (Ly)/this->ny;
-    real_t dz = (Lz)/this->nz;
     real_t xmin = this->xmin;
     real_t ymin = this->ymin;
     real_t zmin = this->zmin;
 
-    {
-      UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
-      foreach_particle.foreach_particle("InitialConditions_particle_grid::init_pos", P,
-      KOKKOS_LAMBDA (ParticleData::ParticleIndex iPart) 
-      {
-        uint64_t ipart_global = ipart_global_begin + iPart;
+    UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
 
-        // TODO : maybe add particles in morton order?
-        uint32_t i = ipart_global%nx;
-        uint32_t j = (ipart_global/nx)%ny;
-        uint32_t k = (ipart_global/nx)/ny;
+    //printf("%d %lu %lu %lu %d %d\n", mpi_rank, nbpart_global, ipart_global_begin, ipart_global_end, nbpart_local, P.getNumParticles()));
 
-        P.pos(iPart, IX) = xmin + i*dx + 0.5*dx;
-        P.pos(iPart, IY) = ymin + j*dy + 0.5*dy;
-        P.pos(iPart, IZ) = zmin + k*dz + 0.5*dz;
-      });
-    }
+    // Local counter for each MPI process
+    Kokkos::View<uint64_t> count("count");
+    Kokkos::deep_copy(count, 0); // initialize count to 0
+
+    ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
+
+    foreach_cell.foreach_cell("InitialConditions_grafic_zoom::fill", U.getShape(),
+      KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell) {
+
+        auto pos = cellmetadata.getCellCenter(iCell);
+        uint64_t current_local_count = Kokkos::atomic_fetch_add(&count(), 1);
+        uint64_t ipart_global = current_local_count + ipart_global_begin;  
+
+        // Only particles in the MPI range are stored
+        if (ipart_global < ipart_global_end) {
+
+          // iPart values are shared between mpi processes
+          uint32_t iPart = ipart_global - ipart_global_begin;
+
+          P.pos(iPart, IX) = pos[IX];
+          P.pos(iPart, IY) = pos[IY];
+          P.pos(iPart, IZ) = pos[IZ];   
+        }
+    });
 
     U.distributeParticles(particle_array_name);
 
@@ -164,10 +160,8 @@ public:
     U.new_ParticleAttribute(particle_array_name, "mass");
     U.new_ParticleAttribute(particle_array_name, "birth_time");
 
-    
     enum VarIndex_particle_grid { IVX, IVY, IVZ, IMASS, IBIRTH, IRHO};
       
-
     {
       UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
       auto Pout = U.getParticleAccessor( particle_array_name,
@@ -191,7 +185,6 @@ public:
 
         Pout.at( iPart, IMASS ) = mass;
         Pout.at( iPart, IBIRTH ) = 1000.0;
-
 
         real_t rho = Uin.at(iCell, IRHO);
         real_t u = Uin.at(iCell, IVX) / rho;
