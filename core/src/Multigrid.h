@@ -1016,7 +1016,7 @@ real_t cic_interface_kernel(const Array_t& U, const level_t level, const CellInd
       const int8_t shift_z = l*offset[IZ] + k * (2u*(iCell.k % 2u) - 1u);
       const CellIndex::offset_t shift = {shift_x, shift_y, shift_z};
       const CellIndex iCell_n = iCell.getNeighbor(shift, search_neighbor_intermediate);
-      const auto Ifield_neighbour = (iCell_n.status == CellIndex::BIGGER) ? Isolution : Itmp;
+      const auto Ifield_neighbour = (iCell_n.status == CellIndex::BIGGER) ? Isolution : Iresidual;
       result += tmp[counter]*U.at( iCell_n, Ifield_neighbour ); ;
     }
     counter++;
@@ -1297,10 +1297,10 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
     compute_mask(U_, uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
 
-    multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
-    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"tmp"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
+    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"res"}, ghost_comms, subset_levels, mpi_comm);
     compute_coarse_fine_transition(ilevel, iterationspace_levels); // TODO: Fuse some redundant calculations with the prolongation?
-    multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
+    multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"solution"}, ghost_comms, subset_levels, mpi_comm);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
@@ -1515,9 +1515,9 @@ void Multigrid<Theory_impl>::Prolongation_correction(UserData& U_, const level_t
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   
-  multigrid_utils::injection_correction_from_children<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Itmp));
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"tmp"}, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Itmp), kokkos_array<int>(Isolution));
+  multigrid_utils::injection_correction_from_children<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
+  multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"res"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
 

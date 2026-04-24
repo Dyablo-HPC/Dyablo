@@ -717,8 +717,8 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   //DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= level_coarse, "Full coarse level cannot be common to all processes" );  
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->mg_amr_level_range > 0, "AMR level range should be superior to zero" )
 
-  U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz", "tmp" });
-  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask", "tmp"} ); 
+  U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
+  U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask"} ); 
   const std::vector<UserData::FieldAccessor_FieldInfo> fields_info = {
     {"rho", Irho},
     {"gphi", Iphi},
@@ -727,7 +727,6 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     {"rhs", Irhs},
     {"res", Iresidual},
     {"mask", Imask},
-    {"tmp", Itmp}, // TODO: Should use another field instead of tmp?
   };
 
   std::vector<UserData::FieldAccessor_FieldInfo> fields_info_leaves(fields_info);
