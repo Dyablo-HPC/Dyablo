@@ -31,7 +31,7 @@ public:
       xmax( configMap.getValue<real_t>("mesh", "xmax", 1.0) ), 
       ymax( configMap.getValue<real_t>("mesh", "ymax", 1.0) ),
       zmax( configMap.getValue<real_t>("mesh", "zmax", 1.0) ),
-      center( configMap.getValue<real_t>("zoom", "center", 95.0) ),
+      center(configMap.getValue<std::vector<real_t>>("zoom", "center", {10.0, 10.0, 10.0})),
       zoom_shape(configMap.getValue<ZoomShape>("zoom", "shape", ZS_SQUARE)),
       radius_list(configMap.getValue<std::vector<real_t>>("zoom", "radius", {})),
       mass_coarsen( configMap.getValue<real_t>("amr", "mass_coarsen", 0.1)),
@@ -41,7 +41,8 @@ public:
 
     int ndim;
     real_t xmax, ymax, zmax;
-    real_t center, mass_coarsen, mass_refine;
+    real_t mass_coarsen, mass_refine;
+    std::vector<real_t> center;
     ZoomShape zoom_shape;
     std::vector<real_t> radius_list;
     std::string rho_field_name = "rho";
@@ -62,11 +63,13 @@ public:
     int index = scalar_data.hasValue<int>("zoom_radius_index") ? scalar_data.get<int>("zoom_radius_index") : radius_list.size()-1;
     this->iter = scalar_data.hasValue<int>("iter") ? scalar_data.get<int>("iter") : 0;
     this->radius = radius_list[index];
+    this->center_x = this->center[0];
+    this->center_y = this->center[1];
+    this->center_z = this->center[2];
 
     if(iter==0)
-      printf("Zoom iter=%d refine radius=%f\n", this->iter, this->radius);
+      printf("Zoom iter=%d refine radius=%f center=(%f, %f, %f)\n", this->iter, this->radius, center_x, center_y, center_z);
   }
-
 
   template< int ndim >
   KOKKOS_INLINE_FUNCTION
@@ -77,15 +80,15 @@ public:
 
     // Square shape
     if(zoom_shape==ZS_SQUARE){
-        is_inside = pos[IX] > center - radius && pos[IX] < center + radius &&
-            pos[IY] > center - radius && pos[IY] < center + radius &&
-            pos[IZ] > center - radius && pos[IZ] < center + radius;
+        is_inside = pos[IX] > center_x - radius && pos[IX] < center_x + radius &&
+            pos[IY] > center_y - radius && pos[IY] < center_y + radius &&
+            pos[IZ] > center_z - radius && pos[IZ] < center_z + radius;
     }
     // Circle shape
     else if(zoom_shape==ZS_CIRCLE){
-        real_t dx = pos[IX] - center;
-        real_t dy = pos[IY] - center;
-        real_t dz = pos[IZ] - center;
+        real_t dx = pos[IX] - center_x;
+        real_t dy = pos[IY] - center_y;
+        real_t dz = pos[IZ] - center_z;
         real_t distance = dx*dx + dy*dy + dz*dz;
         is_inside = distance < radius*radius;
     }
@@ -121,9 +124,12 @@ public:
     real_t xmax;
     real_t ymax;
     real_t zmax;
-    real_t center;
+    std::vector<real_t> center;
     std::vector<real_t> radius_list;
     real_t radius;
+    real_t center_x;
+    real_t center_y;
+    real_t center_z;
     int zoom_shape;
     int iter;
     real_t mass_coarsen, mass_refine;
