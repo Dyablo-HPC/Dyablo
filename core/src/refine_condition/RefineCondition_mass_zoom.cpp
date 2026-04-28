@@ -20,7 +20,7 @@ inline named_enum<ZoomShape>::init_list named_enum<ZoomShape>::names()
 
 namespace dyablo {
 
-class RefineCondition_zoom_formula
+class RefineCondition_mass_zoom_formula
 {
 
 public:
@@ -35,13 +35,16 @@ public:
       zoom_shape(configMap.getValue<ZoomShape>("zoom", "shape", ZS_SQUARE)),
       radius_list(configMap.getValue<std::vector<real_t>>("zoom", "radius", {})),
       mass_coarsen( configMap.getValue<real_t>("amr", "mass_coarsen", 0.1)),
-      mass_refine( configMap.getValue<real_t>("amr", "mass_refine", 1.0))
+      mass_refine( configMap.getValue<real_t>("amr", "mass_refine", 1.0)),
+      level_zoom_min(configMap.getValue<uint32_t>("zoom", "level_zoom_min", 2)),
+      level_zoom_max(configMap.getValue<uint32_t>("zoom", "level_zoom_max", 3))
     {
     }
 
     int ndim;
     real_t xmax, ymax, zmax;
     real_t mass_coarsen, mass_refine;
+    uint32_t level_zoom_min, level_zoom_max;
     std::vector<real_t> center;
     ZoomShape zoom_shape;
     std::vector<real_t> radius_list;
@@ -50,14 +53,14 @@ public:
 
   enum VarIndex { Irho };
 
-  RefineCondition_zoom_formula( const Params& params, const UserData& U, ScalarSimulationData& scalar_data )
+  RefineCondition_mass_zoom_formula( const Params& params, const UserData& U, ScalarSimulationData& scalar_data )
     : ndim( params.ndim ),
       xmax(params.xmax), ymax(params.ymax), zmax(params.zmax),
       center( params.center ),
       radius_list(params.radius_list),
-      mass_coarsen( params.mass_coarsen ),
-      mass_refine( params.mass_refine ),
       zoom_shape(params.zoom_shape),
+      level_zoom_min(params.level_zoom_min),
+      level_zoom_max(params.level_zoom_max),
       Uin( U.getAccessor( {{params.rho_field_name, Irho}} ))
   {
     int index = scalar_data.hasValue<int>("zoom_radius_index") ? scalar_data.get<int>("zoom_radius_index") : radius_list.size()-1;
@@ -66,6 +69,10 @@ public:
     this->center_x = this->center[0];
     this->center_y = this->center[1];
     this->center_z = this->center[2];
+
+    // Adapt mass thresholds to zoom levels.
+    this->mass_coarsen = params.mass_coarsen / pow(2, 3*(level_zoom_max-level_zoom_min));
+    this->mass_refine = params.mass_refine   / pow(2, 3*(level_zoom_max-level_zoom_min));
 
     if(iter==0)
       printf("Zoom iter=%d refine radius=%f center=(%f, %f, %f)\n", this->iter, this->radius, center_x, center_y, center_z);
@@ -133,20 +140,21 @@ public:
     int zoom_shape;
     int iter;
     real_t mass_coarsen, mass_refine;
+    uint32_t level_zoom_min, level_zoom_max;
     UserData::FieldAccessor Uin;
 };
 
 // Alias for template specialization 
-class RefineCondition_zoom
-  : public RefineCondition_helper<RefineCondition_zoom_formula>
+class RefineCondition_mass_zoom
+  : public RefineCondition_helper<RefineCondition_mass_zoom_formula>
 {
 protected:
   std::unique_ptr<ParticleUpdate> particle_update_density;
 
 public:
-   using RefineCondition_helper<RefineCondition_zoom_formula>::RefineCondition_helper;
+   using RefineCondition_helper<RefineCondition_mass_zoom_formula>::RefineCondition_helper;
 
-  RefineCondition_zoom( ConfigMap& configMap,
+  RefineCondition_mass_zoom( ConfigMap& configMap,
                         ForeachCell& foreach_cell,
                         Timers& timers )
   : RefineCondition_helper( configMap, foreach_cell, timers )
@@ -185,4 +193,4 @@ public:
 
 } // namespace dyablo 
 
-FACTORY_REGISTER( dyablo::RefineConditionFactory, dyablo::RefineCondition_zoom, "RefineCondition_zoom" );
+FACTORY_REGISTER( dyablo::RefineConditionFactory, dyablo::RefineCondition_mass_zoom, "RefineCondition_mass_zoom" );

@@ -21,9 +21,11 @@ namespace dyablo{
 class InitialConditions_particle_grid : public InitialConditions{ 
     ForeachCell& foreach_cell;
     ForeachParticle foreach_particle;
+    uint32_t nx, ny, nz;
     const real_t xmin, xmax;
     const real_t ymin, ymax;
     const real_t zmin, zmax;
+    const uint32_t level_min;
     real_t total_mass;
     real_t dt_perturb;
     std::string particle_array_name;
@@ -38,9 +40,17 @@ public:
     xmin( configMap.getValue<real_t>("mesh", "xmin", 0.0) ), xmax( configMap.getValue<real_t>("mesh", "xmax", 1.0) ),
     ymin( configMap.getValue<real_t>("mesh", "ymin", 0.0) ), ymax( configMap.getValue<real_t>("mesh", "ymax", 1.0) ),
     zmin( configMap.getValue<real_t>("mesh", "zmin", 0.0) ), zmax( configMap.getValue<real_t>("mesh", "zmax", 1.0) ),
-    
+    level_min(configMap.getValue<uint32_t>("amr", "level_min", 3)),
     particle_array_name(configMap.getValue<std::string>("particle_grid", "particle_array_name", "particles"))
   {    
+    AMRmesh& pmesh = foreach_cell.get_amr_mesh();
+    uint32_t default_nx = foreach_cell.blockSize()[IX]*pmesh.get_coarse_grid_size()[IX];
+    uint32_t default_ny = foreach_cell.blockSize()[IY]*pmesh.get_coarse_grid_size()[IY];
+    uint32_t default_nz = foreach_cell.blockSize()[IZ]*pmesh.get_coarse_grid_size()[IZ];
+    this->nx = configMap.getValue<uint32_t>("particle_grid", "nx", default_nx);
+    this->ny = configMap.getValue<uint32_t>("particle_grid", "ny", default_ny);
+    this->nz = configMap.getValue<uint32_t>("particle_grid", "nz", default_nz);
+    
     real_t default_total_mass=1.0, default_dt_perturb=0.0;
     bool cosmo = configMap.hasValue("cosmology", "astart");
     if( cosmo )
@@ -87,7 +97,7 @@ public:
       
       using Inv_Time = decltype( 1/Units::s() );
       real_t H0 = configMap.getValue_in_code_unit<Inv_Time>("cosmology", "H0");
-      real_t four_pi_G = configMap.getValue<real_t>( "gravity", "4_Pi_G" );
+      real_t four_pi_G = configMap.getValue<real_t>("gravity", "4_Pi_G", 4 * M_PI * Units::constant_to_code_units(Units::NEWTON_G()));
 
       real_t rhoc = 3.0 * H0 * H0 /( 2 * four_pi_G);
       real_t Vbox = (xmax-xmin) * (ymax-ymin) * (zmax -zmin);
@@ -98,7 +108,6 @@ public:
 
     this->total_mass = configMap.getValue<real_t>("particle_grid", "total_mass", default_total_mass);
     this->dt_perturb = configMap.getValue<real_t>("particle_grid", "dt_perturb", default_dt_perturb);
-
   }
 
   void init( UserData& U )
@@ -106,6 +115,9 @@ public:
     int mpi_size = GlobalMpiSession::get_comm_world().MPI_Comm_size();
     int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
 
+    uint32_t nx = this->nx;
+    uint32_t ny = this->ny;
+    uint32_t nz = this->nz;
     uint64_t nbpart_global = foreach_cell.getNumCells()*mpi_size;
     uint64_t ipart_global_begin = nbpart_global * mpi_rank / mpi_size;
     uint64_t ipart_global_end = nbpart_global * (mpi_rank + 1) / mpi_size;
@@ -151,9 +163,12 @@ public:
 
     U.distributeParticles(particle_array_name);
 
-    real_t mass = this->total_mass / nbpart_global;
+    real_t mass = this->total_mass / (nx*ny*nz); // mass of a coarse level particle
     real_t dt_perturb = this->dt_perturb;
+    uint32_t level_min = this->level_min;
+    printf("Init particles : nb particles=%lu, total_mass=%e, coarse mass=%e\n", nbpart_global, this->total_mass, mass);
 
+    // Create particle attributes
     U.new_ParticleAttribute(particle_array_name, "vx");
     U.new_ParticleAttribute(particle_array_name, "vy");
     U.new_ParticleAttribute(particle_array_name, "vz");
@@ -174,7 +189,6 @@ public:
                                   {"rho_vy", IVY},
                                   {"rho_vz", IVZ} });
 
-
       ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
       foreach_particle.foreach_particle("InitialConditions_particle_grid::init_attributes", P,
@@ -182,8 +196,9 @@ public:
       {
         ForeachCell::CellMetaData::pos_t pos = {P.pos(iPart, IX), P.pos(iPart, IY), P.pos(iPart, IZ)};
         ForeachCell::CellIndex iCell = cells.getCellFromPos( pos );
+        int level = cells.getLevel(iCell);
 
-        Pout.at( iPart, IMASS ) = mass;
+        Pout.at( iPart, IMASS ) = mass/pow(2, 3*(level-level_min)); // mass is divided by 8 at each level of refinement
         Pout.at( iPart, IBIRTH ) = 1000.0;
 
         real_t rho = Uin.at(iCell, IRHO);

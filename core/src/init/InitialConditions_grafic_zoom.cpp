@@ -41,7 +41,7 @@ InitialConditions_grafic_zoom(
       timers(timers),
       refine_condition(
           RefineConditionFactory::make_instance(
-              configMap.getValue<std::string>("amr", "markers_kernel", "RefineCondition_zoom"),
+              configMap.getValue<std::string>("amr", "markers_kernel", "RefineCondition_mass_zoom"),
               configMap, foreach_cell, timers)),
       grafic_dirs(configMap.getValue<std::vector<std::string>>("grafic", "zoom_dirs", {})),
       level_zoom_min(configMap.getValue<uint32_t>("zoom", "level_zoom_min", 2)),
