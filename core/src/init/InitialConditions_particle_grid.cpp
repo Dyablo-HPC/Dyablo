@@ -25,6 +25,7 @@ class InitialConditions_particle_grid : public InitialConditions{
     const real_t xmin, xmax;
     const real_t ymin, ymax;
     const real_t zmin, zmax;
+    const uint32_t level_min;
     real_t total_mass;
     real_t dt_perturb;
     std::string particle_array_name;
@@ -39,9 +40,9 @@ public:
     xmin( configMap.getValue<real_t>("mesh", "xmin", 0.0) ), xmax( configMap.getValue<real_t>("mesh", "xmax", 1.0) ),
     ymin( configMap.getValue<real_t>("mesh", "ymin", 0.0) ), ymax( configMap.getValue<real_t>("mesh", "ymax", 1.0) ),
     zmin( configMap.getValue<real_t>("mesh", "zmin", 0.0) ), zmax( configMap.getValue<real_t>("mesh", "zmax", 1.0) ),
-    
+    level_min(configMap.getValue<uint32_t>("amr", "level_min", 3)),
     particle_array_name(configMap.getValue<std::string>("particle_grid", "particle_array_name", "particles"))
-  {
+  {    
     AMRmesh& pmesh = foreach_cell.get_amr_mesh();
     uint32_t default_nx = foreach_cell.blockSize()[IX]*pmesh.get_coarse_grid_size()[IX];
     uint32_t default_ny = foreach_cell.blockSize()[IY]*pmesh.get_coarse_grid_size()[IY];
@@ -96,7 +97,7 @@ public:
       
       using Inv_Time = decltype( 1/Units::s() );
       real_t H0 = configMap.getValue_in_code_unit<Inv_Time>("cosmology", "H0");
-      real_t four_pi_G = configMap.getValue<real_t>( "gravity", "4_Pi_G" );
+      real_t four_pi_G = configMap.getValue<real_t>("gravity", "4_Pi_G", 4 * M_PI * Units::constant_to_code_units(Units::NEWTON_G()));
 
       real_t rhoc = 3.0 * H0 * H0 /( 2 * four_pi_G);
       real_t Vbox = (xmax-xmin) * (ymax-ymin) * (zmax -zmin);
@@ -107,7 +108,6 @@ public:
 
     this->total_mass = configMap.getValue<real_t>("particle_grid", "total_mass", default_total_mass);
     this->dt_perturb = configMap.getValue<real_t>("particle_grid", "dt_perturb", default_dt_perturb);
-
   }
 
   void init( UserData& U )
@@ -118,56 +118,65 @@ public:
     uint32_t nx = this->nx;
     uint32_t ny = this->ny;
     uint32_t nz = this->nz;
-    uint64_t nbpart_global = nx*ny*nz;
-    uint64_t ipart_global_begin = nbpart_global*mpi_rank/mpi_size;
-    uint64_t ipart_global_end = nbpart_global*(mpi_rank+1)/mpi_size;
-    uint32_t nbpart_local = ipart_global_end-ipart_global_begin;
+    uint64_t nbpart_global = foreach_cell.getNumCells()*mpi_size;
+    uint64_t ipart_global_begin = nbpart_global * mpi_rank / mpi_size;
+    uint64_t ipart_global_end = nbpart_global * (mpi_rank + 1) / mpi_size;
+    uint32_t nbpart_local = ipart_global_end - ipart_global_begin;
 
     U.new_ParticleArray(particle_array_name, nbpart_local);
 
     real_t Lx = this->xmax-this->xmin;
     real_t Ly = this->ymax-this->ymin;
     real_t Lz = this->zmax-this->zmin;
-    real_t dx = (Lx)/this->nx;
-    real_t dy = (Ly)/this->ny;
-    real_t dz = (Lz)/this->nz;
     real_t xmin = this->xmin;
     real_t ymin = this->ymin;
     real_t zmin = this->zmin;
 
-    {
-      UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
-      foreach_particle.foreach_particle("InitialConditions_particle_grid::init_pos", P,
-      KOKKOS_LAMBDA (ParticleData::ParticleIndex iPart) 
-      {
-        uint64_t ipart_global = ipart_global_begin + iPart;
+    UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
 
-        // TODO : maybe add particles in morton order?
-        uint32_t i = ipart_global%nx;
-        uint32_t j = (ipart_global/nx)%ny;
-        uint32_t k = (ipart_global/nx)/ny;
+    //printf("%d %lu %lu %lu %d %d\n", mpi_rank, nbpart_global, ipart_global_begin, ipart_global_end, nbpart_local, P.getNumParticles()));
 
-        P.pos(iPart, IX) = xmin + i*dx + 0.5*dx;
-        P.pos(iPart, IY) = ymin + j*dy + 0.5*dy;
-        P.pos(iPart, IZ) = zmin + k*dz + 0.5*dz;
-      });
-    }
+    // Local counter for each MPI process
+    Kokkos::View<uint64_t> count("count");
+    Kokkos::deep_copy(count, 0); // initialize count to 0
+
+    ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
+
+    foreach_cell.foreach_cell("InitialConditions_grafic_zoom::fill", U.getShape(),
+      KOKKOS_LAMBDA(const ForeachCell::CellIndex& iCell) {
+
+        auto pos = cellmetadata.getCellCenter(iCell);
+        uint64_t current_local_count = Kokkos::atomic_fetch_add(&count(), 1);
+        uint64_t ipart_global = current_local_count + ipart_global_begin;  
+
+        // Only particles in the MPI range are stored
+        if (ipart_global < ipart_global_end) {
+
+          // iPart values are shared between mpi processes
+          uint32_t iPart = ipart_global - ipart_global_begin;
+
+          P.pos(iPart, IX) = pos[IX];
+          P.pos(iPart, IY) = pos[IY];
+          P.pos(iPart, IZ) = pos[IZ];   
+        }
+    });
 
     U.distributeParticles(particle_array_name);
 
-    real_t mass = this->total_mass / nbpart_global;
+    real_t mass = this->total_mass / (nx*ny*nz); // mass of a coarse level particle
     real_t dt_perturb = this->dt_perturb;
+    uint32_t level_min = this->level_min;
+    printf("Init particles : nb particles=%lu, total_mass=%e, coarse mass=%e\n", nbpart_global, this->total_mass, mass);
 
+    // Create particle attributes
     U.new_ParticleAttribute(particle_array_name, "vx");
     U.new_ParticleAttribute(particle_array_name, "vy");
     U.new_ParticleAttribute(particle_array_name, "vz");
     U.new_ParticleAttribute(particle_array_name, "mass");
     U.new_ParticleAttribute(particle_array_name, "birth_time");
 
-    
     enum VarIndex_particle_grid { IVX, IVY, IVZ, IMASS, IBIRTH, IRHO};
       
-
     {
       UserData::ParticleArray_t P = U.getParticleArray( particle_array_name );
       auto Pout = U.getParticleAccessor( particle_array_name,
@@ -180,7 +189,6 @@ public:
                                   {"rho_vy", IVY},
                                   {"rho_vz", IVZ} });
 
-
       ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
 
       foreach_particle.foreach_particle("InitialConditions_particle_grid::init_attributes", P,
@@ -188,10 +196,10 @@ public:
       {
         ForeachCell::CellMetaData::pos_t pos = {P.pos(iPart, IX), P.pos(iPart, IY), P.pos(iPart, IZ)};
         ForeachCell::CellIndex iCell = cells.getCellFromPos( pos );
+        int level = cells.getLevel(iCell);
 
-        Pout.at( iPart, IMASS ) = mass;
+        Pout.at( iPart, IMASS ) = mass/pow(2, 3*(level-level_min)); // mass is divided by 8 at each level of refinement
         Pout.at( iPart, IBIRTH ) = 1000.0;
-
 
         real_t rho = Uin.at(iCell, IRHO);
         real_t u = Uin.at(iCell, IVX) / rho;
