@@ -559,7 +559,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
  */
 template <Target target>
 void GravitySolver_multigrid::initialise_lhs_from_rhs(const level_t level, IterationSpace_levels& iterationspace_levels)
-{
+{ //TODO: Write in another Theory.h file
   auto& U = pdata->Ufulltree;
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const auto iter_space = U.getShape();
@@ -717,12 +717,13 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   //DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= level_coarse, "Full coarse level cannot be common to all processes" );  
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->mg_amr_level_range > 0, "AMR level range should be superior to zero" )
 
+  // TODO: mask for leaves is not actually useful. Currently cannot have a field for intermediates and not for leaves
   U_.new_fields({"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" });
   U_.new_intermediate_fields( {"rho","gphi", "field", "solution", "rhs", "res", "mask"} ); 
   const std::vector<UserData::FieldAccessor_FieldInfo> fields_info = {
     {"rho", Irho},
     {"gphi", Iphi},
-    {"field", Ifield}, // TODO: Not sure if fields is needed, maybe use directly phi?
+    {"field", Ifield},
     {"solution", Isolution},
     {"rhs", Irhs},
     {"res", Iresidual},
@@ -757,7 +758,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->timers.get("Prepare Multigrid").stop();
 
   pdata->timers.get("Multigrid").start();
-  Multigrid<GravitySolver_multigrid> mg(*this);
+  Multigrid<GravitySolver_multigrid> mg(*this); // TODO: remove pdata in mg and pass arguments
   mg.solve(U_, iterationspace_levels, ghost_comms, subset_levels);
   pdata->timers.get("Multigrid").stop();
   // Update force field in U from potential
@@ -776,7 +777,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->timers.get("Force").stop();
 
   //FIXME: Keep fields between steps?
-  for (std::string name : {"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz", "tmp" })
+  for (std::string name : {"field", "solution", "rhs",  "res", "mask", "phix", "phiy", "phiz" })
     U_.delete_field(name);
     
   U_.clear_intermediates();
