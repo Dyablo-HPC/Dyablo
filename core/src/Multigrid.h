@@ -122,7 +122,7 @@ public: //TODO: Add non-periodic BCs
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.by, "bx should be equal to by" );
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.bz, "bx should be equal to bz" );
-    this->level_max = level_coarse + Kokkos::log2( bx ) - 1; // Assumes cubic box // TODO: Add debug info to have bx as even number
+    this->level_max = level_coarse + Kokkos::log2( bx ) - 1;
     DYABLO_ASSERT_HOST_DEBUG( level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
     std::vector<Kokkos::View<real_t****>> uniform_grids(this->level_max + 1); // TODO: Use one static dimension?
     for (level_t level = 0; level <= level_max; level++)
@@ -400,6 +400,8 @@ public: //TODO: Add non-periodic BCs
     const int8_t shift_y = 2 * (child_lc[IY] % 2) - 1;
     const int8_t shift_z = 2 * (child_lc[IZ] % 2) - 1;
 
+    // TODO: Do something smarter, as we know the neighbours given child_lc
+
     size_t in = i + shift_x;
     in = (i == 0 && shift_x == -1) ? ncells_1d - 1 : (in == ncells_1d) ? 0 : in;
     size_t jn = j + shift_y;
@@ -548,7 +550,7 @@ private:
       phi_R = grid(index_R[IX], index_R[IY], index_R[IZ], Sol);
     }
     const auto coeff = asymmetric_stencil_coeff(a, b);
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
   }
 
   template <KernelMode kernel_mode>
@@ -969,9 +971,9 @@ real_t cic_interface_kernel(const Array_t& U, const level_t level, const CellInd
 {
   real_t result(0.);
   uint32_t counter(0u);
-  const int8_t offset_x = (!abs(offset[0])); 
-  const int8_t offset_y = (!abs(offset[1])); 
-  const int8_t offset_z = (!abs(offset[2]));
+  const int8_t offset_x = (!abs(offset[IX])); 
+  const int8_t offset_y = (!abs(offset[IY])); 
+  const int8_t offset_z = (!abs(offset[IZ]));
   constexpr Kokkos::Array<real_t, 4> tmp = {9./32., 3./32., 3./32., 1./32.};
 
   // If intermediate, neighbour is at same level. If leaf, neighbour is same level or bigger.
@@ -1068,7 +1070,7 @@ void injection_correction_from_children(const ForeachCell& foreach_cell, Array& 
 
     const CellIndex iCell_p = iCell.getParent(lmesh);
     for (size_t i = 0; i < N; i++)
-        U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]);
+      U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]);
 
     if constexpr(mask_filter)
     {
@@ -1526,16 +1528,16 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   foreach_cell.foreach_cell( "Restriction", iter_space_level, 
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    if (mask_filter)
+    const real_t mask = U.at(iCell, Imask);
+    if constexpr (mask_filter) 
     {
-      const real_t mask = U.at(iCell, Imask);
       if (mask <= 0.) return;
     }
-    const auto c = cells.getCellCenter( iCell );  
+    const auto c = cells.getCellCenter( iCell );
     const size_t i = static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])) >> 1;
     const size_t j = static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])) >> 1;
     const size_t k = static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) >> 1;
-    if (mask_filter)
+    if constexpr (mask_filter)
     {
       const real_t mask_p = grid(i, j, k, Mask);
       if (mask_p <= 0) return;
@@ -2309,7 +2311,7 @@ KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R) 
 {
   const auto coeff = Theory_impl::uniform_stencil_coeff();
-  f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+  f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
   phi_L = Ufulltree.at(iCell_L, Isolution);
   phi_R = Ufulltree.at(iCell_R, Isolution);
 }
@@ -2326,14 +2328,14 @@ void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_
   if (BIGGER_CELL == iCell_L.status)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = U.at(iCell, IP[dir]);
     phi_R = Ufulltree.at(iCell_R, Isolution);
   }
   else if (BIGGER_CELL == iCell_R.status)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = Ufulltree.at(iCell_L, Isolution);
     phi_R = U.at(iCell, IP[dir]);
   }
@@ -2354,14 +2356,14 @@ void Multigrid<Theory_impl>::stencil_kernel_masked_uniform(const Array_t& Ufullt
   if (!iCell_L.iOct.isIntermediate) // TODO: Really useful? Would give same result as computing mask values
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = 0.0;
     phi_R = Ufulltree.at(iCell_R, Isolution);
   }
   else if (!iCell_R.iOct.isIntermediate)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = Ufulltree.at(iCell_L, Isolution);
     phi_R = 0.0;
   }
@@ -2390,8 +2392,8 @@ void Multigrid<Theory_impl>::stencil_kernel_masked_uniform(const Array_t& Ufullt
       phi_R = Ufulltree.at(iCell_R, Isolution);
     }
     const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
   }
 }
 
-} //namespace dyablo 
+} //namespace dyablo
