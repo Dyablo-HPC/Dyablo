@@ -335,8 +335,10 @@ private:
     real_t cfastr = SQRT(fmax(gamma0*pr/rr,smallc*smallc));
 
     // Compute HLL wave speed
-    real_t SL = fmin(ul,ur) - fmax(cfastl,cfastr);
-    real_t SR = fmax(ul,ur) + fmax(cfastl,cfastr);
+    //real_t SL = fmin(ul,ur) - fmax(cfastl,cfastr);
+    //real_t SR = fmax(ul,ur) + fmax(cfastl,cfastr);
+    real_t SL = Kokkos::min(ul - cfastl, ur - cfastr);
+    real_t SR = Kokkos::max(ul + cfastl, ur + cfastr);
 
     // Compute lagrangian sound speed
     real_t rcl = rl*(ul-SL);
