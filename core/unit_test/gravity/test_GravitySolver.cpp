@@ -89,7 +89,7 @@ std::shared_ptr<AMRmesh> mesh_amrgrid_semiperiodic_sphere()
   std::cout << "// =========================================\n";
   std::cout << "// Testing GravitySolver...\n";
   std::cout << "// Grid : amr - blocks " << bx << " -  levels " << level_min << " -> " << level_max << " \n";
-  std::cout << "// Boundary conditions : (absorbing, absorbing, periodic) \n";
+  std::cout << "// Boundary conditions : (periodic, periodic, periodic) \n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -157,12 +157,6 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "bz=4\n"
     "[mesh]\n"
     "ndim=3\n"
-    "boundary_type_xmin=periodic\n"
-    "boundary_type_xmax=periodic\n"
-    "boundary_type_ymin=periodic\n"
-    "boundary_type_ymax=periodic\n"
-    "boundary_type_zmin=periodic\n"
-    "boundary_type_zmax=periodic\n"
     "[gravity]\n"
     "gravity_type=field\n"
     "G=1\n"
