@@ -55,45 +55,6 @@ template <Target target>
 constexpr bool has_intermediates_ghost()
 {return (target == Target::INTERMEDIATES_GHOST || target == Target::GHOSTS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
-enum class Cycle { V, F, W, COUNT }; // Add K later?
-enum class MgGrid { COARSE, AMR, COUNT };
-template<Cycle C>
-struct CyclePolicy;
-template<>
-struct CyclePolicy<Cycle::V>
-{
-  static constexpr std::array<Cycle, 1> next = { Cycle::V };
-};
-template<>
-struct CyclePolicy<Cycle::F>
-{
-  static constexpr std::array<Cycle, 2> next = { Cycle::F, Cycle::V };
-};
-template<>
-struct CyclePolicy<Cycle::W>
-{
-  static constexpr std::array<Cycle, 2> next = { Cycle::W, Cycle::W };
-};
-struct TargetSelector 
-{
-    static constexpr Target fine    = Target::LOCALS;
-    static constexpr Target coarser = Target::INTERMEDIATES_LOCAL;
-};
-template<MgGrid grid>
-struct KernelSelector;
-template<>
-struct KernelSelector<MgGrid::COARSE> 
-{
-    static constexpr KernelMode fine   = KernelMode::UNIFORM;
-    static constexpr KernelMode coarser = KernelMode::UNIFORM;
-};
-template<>
-struct KernelSelector<MgGrid::AMR> 
-
-{
-    static constexpr KernelMode fine   = KernelMode::AMR;
-    static constexpr KernelMode coarser = KernelMode::MASKED_UNIFORM;
-};
 enum VarIndex_MG
 {
   Irho, Igx, Igy, Igz, Iphi,
