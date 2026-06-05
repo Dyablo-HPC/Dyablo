@@ -72,12 +72,14 @@ using CellIndex = typename ForeachCell::CellIndex;
 using UniformIndices_t = Kokkos::Array<size_t, 3>;
 using UniformOffset_t = Kokkos::Array<int, 3>;
 using real_u_t = real_t; // Floating point type for the uniform grid.
+using UniformView_t = Kokkos::View<real_u_t****, Kokkos::LayoutLeft>;
 
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
 
 class UniformGrid {
 public:
   static constexpr int level_min = 2; // Minimum supported level
+  static constexpr uint8_t max_tmp_fields = 2; // Maximum number of fields which can be transfered at once to the Uniform grid
   UniformGrid() = default;
   UniformGrid(const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<bool, 3> periodic, const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax)
    : periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax)
@@ -88,13 +90,16 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.bz, "bx should be equal to bz" );
     this->level_max = level_coarse + Kokkos::log2( bx ) - 1;
     DYABLO_ASSERT_HOST_DEBUG( level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
-    std::vector<Kokkos::View<real_u_t****>> uniform_grids(this->level_max + 1); // TODO: Use one static dimension?
+    std::vector<UniformView_t> uniform_grids(this->level_max + 1); // TODO: Use one static dimension?
+    UniformView_t tmp("Temporary grid", 1 << level_max, 1 << level_max, 1 << level_max, max_tmp_fields);
+    
     for (level_t level = 0; level <= level_max; level++)
     {
       const uint32_t nCells_1d = 1 << level;
-      uniform_grids[level] = Kokkos::View<real_u_t****>( "cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
+      uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
     }
     this->uniform_grids = uniform_grids;
+    this->tmp = tmp;
   };
   ~UniformGrid() = default;
 
@@ -167,12 +172,19 @@ public:
     return this->periodic;
   }
 
-  Kokkos::View<real_u_t****> at_level(level_t level) const
+  UniformView_t at_level(level_t level) const
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     return this->uniform_grids[level];
   }
+  template<size_t N>
+  UniformView_t get_tmp_grid() const
+  {
+    static_assert(N <= max_tmp_fields, "No more than two fields can be stored in temporary grid");
+    return Kokkos::subview(this->tmp, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(0ul, N));
+  }
+
 
   template <typename Integer_t, size_t N>
   void fill_fields(const level_t level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<real_u_t, N>& values)
@@ -239,7 +251,7 @@ public:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void residual_kernel(Kokkos::View<real_u_t****> grid, const Kokkos::Array<size_t, 3>& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic) const
+  void residual_kernel(UniformView_t grid, const Kokkos::Array<size_t, 3>& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic) const
   {
     real_u_t mask(0.);
     const size_t i = indices[IX];
@@ -312,8 +324,8 @@ public:
 
   template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren>
   KOKKOS_INLINE_FUNCTION
-  void restriction_kernel(Kokkos::View<real_u_t****> grid_coarse, 
-    const Kokkos::View<real_u_t****> grid_fine, const size_t i, const size_t j, const size_t k) const
+  void restriction_kernel(UniformView_t grid_coarse, 
+    const UniformView_t grid_fine, const size_t i, const size_t j, const size_t k) const
   {
     if constexpr (mask_filter)
     {
@@ -365,7 +377,7 @@ public:
 
   template<bool mask_filter>
   KOKKOS_INLINE_FUNCTION
-  real_u_t prolongation_kernel(const Kokkos::View<real_u_t****> grid_parent, const UniformIndices_t& child_lc, const size_t ncells_1d, const Kokkos::Array<bool, 3>& periodic) const
+  real_u_t prolongation_kernel(const UniformView_t grid_parent, const UniformIndices_t& child_lc, const size_t ncells_1d, const Kokkos::Array<bool, 3>& periodic) const
   {
     const size_t k = child_lc[IZ] >> 1;
     const size_t j = child_lc[IY] >> 1;
@@ -420,8 +432,8 @@ public:
 
   template<bool mask_filter>
   KOKKOS_INLINE_FUNCTION
-  void prolongation_full_kernel(const Kokkos::View<real_u_t****> grid_coarse, 
-    Kokkos::View<real_u_t****> grid_fine, const size_t nbCells_1d_parent, 
+  void prolongation_full_kernel(const UniformView_t grid_coarse, 
+    UniformView_t grid_fine, const size_t nbCells_1d_parent, 
     const Kokkos::Array<bool, 3>& periodic,
     const size_t i, const size_t j, const size_t k) const
   {
@@ -481,7 +493,8 @@ public:
 
   level_t get_level_max() const { return this->level_max; };
 private:
-  std::vector<Kokkos::View<real_u_t****>> uniform_grids;
+  std::vector<UniformView_t> uniform_grids;
+  UniformView_t tmp;
   Kokkos::Array<bool,3> periodic;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_max; // Max cell level
@@ -511,7 +524,7 @@ private:
 
 
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_uniform(const Kokkos::View<real_u_t****> grid, const UniformIndices_t&  indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic) const
+  void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t&  indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic) const
   {
     const size_t ncells_1d = grid.extent(0);
     UniformIndices_t indices_L = indices;
@@ -544,7 +557,7 @@ private:
     }
   }
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_masked_uniform(const Kokkos::View<real_u_t****> grid, const UniformIndices_t& indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const bool is_periodic) const
+  void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const bool is_periodic) const
   {
     const size_t ncells_1d = grid.extent(0);
     UniformIndices_t indices_L = indices;
@@ -599,7 +612,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel(const Kokkos::View<real_u_t****> grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic, const real_u_t mask) const
+  void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic, const real_u_t mask) const
   {
 
     static_assert((kernel_mode == KernelMode::UNIFORM) | (kernel_mode == KernelMode::MASKED_UNIFORM), "Stencil kernel on uniform grid should be 'UNIFORM' or 'MASKED_UNIFORM'");
@@ -616,7 +629,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_u_t operator_kernel(const Kokkos::View<real_u_t****> grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
+  real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
   {
     real_u_t result(0.);
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
@@ -632,7 +645,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_u_t update_kernel(const Kokkos::View<real_u_t****> grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
+  real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
   {
     real_u_t neighbors(0.), stencil_diag_coeff(0.);
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
@@ -649,7 +662,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void relax_kernel(Kokkos::View<real_u_t****> grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic) const
+  void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic) const
   {
     constexpr real_u_t w_relax(1.25);
 
@@ -1464,7 +1477,7 @@ void Multigrid<Theory_impl>::Prolongation_correction(UserData& U_, const level_t
 template< bool mask_filter, typename Array_t, size_t N >
 KOKKOS_INLINE_FUNCTION
 void restrict_to_uniform_grid_kernel(
-  const Kokkos::View<real_u_t****> grid, Kokkos::View<real_u_t****> grid_tmp, const Array_t& U, 
+  const UniformView_t grid, UniformView_t grid_tmp, const Array_t& U, 
   const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size,
   const ForeachCell::CellMetaData& cells,
   const Kokkos::Array<int, N>& iFields_children)
@@ -1510,7 +1523,10 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   };
   auto grid = uniform_grids.at_level(level_grid_max);
   const size_t ncells_1d = grid.extent(0);
-  Kokkos::View<real_u_t****> grid_tmp("Temporary grid", ncells_1d, ncells_1d, ncells_1d, N);
+  auto grid_tmp = uniform_grids.get_tmp_grid<N>();
+  constexpr real_u_t zero(0.);
+  Kokkos::deep_copy(grid_tmp, zero);
+
 
   constexpr bool with_leaves_local = true;
   constexpr bool without_leaves_ghost = false;
@@ -1552,7 +1568,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
 
 template<bool mask_filter, typename Array_t>
 KOKKOS_INLINE_FUNCTION
-void prolongation_from_uniform_grid_kernel(const UniformGrid& uniform_grids, const Kokkos::View<real_u_t****> grid, 
+void prolongation_from_uniform_grid_kernel(const UniformGrid& uniform_grids, const UniformView_t grid, 
   Array_t& U, const CellIndex& iCell, const real_t ncells_1d,
   const Kokkos::Array<real_t, 3>& size, const ForeachCell::CellMetaData& cells,
   const Kokkos::Array<bool, 3>& periodic)
