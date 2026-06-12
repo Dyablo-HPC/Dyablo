@@ -1796,7 +1796,7 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
   ForeachCell::IterationSpace_fullArray_impl<with_leaves_local, with_leaves_ghost, without_intermediates_local, without_intermediates_ghost> iter_space_leaves(pdata->U.getShape());
-  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space_leaves, 
+  foreach_cell.foreach_cell("Mask computation", iter_space_leaves, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
     U.at(iCell, Imask)= -1.;
