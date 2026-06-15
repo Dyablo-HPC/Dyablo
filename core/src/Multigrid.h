@@ -701,23 +701,23 @@ public:
   using Data = typename Theory_impl::Data;
   Multigrid() = default;
   Multigrid(Theory_impl& theory) : m_theory(theory)
-  {pdata = theory.pdata;};
+  {this->pdata = theory.pdata;};
   ~Multigrid() = default;
   // Multigrid 
   void solve(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  template <KernelMode kernel_mode> void V_cycle_uniform(UserData& U_, UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff = 0);
-  void V_cycle_amr(UserData& U_, UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  template<Target target, bool mask_filter> void Prolongation_correction(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  template <KernelMode kernel_mode> void V_cycle_uniform(UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff = 0);
+  void V_cycle_amr(UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  template<Target target, bool mask_filter> void Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<VarIndex var_index> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   real_t truncation_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   bool check_parents();
   bool check_neighbors();
   template <Target target, bool mask_filter> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
   template <bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
-  template <KernelMode kernel_mode> void smoothing(UserData& U_, const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);                 
+  template <KernelMode kernel_mode> void smoothing(const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);                 
   template <KernelMode kernel_mode> void operator_stencil(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode> void residual(const level_t level, IterationSpace_levels& iterationspace_levels); 
-  template <KernelMode kernel_mode> void gauss_seidel(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  template <KernelMode kernel_mode> void gauss_seidel(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode, bool is_red> void gauss_seidel_color(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& size); 
   template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const LightOctree& lmesh, const real_t mask = 0.);
@@ -728,12 +728,13 @@ public:
   template <typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
 
 
-  void compute_mask(UserData& U_, UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  void compute_mask(UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   void compute_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels);
 
 private:
   Theory_impl& m_theory;
   std::shared_ptr<Data> pdata;
+  UserData::FieldAccessor_fulltree Usolution, Uresidual, Umask;
 };
 
 namespace multigrid_utils {
@@ -1247,6 +1248,26 @@ void exchange_ghosts_at_level(UserData& U_, const level_t level, const std::vect
   }
 };
 
+template <Target target, typename FieldAccessor >
+void exchange_ghosts_at_level(FieldAccessor& Uexchange, const level_t level, const GhostCommPair& ghost_comm, Subset_levels& subset_levels, const MpiComm& mpi_comm)
+{
+  const bool is_single_MPI_process = (mpi_comm.MPI_Comm_size() == 1);
+  if (is_single_MPI_process) return;
+
+  if constexpr (target == Target::LEAVES_LOCAL || target == Target::LOCALS) 
+  {
+    const auto ghostcomm = ghost_comm.leaves;
+    const auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
+    ghostcomm.exchange_ghosts_subset( Uexchange, subset_level );
+  }
+  if constexpr (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS) 
+  {
+    const auto ghostcomm = ghost_comm.intermediates;
+    const auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
+    ghostcomm.exchange_ghosts_subset( Uexchange, subset_level );
+  }
+};  
+
 /**
 * @brief Reduce ghost cell data across neighboring MPI ranks.
 *
@@ -1308,6 +1329,11 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
 {
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
+  // Pre-compute accessors for MPI ghost exchanges
+  this->Usolution = U_.getAccessor_fulltree({{"solution",0}});
+  this->Uresidual = U_.getAccessor_fulltree({{"res",0}});
+  this->Umask = U_.getAccessor_fulltree({{"mask",0}});
+
   ForeachCell& foreach_cell = pdata->foreach_cell;
   auto& amr_mesh = foreach_cell.get_amr_mesh();
   const LightOctree& lmesh = amr_mesh.getLightOctree();
@@ -1336,7 +1362,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const real_t threshold = epsilon * truncation;
   do
   {   
-    V_cycle_uniform<KernelMode::UNIFORM>(U_, uniform_grid, iterationspace_levels, ghost_comms, subset_levels);
+    V_cycle_uniform<KernelMode::UNIFORM>(uniform_grid, iterationspace_levels, ghost_comms, subset_levels);
     residual<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
     residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
@@ -1347,25 +1373,25 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   for (level_t ilevel = level_coarse+1; ilevel <= level_max; ilevel++) 
   {
     const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
-    compute_mask(U_, uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
+    compute_mask(uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
 
     multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
-    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"res"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
     compute_coarse_fine_transition(ilevel, iterationspace_levels); // TODO: Fuse some redundant calculations with the prolongation?
     multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
-    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, ilevel, ghost_comms, subset_levels, mpi_comm);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, ilevel, {"res"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, ilevel - 1, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, ilevel - 1, ghost_comms, subset_levels, mpi_comm);
     operator_stencil<KernelMode::MASKED_UNIFORM>(ilevel - 1, iterationspace_levels);
     const real_t truncation = truncation_norm(ilevel - 1, iterationspace_levels);
     const real_t threshold = epsilon * truncation;
     
     do
     { 
-      V_cycle_amr(U_, uniform_grid, ilevel, coarsest_amr_level, iterationspace_levels, ghost_comms, subset_levels);
+      V_cycle_amr(uniform_grid, ilevel, coarsest_amr_level, iterationspace_levels, ghost_comms, subset_levels);
       residual<KernelMode::AMR>(ilevel, iterationspace_levels);
       residual_value = L2_norm<Iresidual>(ilevel, iterationspace_levels);
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
@@ -1378,7 +1404,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
 
 template<class Theory_impl> 
 template<KernelMode kernel_mode>
-void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff)
+void Multigrid<Theory_impl>::V_cycle_uniform(UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff)
 {
   static_assert((kernel_mode == KernelMode::UNIFORM) | (kernel_mode == KernelMode::MASKED_UNIFORM), "KernelMode in V_cycle_uniform should be 'UNIFORM' or 'MASKED_UNIFORM'");
 
@@ -1388,21 +1414,21 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UserData& U_, UniformGrid& uniform_
   constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
   constexpr Target target = (KernelMode::UNIFORM == kernel_mode) ? Target::LOCALS : Target::INTERMEDIATES_LOCAL;
 
-  smoothing<kernel_mode>(U_, pdata->Npre, level_coarse, iterationspace_levels, ghost_comms, subset_levels);
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+  smoothing<kernel_mode>(pdata->Npre, level_coarse, iterationspace_levels, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level_coarse, ghost_comms, subset_levels, mpi_comm);
   residual<kernel_mode>(level_coarse, iterationspace_levels);
   
   restrict_to_uniform_grid<mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
   uniform_grid.V_cycle<kernel_mode>(pdata->Npre, pdata->Npost, level_diff);
   prolongation_from_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels);
 
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels, mpi_comm);
-  smoothing<kernel_mode>(U_, pdata->Npost, level_coarse, iterationspace_levels, ghost_comms, subset_levels);
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level_coarse, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level_coarse, ghost_comms, subset_levels, mpi_comm);
+  smoothing<kernel_mode>(pdata->Npost, level_coarse, iterationspace_levels, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level_coarse, ghost_comms, subset_levels, mpi_comm);
 }
 
 template<class Theory_impl> 
-void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, UniformGrid& uniform_grid, const level_t level_max, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const level_t level_max, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
@@ -1412,65 +1438,65 @@ void Multigrid<Theory_impl>::V_cycle_amr(UserData& U_, UniformGrid& uniform_grid
   constexpr bool without_mask_filter = false;
 
   // Fine Pre-smoothing + restriction of residual
-  smoothing<KernelMode::AMR>(U_, pdata->Npre, level_max, iterationspace_levels, ghost_comms, subset_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_max, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+  smoothing<KernelMode::AMR>(pdata->Npre, level_max, iterationspace_levels, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, level_max, ghost_comms, subset_levels, mpi_comm);
   residual<KernelMode::AMR>(level_max, iterationspace_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_max, {"res"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, level_max, ghost_comms, subset_levels, mpi_comm);
   multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, with_mask_filter>(foreach_cell, pdata->Ufulltree, level_max - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
   m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_max - 1, iterationspace_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level_max - 1, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level_max - 1, ghost_comms, subset_levels, mpi_comm);
 
   // Fine to coarse sweep
   for (level_t level = level_max - 1; level > level_min; level--)
   {
-    smoothing<KernelMode::MASKED_UNIFORM>(U_, pdata->Npre, level, iterationspace_levels, ghost_comms, subset_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npre, level, iterationspace_levels, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
     residual<KernelMode::MASKED_UNIFORM>(level, iterationspace_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"res"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, with_mask_filter>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
     m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level - 1, iterationspace_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level - 1, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level - 1, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Coarse solve
   if (level_coarse > coarsest_level)
   {
     const level_t level_diff = level_coarse - coarsest_level;
-    V_cycle_uniform<KernelMode::MASKED_UNIFORM>(U_, uniform_grid, iterationspace_levels, ghost_comms, subset_levels, level_diff);
+    V_cycle_uniform<KernelMode::MASKED_UNIFORM>(uniform_grid, iterationspace_levels, ghost_comms, subset_levels, level_diff);
   }
   else
   {
-    smoothing<KernelMode::MASKED_UNIFORM>(U_, pdata->Npre, coarsest_level, iterationspace_levels, ghost_comms, subset_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, coarsest_level, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npre, coarsest_level, iterationspace_levels, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, coarsest_level, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Coarse to fine sweep
   for (level_t level = level_min + 1; level < level_max; level++)
   {
-    Prolongation_correction<Target::INTERMEDIATES_LOCAL, with_mask_filter>(U_, level, iterationspace_levels, ghost_comms, subset_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"solution"}, ghost_comms, subset_levels, mpi_comm);
-    smoothing<KernelMode::MASKED_UNIFORM>(U_, pdata->Npost, level, iterationspace_levels, ghost_comms, subset_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+    Prolongation_correction<Target::INTERMEDIATES_LOCAL, with_mask_filter>(level, iterationspace_levels, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
+    smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npost, level, iterationspace_levels, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Fine correction + Post smoothing
-  Prolongation_correction<Target::LOCALS, without_mask_filter>(U_, level_max, iterationspace_levels, ghost_comms, subset_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_max, {"solution"}, ghost_comms, subset_levels, mpi_comm);
-  smoothing<KernelMode::AMR>(U_, pdata->Npost, level_max, iterationspace_levels, ghost_comms, subset_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(U_, level_max, {"solution"}, ghost_comms, subset_levels, mpi_comm);
+  Prolongation_correction<Target::LOCALS, without_mask_filter>(level_max, iterationspace_levels, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, level_max, ghost_comms, subset_levels, mpi_comm);
+  smoothing<KernelMode::AMR>(pdata->Npost, level_max, iterationspace_levels, ghost_comms, subset_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, level_max, ghost_comms, subset_levels, mpi_comm);
 }
 
 
 template<class Theory_impl> 
 template<Target target, bool mask_filter> 
-void Multigrid<Theory_impl>::Prolongation_correction(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   
   multigrid_utils::injection_correction_from_children<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"res"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
   multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
@@ -1774,13 +1800,12 @@ bool Multigrid<Theory_impl>::check_neighbors()
  * across the grid hierarchy to propagate mask values upward through the grid levels.
  * Finally, it manages ghost cell communication to synchronize mask values across MPI ranks.
  * 
- * @param U_               The user data object containing solution fields.
  * @param level_min        The minimum grid level on which to compute the mask.
  * @param level_max        The maximum grid level on which to compute the mask.
  * @param ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
 template<class Theory_impl>
-void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   auto U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
@@ -1811,7 +1836,7 @@ void Multigrid<Theory_impl>::compute_mask(UserData& U_, UniformGrid& uniform_gri
   {
     // No need to communicate level_max-1 because we already filled the ghosts with 1 and -1 for intermediates and leaves
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, U, level, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<int>(Imask));
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"mask"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Umask, level, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Compute mask on uniform grids
@@ -2045,14 +2070,13 @@ real_t Multigrid<Theory_impl>::operator_kernel(const Array1_t& U, const Array2_t
   * Applies a number of Gauss–Seidel relaxation steps on the solution
   *
   * @tparam kernel_mode Kernel mode defining smoothing behavior.
-  * @param[in,out] U_ User data field.
   * @param[in] nIterations Number of smoothing iterations.
   * @param[in] level Multigrid level
   * @param[in] ghost_comm_minimal Minimal ghost communicator for data exchange.
   */
 template<class Theory_impl>
 template <KernelMode kernel_mode>
-void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels) 
+void Multigrid<Theory_impl>::smoothing(const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels) 
 {
   if constexpr (kernel_mode >= KernelMode::COUNT)
     static_assert(kernel_mode < KernelMode::COUNT, "Kernel mode support");  
@@ -2061,8 +2085,8 @@ void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations,
   constexpr Target target = (KernelMode::MASKED_UNIFORM == kernel_mode) ? Target::INTERMEDIATES_LOCAL : Target::LOCALS;
   for (uint32_t i(0u); i < nIterations; i++) 
   {
-    gauss_seidel<kernel_mode>(U_, level, iterationspace_levels, ghost_comm, subset_levels);
-    if (i < nIterations - 1u) multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm, subset_levels, mpi_comm);
+    gauss_seidel<kernel_mode>(level, iterationspace_levels, ghost_comm, subset_levels);
+    if (i < nIterations - 1u) multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level, ghost_comm, subset_levels, mpi_comm);
   }
 }
 /**
@@ -2071,13 +2095,12 @@ void Multigrid<Theory_impl>::smoothing(UserData& U_, const uint32_t nIterations,
   * Performs one complete Gauss–Seidel sweep, alternating between red and black cells.
   *
   * @tparam kernel_mode Kernel mode controlling the relaxation scheme.
-  * @param[in,out] U_ User data field
   * @param[in] level Multigrid level.
   * @param[in] ghost_comm_minimal Ghost communicator for MPI data exchange.
   */
 template<class Theory_impl>
 template< KernelMode kernel_mode > 
-void Multigrid<Theory_impl>::gauss_seidel(UserData& U_, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::gauss_seidel(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels)
 {
 
   const MpiComm& mpi_comm = pdata->foreach_cell.get_amr_mesh().getMpiComm();
@@ -2085,7 +2108,7 @@ void Multigrid<Theory_impl>::gauss_seidel(UserData& U_, const level_t level, Ite
   constexpr bool is_red = true;
   constexpr bool is_black = false;
   gauss_seidel_color<kernel_mode, is_red>(level, iterationspace_levels);
-  multigrid_utils::exchange_ghosts_at_level<target>(U_, level, {"solution"}, ghost_comm, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level, ghost_comm, subset_levels, mpi_comm);
   gauss_seidel_color<kernel_mode, is_black>(level, iterationspace_levels); 
 }
 

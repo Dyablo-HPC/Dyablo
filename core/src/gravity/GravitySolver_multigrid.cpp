@@ -443,13 +443,14 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   const real_t four_Pi_G = Units::physical_to_supercomoving<decltype(Units::NEWTON_G())>(pdata->four_Pi_G_physical, aexp);
 
   // Compute rho on intermediate levels
+  auto Urho = U_.getAccessor_fulltree({{"rho", 0}});
   // Apply restriction up to coarse level
-  multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(U_, level_max, {"rho"}, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::exchange_ghosts_at_level<Target::LEAVES_LOCAL>(Urho, level_max, ghost_comms, subset_levels, mpi_comm);
   constexpr bool without_mask_filter = false;
   for (level_t level = level_max - 1; level >= level_coarse; level--)
   {
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Irho), kokkos_array<int>(Irho));
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(U_, level, {"rho"}, ghost_comms, subset_levels, mpi_comm);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(Urho, level, ghost_comms, subset_levels, mpi_comm);
   }
   // Compute RHS
   constexpr bool with_leaves_local = true;
