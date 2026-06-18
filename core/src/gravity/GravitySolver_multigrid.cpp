@@ -702,6 +702,9 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     U_.delete_field(name);
     
   U_.clear_intermediates();
+  pdata->U = UserData::FieldAccessor();
+  pdata->Ufulltree = UserData::FieldAccessor_fulltree();
+
 
   if (mpi_rank == 0) printf("Out of multigrid\n");
 
