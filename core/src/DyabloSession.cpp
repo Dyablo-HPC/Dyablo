@@ -1,4 +1,5 @@
 #include "DyabloSession.hpp"
+#include "dyablo_version.h"
 
 #include <iostream>
 #include "utils/misc/Dyablo_assert.h"
@@ -51,6 +52,8 @@ DyabloSession::DyabloSession(int& argc, char *argv[])
 
   if( rank == 0 )
   {
+    print_version_info();
+
     std::cout << "##########################\n";
     std::cout << "KOKKOS CONFIG             \n";
     std::cout << "##########################\n";
