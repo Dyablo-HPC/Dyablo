@@ -1529,7 +1529,7 @@ void restrict_to_uniform_grid_kernel(
 }
 
 
-template<class Theory_impl> 
+/* template<class Theory_impl> 
 template< bool mask_filter, size_t N >
 void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   UniformGrid& uniform_grids, 
@@ -1589,6 +1589,116 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   {
     for (size_t n(0); n < N; n++)
       grid(i, j, k, iFields_parents[n]) = grid_tmp(i, j, k, n);
+  });
+} */
+
+template<class Theory_impl> 
+template< bool mask_filter, size_t N >
+void Multigrid<Theory_impl>::restrict_to_uniform_grid(
+  UniformGrid& uniform_grids, 
+  IterationSpace_levels& iterationspace_levels,
+  const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
+{ // TODO: Add Target?
+  const auto& U = pdata->Ufulltree;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
+  const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
+  const level_t level_grid_max = uniform_grids.get_level_max();
+  auto grid = uniform_grids.at_level(level_grid_max);
+  const size_t ncells_1d = grid.extent(0);
+
+  constexpr bool with_leaves_local = true;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_intermediates_ghost = false;
+
+  // TODO: Iterate over parents? If so, take care of not counting ghosts
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
+  // Count number of cells to send
+  // TODO: Better selection for masked data. SHould already be ni the iterationspace
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  auto mpi_size = mpi_comm.MPI_Comm_size();
+  auto mpi_rank = mpi_comm.MPI_Comm_rank();
+  const uint32_t b = iter_space_level.bx() / 2;
+  const uint32_t nbCellsPerBlock = b*b*b;
+  const int size_to_send = iter_space_level.iOct_count() * nbCellsPerBlock;
+  std::vector<int> cells_sizes( mpi_size ), cells_sizes_begin( mpi_size );
+  mpi_comm.MPI_Allgather(&size_to_send, cells_sizes.data(), 1);
+  const uint32_t recv_sizes = std::accumulate(cells_sizes.begin(), cells_sizes.end(), 0);
+  std::exclusive_scan(cells_sizes.begin(), cells_sizes.end(), cells_sizes_begin.begin(), 0);
+  const uint32_t index_offset = cells_sizes_begin[mpi_rank];
+
+  Kokkos::View<uint32_t*> tmp_indices("recv_indices", recv_sizes);
+  Kokkos::View<real_u_t**> tmp_cells("recv_cells", recv_sizes, N);
+  // auto tmp_cells = uniform_grids.get_tmp_grid<N>(); // TODO: Improve that
+
+  //printf("Offset %d\n", index_offset);
+  Kokkos::parallel_for("Restriction", size_to_send, 
+    KOKKOS_LAMBDA( const uint32_t index)
+  {
+    constexpr real_u_t inv_eight = 0.125; 
+    const ForeachCell::SearchMode_local search_local(ForeachCell::SearchMode_local::ASSERT);
+
+    uint32_t iOct = index/nbCellsPerBlock;
+    uint32_t idx = index%nbCellsPerBlock;
+    uint32_t k = idx/(b*b);
+    uint32_t j = (idx - k*b*b)/b;
+    uint32_t i = idx - j*b - k*b*b;
+    CellIndex iCell = iter_space_level.getCellIndex(iOct, 2*i, 2*j, 2*k);
+
+    Kokkos::Array<real_u_t,N> tmp;
+    for (size_t n(0); n < N; n++)
+      tmp[n] = 0;
+
+    for (int16_t dz = 0; dz < 2; dz++)
+    for (int16_t dy = 0; dy < 2; dy++)
+    for (int16_t dx = 0; dx < 2; dx++)
+    {
+      CellIndex iCell_n = iCell.getNeighbor({dx,dy,dz}, search_local);
+      for (size_t n(0); n < N; n++)
+        tmp[n] += U.at(iCell_n, iFields_children[n]);
+    }
+    for (size_t n(0); n < N; n++)
+      tmp_cells(index_offset + index, n) = tmp[n]*inv_eight;
+
+    auto lc = lmesh.get_logical_coords(iCell.iOct);
+    tmp_indices(index_offset + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
+  });
+
+  // First_mpi_level reduction, common to all tasks
+  const bool has_MPI = mpi_size > 1;
+
+  if (has_MPI)
+  {
+    #ifdef MPI_IS_CUDA_AWARE 
+      Kokkos::fence();
+      mpi_comm.MPI_Allgatherv_inplace(tmp_indices.data(), size_to_send);
+      mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data(), N*size_to_send);
+      Kokkos::fence();
+    #else
+      auto tmp_indices_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_indices);
+      mpi_comm.MPI_Allgatherv_inplace(tmp_indices_host.data(), size_to_send);
+      Kokkos::deep_copy(tmp_indices, tmp_indices_host);
+      auto tmp_cells_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_cells);
+      mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data(), N*size_to_send);
+      Kokkos::deep_copy(tmp_cells, tmp_cells_host);
+    #endif
+  }
+
+  Kokkos::parallel_for("Copy back to grid", recv_sizes,
+    KOKKOS_LAMBDA (const size_t index)
+  {
+    const size_t idx = tmp_indices(index);
+    const size_t k = idx / (ncells_1d*ncells_1d);
+    const size_t j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
+    const size_t i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
+    for (size_t n(0); n < N; n++)
+    {
+      grid(i, j, k, iFields_parents[n]) = tmp_cells(index, n);
+      //printf("Copy ijk %d %d %d iFIeld %d, index %d value %e\n", i,j,k, iFields_parents[n], index, grid(i, j, k, iFields_parents[n]));
+    }
+
   });
 }
 
