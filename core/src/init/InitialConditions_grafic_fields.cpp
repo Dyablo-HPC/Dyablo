@@ -190,19 +190,20 @@ public:
     };
 
     // Sequentially read density and velocities from grafic file
-    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz"});
+    U.new_fields({"rho","e_tot","rho_vx","rho_vy","rho_vz","rho_S"});
     fill_field( "ic_deltab", "rho" );
     fill_field( "ic_velbx", "rho_vx" );
     fill_field( "ic_velby", "rho_vy" );
     fill_field( "ic_velbz", "rho_vz" );
 
-    enum VarIndex_hydro {ID, IE, IU, IV, IW};
+    enum VarIndex_hydro {ID, IE, IU, IV, IW, IS};
     UserData::FieldAccessor Uinout = U.getAccessor({
         {"rho", ID},
         {"e_tot", IE},
         {"rho_vx", IU},
         {"rho_vy", IV},
-        {"rho_vz", IW}
+        {"rho_vz", IW},
+        {"rho_S",  IS}
     });
 
     // Parameters
@@ -250,6 +251,7 @@ public:
       Uinout.at( iCell, IU ) = rho_u;
       Uinout.at( iCell, IV ) = rho_v;
       Uinout.at( iCell, IW ) = rho_w;
+      Uinout.at( iCell, IS ) = p / Kokkos::pow(rho, gamma0-1.0);
     });
 
   }

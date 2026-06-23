@@ -685,6 +685,7 @@ public:
     {
       fields_to_exchange.push_back("rho");
       fields_to_exchange.push_back("e_tot");
+      fields_to_exchange.push_back("rho_S");
       fields_to_exchange.push_back("rho_vx");
       fields_to_exchange.push_back("rho_vy");
       fields_to_exchange.push_back("rho_vz");
@@ -748,7 +749,7 @@ public:
     // Update hydro
     if( godunov_updater )
     {
-      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});    
+      U.new_fields({"rho_next", "e_tot_next", "rho_S_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});   
       // TODO automatic new fields according to kernel
       if( this->has_mhd ) {
         U.new_fields({"Bx_next", "By_next", "Bz_next"});
@@ -777,6 +778,7 @@ public:
 
       U.move_field( "rho", "rho_next" ); 
       U.move_field( "e_tot", "e_tot_next" ); 
+      U.move_field( "rho_S", "rho_S_next" ); 
       U.move_field( "rho_vx", "rho_vx_next" ); 
       U.move_field( "rho_vy", "rho_vy_next" ); 
       U.move_field( "rho_vz", "rho_vz_next" );
