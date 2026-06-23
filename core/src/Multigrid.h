@@ -90,8 +90,10 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.bz, "bx should be equal to bz" );
     this->level_max = level_coarse + Kokkos::log2( bx ) - 1;
     DYABLO_ASSERT_HOST_DEBUG( level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
-    std::vector<UniformView_t> uniform_grids(this->level_max + 1); // TODO: Use one static dimension?
-    UniformView_t tmp("Temporary grid", 1 << level_max, 1 << level_max, 1 << level_max, max_tmp_fields);
+    std::vector<UniformView_t> uniform_grids(this->level_max + 1);
+    const uint32_t ncells_tot = 1 << (3*level_max); // TODO: Do better? Like only allocate max number of cells at a given level
+    Kokkos::View<uint32_t*> tmp_indices("recv_indices", ncells_tot);
+    Kokkos::View<real_u_t*> tmp_cells("recv_cells", ncells_tot*max_tmp_fields);
     
     for (level_t level = 0; level <= level_max; level++)
     {
@@ -99,7 +101,8 @@ public:
       uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
     }
     this->uniform_grids = uniform_grids;
-    this->tmp = tmp;
+    this->tmp_indices = tmp_indices;
+    this->tmp_cells = tmp_cells;
   };
   ~UniformGrid() = default;
 
@@ -178,11 +181,19 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     return this->uniform_grids[level];
   }
-  template<size_t N>
-  UniformView_t get_tmp_grid() const
+
+  Kokkos::View<uint32_t*> get_tmp_indices(const uint32_t ncells_recv) const
+  {
+    DYABLO_ASSERT_KOKKOS_DEBUG(ncells_recv <= this->tmp_indices.size(), "Cannot require more than grid size");
+    return Kokkos::subview(this->tmp_indices, std::make_pair(0u, ncells_recv));
+  }
+  
+  template<uint32_t N>
+  Kokkos::View<real_u_t*> get_tmp_cells(const uint32_t ncells_recv) const
   {
     static_assert(N <= max_tmp_fields, "No more than two fields can be stored in temporary grid");
-    return Kokkos::subview(this->tmp, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(0ul, N));
+    DYABLO_ASSERT_KOKKOS_DEBUG(ncells_recv <= this->tmp_indices.size(), "Cannot require more than grid size");
+    return Kokkos::subview(this->tmp_cells, std::make_pair(0u, ncells_recv*N));
   }
 
 
@@ -494,7 +505,8 @@ public:
   level_t get_level_max() const { return this->level_max; };
 private:
   std::vector<UniformView_t> uniform_grids;
-  UniformView_t tmp;
+  Kokkos::View<uint32_t*> tmp_indices;
+  Kokkos::View<real_u_t*> tmp_cells;
   Kokkos::Array<bool,3> periodic;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_max; // Max cell level
@@ -1629,11 +1641,9 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   std::exclusive_scan(cells_sizes.begin(), cells_sizes.end(), cells_sizes_begin.begin(), 0);
   const uint32_t index_offset = cells_sizes_begin[mpi_rank];
 
-  Kokkos::View<uint32_t*> tmp_indices("recv_indices", recv_sizes);
-  Kokkos::View<real_u_t**> tmp_cells("recv_cells", recv_sizes, N);
-  // auto tmp_cells = uniform_grids.get_tmp_grid<N>(); // TODO: Improve that
+  auto tmp_cells = uniform_grids.get_tmp_cells<N>(recv_sizes);
+  auto tmp_indices = uniform_grids.get_tmp_indices(recv_sizes);
 
-  //printf("Offset %d\n", index_offset);
   Kokkos::parallel_for("Restriction", size_to_send, 
     KOKKOS_LAMBDA( const uint32_t index)
   {
@@ -1660,7 +1670,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
         tmp[n] += U.at(iCell_n, iFields_children[n]);
     }
     for (size_t n(0); n < N; n++)
-      tmp_cells(index_offset + index, n) = tmp[n]*inv_eight;
+      tmp_cells(index_offset + index + recv_sizes*n) = tmp[n]*inv_eight;
 
     auto lc = lmesh.get_logical_coords(iCell.iOct);
     tmp_indices(index_offset + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
@@ -1694,10 +1704,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     const size_t j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
     const size_t i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
     for (size_t n(0); n < N; n++)
-    {
-      grid(i, j, k, iFields_parents[n]) = tmp_cells(index, n);
-      //printf("Copy ijk %d %d %d iFIeld %d, index %d value %e\n", i,j,k, iFields_parents[n], index, grid(i, j, k, iFields_parents[n]));
-    }
+      grid(i, j, k, iFields_parents[n]) = tmp_cells(index + recv_sizes*n);
 
   });
 }
