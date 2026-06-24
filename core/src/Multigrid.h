@@ -886,7 +886,7 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
 
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
-  foreach_cell.foreach_cell("Fill leaves", iter_space_level,
+  foreach_cell.foreach_cell("Fill fields", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
     for (size_t i(0ul); i < N; i++)
@@ -1339,10 +1339,6 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
 {
   DYABLO_ASSERT_KOKKOS_DEBUG( check_parents(), "Parent check failed" );
   DYABLO_ASSERT_KOKKOS_DEBUG( check_neighbors(), "Neighbors check failed" );
-  // Pre-compute accessors for MPI ghost exchanges
-  this->Usolution = U_.getAccessor_fulltree({{"solution",0}});
-  this->Uresidual = U_.getAccessor_fulltree({{"res",0}});
-  this->Umask = U_.getAccessor_fulltree({{"mask",0}});
 
   ForeachCell& foreach_cell = pdata->foreach_cell;
   auto& amr_mesh = foreach_cell.get_amr_mesh();
@@ -1352,16 +1348,21 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_max = amr_mesh.get_level_max();
   const real_t epsilon = pdata->MG_eps;
-  if (mpi_rank == 0) printf("Coarse Multigrid\n");
-  real_t residual_value = std::numeric_limits<real_t>::max();
-  residual<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
-  residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
-  if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
+  // Pre-compute accessors for MPI ghost exchanges
+  this->Usolution = U_.getAccessor_fulltree({{"solution",Isolution}});
+  this->Uresidual = U_.getAccessor_fulltree({{"res",Iresidual}});
+  this->Umask = U_.getAccessor_fulltree({{"mask",Imask}});
   // Create uniform grid
   const bool periodic_x = amr_mesh.getPeriodic(IX);
   const bool periodic_y = amr_mesh.getPeriodic(IY);
   const bool periodic_z = amr_mesh.getPeriodic(IZ);
   UniformGrid uniform_grid(level_coarse, pdata->U.getShape(), {periodic_x, periodic_y, periodic_z}, pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax);
+
+  if (mpi_rank == 0) printf("Coarse Multigrid\n");
+  real_t residual_value = std::numeric_limits<real_t>::max();
+  residual<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
+  residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
+  if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
   constexpr bool without_mask_filter = false; 
   
   // Truncation error
@@ -1873,7 +1874,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
   ForeachCell::IterationSpace_fullArray_impl<with_leaves_local, with_leaves_ghost, without_intermediates_local, without_intermediates_ghost> iter_space_leaves(pdata->U.getShape());
-  foreach_cell.foreach_cell("Mask computation", iter_space_leaves, 
+  foreach_cell.foreach_cell("Mask negative fill", iter_space_leaves, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
     U.at(iCell, Imask)= -1.;
