@@ -17,6 +17,7 @@ struct HyperbolicPolicy_ConsGLMMHDState {
   {
     Irho,
     Ie_tot,
+    Irho_S,
     Irho_vx,
     Irho_vy,
     Irho_vz,
@@ -30,18 +31,20 @@ struct HyperbolicPolicy_ConsGLMMHDState {
   {
     return  { {"rho",     VarIndex::Irho}, 
               {"e_tot",   VarIndex::Ie_tot},
+              {"rho_S",   VarIndex::Irho_S},
               {"rho_vx",  VarIndex::Irho_vx},
               {"rho_vy",  VarIndex::Irho_vy},
               {"rho_vz",  VarIndex::Irho_vz},
-              {"Bx",  VarIndex::IBx},
-              {"By",  VarIndex::IBy},
-              {"Bz",  VarIndex::IBz},
-              {"psi",  VarIndex::Ipsi},
+              {"Bx",      VarIndex::IBx},
+              {"By",      VarIndex::IBy},
+              {"Bz",      VarIndex::IBz},
+              {"psi",     VarIndex::Ipsi},
             };
   }
 
   real_t rho = 0;
   real_t e_tot = 0;
+  real_t rho_S = 0;
   real_t rho_u = 0;
   real_t rho_v = 0;
   real_t rho_w = 0;
@@ -51,16 +54,17 @@ struct HyperbolicPolicy_ConsGLMMHDState {
   real_t psi = 0;
 };
 
-DECLARE_STATE_TYPE( HyperbolicPolicy_ConsGLMMHDState, 9 );
+DECLARE_STATE_TYPE( HyperbolicPolicy_ConsGLMMHDState, 10 );
 DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 0, rho );
 DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 1, e_tot );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 2, rho_u );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 3, rho_v );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 4, rho_w );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 5, Bx );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 6, By );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 7, Bz );
-DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 8, psi );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 2, rho_S );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 3, rho_u );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 4, rho_v );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 5, rho_w );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 6, Bx );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 7, By );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 8, Bz );
+DECLARE_STATE_GET( HyperbolicPolicy_ConsGLMMHDState, 9, psi );
 
 /**
  * @brief Structure holding primitive MHD variables
@@ -143,6 +147,8 @@ struct HyperbolicPolicy_GLMMHD_Params
       .smallp = configMap.getValue<real_t>("hydro", "smallp", 1e-10),
       .smalle = configMap.getValue<real_t>("hydro", "smalle", 1e-5),
       .c_h = c_h,
+      .use_dual_energy = configMap.getValue<bool>("hydro", "use_dual_energy", false),
+      .dual_energy_threshold = configMap.getValue<real_t>("hydro", "dual_energy_threshold", 0.1) 
     };
   }
 
@@ -152,6 +158,8 @@ struct HyperbolicPolicy_GLMMHD_Params
   real_t smallp;
   real_t smalle;
   real_t c_h;
+  bool use_dual_energy;
+  real_t dual_energy_threshold;
 };
 
 class HyperbolicPolicy_State_GLMMHD
@@ -159,6 +167,9 @@ class HyperbolicPolicy_State_GLMMHD
 private:
   int ndim;
   real_t gamma0;
+
+  bool use_dual_energy;
+  real_t dual_energy_threshold;
 
   using CellIndex = ForeachCell::CellIndex;
   using FieldAccessor = UserData::FieldAccessor;
@@ -169,7 +180,9 @@ public:
   KOKKOS_INLINE_FUNCTION
   HyperbolicPolicy_State_GLMMHD( const HyperbolicPolicy_GLMMHD_Params& params )
   : ndim(params.ndim),
-    gamma0(params.gamma0)
+    gamma0(params.gamma0),
+    use_dual_energy(params.use_dual_energy),
+    dual_energy_threshold(params.dual_energy_threshold)
   {}
 
   using ConsVarIndex = HyperbolicPolicy_ConsGLMMHDState::VarIndex;
@@ -179,6 +192,7 @@ public:
     std::vector<FieldAccessor::FieldInfo> Uin_fieldinfo { 
       {"rho",     ConsVarIndex::Irho}, 
       {"e_tot",   ConsVarIndex::Ie_tot},
+      {"rho_S",   ConsVarIndex::Irho_S},
       {"rho_vx",  ConsVarIndex::Irho_vx},
       {"rho_vy",  ConsVarIndex::Irho_vy},
       {"rho_vz",  ConsVarIndex::Irho_vz},
@@ -196,6 +210,7 @@ public:
     std::vector<FieldAccessor::FieldInfo> Uout_fieldinfo { 
       {"rho_next",     ConsVarIndex::Irho}, 
       {"e_tot_next",   ConsVarIndex::Ie_tot},
+      {"rho_S_next",   ConsVarIndex::Irho_S},
       {"rho_vx_next",  ConsVarIndex::Irho_vx},
       {"rho_vy_next",  ConsVarIndex::Irho_vy},
       {"rho_vz_next",  ConsVarIndex::Irho_vz},
@@ -216,13 +231,21 @@ public:
     ConsState u{};
     if( ndim == 3 )
     {
-      dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi) 
-        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi );
+      if ( use_dual_energy )
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi) 
+          = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi );
+      else
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi) 
+          = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi );
     }
     else
     {
-      dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi) 
-        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi );
+      if ( use_dual_energy )
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi) 
+          = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi );
+      else
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi) 
+          = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi );     
     }
 
     return u;
@@ -236,13 +259,21 @@ public:
 
     if( ndim == 3 )
     {
-      U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi )
-        = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi);
+      if ( use_dual_energy )
+        U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi )
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi);
+      else
+        U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi )
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w, u.Bx, u.By, u.Bz, u.psi);
     }
     else
     {
-      U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi )
-        = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi);
+      if ( use_dual_energy )
+        U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi )
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi);
+      else
+        U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi )
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.Bx, u.By, u.Bz, u.psi);
     }
   }
 
@@ -258,6 +289,8 @@ public:
         = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz, V::IBx, V::IBy, V::IBz, V::Ipsi );
       Kokkos::atomic_add( &rho, u.rho );
       Kokkos::atomic_add( &e_tot, u.e_tot );
+      if (use_dual_energy)
+        Kokkos::atomic_add(&U.at(iCell, ConsState::VarIndex::Irho_S), u.rho_S);
       Kokkos::atomic_add( &rho_u, u.rho_u );
       Kokkos::atomic_add( &rho_v, u.rho_v );
       Kokkos::atomic_add( &rho_w, u.rho_w );
@@ -272,6 +305,8 @@ public:
         = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::IBx, V::IBy, V::IBz, V::Ipsi );
       Kokkos::atomic_add( &rho, u.rho );
       Kokkos::atomic_add( &e_tot, u.e_tot );
+      if (use_dual_energy)
+        Kokkos::atomic_add(&U.at(iCell, ConsState::VarIndex::Irho_S), u.rho_S);
       Kokkos::atomic_add( &rho_u, u.rho_u );
       Kokkos::atomic_add( &rho_v, u.rho_v );
       Kokkos::atomic_add( &Bx, u.Bx );
@@ -326,7 +361,11 @@ public:
 
     const real_t Ek = 0.5 * (U.rho_u*U.rho_u+U.rho_v*U.rho_v+U.rho_w*U.rho_w)/U.rho;
     const real_t hB2 = 0.5 * (U.Bx*U.Bx+U.By*U.By+U.Bz*U.Bz);
-    const real_t p = (U.e_tot - Ek - hB2) * (gamma0-1.0);
+    real_t p;
+    if (use_dual_energy and Kokkos::fabs(Ek + hB2 - U.e_tot) / U.e_tot < dual_energy_threshold)
+      p = U.rho_S * Kokkos::pow(U.rho, gamma0-1.0);
+    else
+      p = (U.e_tot - Ek - hB2) * (gamma0-1.0);
     return {U.rho, 
             p, 
             U.rho_u/U.rho, 
@@ -348,6 +387,7 @@ public:
     const real_t E  = Ek + hB2 + Q.p / (gamma0-1.0);
     return {Q.rho, 
             E, 
+            (use_dual_energy ? Q.p * Kokkos::pow(Q.rho, 1.0-gamma0) : 0.0),
             Q.rho*Q.u, 
             Q.rho*Q.v, 
             (ndim ==3 ? Q.rho*Q.w : 0.0),
@@ -367,6 +407,7 @@ private:
     real_t smallp;
     real_t smalle;
     real_t c_h;
+    bool use_dual_energy;
   } rparams;
 
   struct ScalarData_t {
@@ -386,6 +427,7 @@ public:
       .smallp = params.smallp, 
       .smalle = params.smalle, 
       .c_h = params.c_h, 
+      .use_dual_energy = params.use_dual_energy,
     }),
     scalar_data( {scalar_data_dict.get<real_t>("dt")} )
   {}
@@ -427,9 +469,9 @@ private:
       case IX:
         return u;
       case IY:
-        return ConsState{u.rho, u.e_tot, u.rho_v, u.rho_u, u.rho_w, u.By, u.Bx, u.Bz, u.psi};
+        return ConsState{u.rho, u.e_tot, u.rho_S, u.rho_v, u.rho_u, u.rho_w, u.By, u.Bx, u.Bz, u.psi};
       case IZ:
-        return ConsState{u.rho, u.e_tot, u.rho_w, u.rho_v, u.rho_u, u.Bz, u.By, u.Bx, u.psi};
+        return ConsState{u.rho, u.e_tot, u.rho_S, u.rho_w, u.rho_v, u.rho_u, u.Bz, u.By, u.Bx, u.psi};
       default:
         DYABLO_ASSERT_KOKKOS_DEBUG(false, "invalid component");
         return ConsState{};
@@ -669,7 +711,19 @@ private:
     }
     q.psi = psi;
 
-    return computeFlux(q, e_tot);
+    auto flux = computeFlux(q, e_tot);
+    
+    // Advecting entropy
+    if (rparams.use_dual_energy) {
+      real_t Sref;
+      if (uS > 0.0)
+        Sref = qleft.p * Kokkos::pow(qleft.rho, -gamma0);
+      else
+        Sref = qright.p * Kokkos::pow(qright.rho, -gamma0);
+      flux.rho_S = flux.rho*Sref;
+    }
+
+    return flux;
   }
 
 };
