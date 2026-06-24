@@ -99,6 +99,9 @@ public:
     {
       const uint32_t nCells_1d = 1 << level;
       uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
+      auto mask_view = Kokkos::subview(uniform_grids[level], 
+        Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask+1)));
+      Kokkos::deep_copy(mask_view, real_u_t(-1.));
     }
     this->uniform_grids = uniform_grids;
     this->tmp_indices = tmp_indices;
@@ -1540,70 +1543,6 @@ void restrict_to_uniform_grid_kernel(
     Kokkos::atomic_add(&grid_tmp(i, j, k, n), U.at(iCell, iFields_children[n]) * inv_ns); 
 }
 
-
-/* template<class Theory_impl> 
-template< bool mask_filter, size_t N >
-void Multigrid<Theory_impl>::restrict_to_uniform_grid(
-  UniformGrid& uniform_grids, 
-  IterationSpace_levels& iterationspace_levels,
-  const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
-{ // TODO: Add Target?
-  const auto& U = pdata->Ufulltree;
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
-  const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
-  const level_t level_grid_max = uniform_grids.get_level_max();
-  const real_t nCells_1d_coarse = 1 << (level_grid_max+1);
-  const Kokkos::Array<real_t, 3> size = {
-        (pdata->xmax-pdata->xmin)/(nCells_1d_coarse), 
-        (pdata->ymax-pdata->ymin)/(nCells_1d_coarse), 
-        (pdata->zmax-pdata->zmin)/(nCells_1d_coarse)
-  };
-  auto grid = uniform_grids.at_level(level_grid_max);
-  const size_t ncells_1d = grid.extent(0);
-  auto grid_tmp = uniform_grids.get_tmp_grid<N>();
-  constexpr real_u_t zero(0.);
-  Kokkos::deep_copy(grid_tmp, zero);
-
-
-  constexpr bool with_leaves_local = true;
-  constexpr bool without_leaves_ghost = false;
-  constexpr bool with_intermediates_local = true;
-  constexpr bool without_intermediates_ghost = false;
-
-  // TODO: Iterate over parents? If so, take care of not counting ghosts
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
-  foreach_cell.foreach_cell( "Restriction", iter_space_level, 
-    KOKKOS_CLASS_LAMBDA( const CellIndex& iCell )
-  {
-    restrict_to_uniform_grid_kernel<mask_filter>(grid, grid_tmp, U, iCell, size, cells, iFields_children); 
-  });
-
-  // First_mpi_level reduction, common to all tasks
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
-
-  if (has_MPI)
-  {
-    #ifdef MPI_IS_CUDA_AWARE 
-      Kokkos::fence();
-      mpi_comm.MPI_Allreduce(grid_tmp.data(), grid_tmp.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
-      Kokkos::fence();
-    #else
-      auto hostArray = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), grid_tmp);
-      mpi_comm.MPI_Allreduce(hostArray.data(), hostArray.data(), grid_tmp.size(), MpiComm::MPI_Op_t::SUM);
-      Kokkos::deep_copy(grid_tmp, hostArray);
-    #endif
-  }
-
-  Kokkos::parallel_for("Copy back to grid", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncells_1d, ncells_1d, ncells_1d}),
-    KOKKOS_LAMBDA (const size_t i, const size_t j, const size_t k)
-  {
-    for (size_t n(0); n < N; n++)
-      grid(i, j, k, iFields_parents[n]) = grid_tmp(i, j, k, n);
-  });
-} */
-
 template<class Theory_impl> 
 template< bool mask_filter, size_t N >
 void Multigrid<Theory_impl>::restrict_to_uniform_grid(
@@ -1620,13 +1559,13 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   auto grid = uniform_grids.at_level(level_grid_max);
   const size_t ncells_1d = grid.extent(0);
 
-  constexpr bool with_leaves_local = true;
+  constexpr bool leaves_local = !mask_filter;
   constexpr bool without_leaves_ghost = false;
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
   // TODO: Iterate over parents? If so, take care of not counting ghosts
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
   // TODO: Better selection for masked data. SHould already be ni the iterationspace
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -1931,6 +1870,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
   const level_t level_min_amrgrid = (level_min < level_coarse) ? level_coarse : level_min;
   const MpiComm& mpi_comm = amr_mesh.getMpiComm();
   constexpr bool without_mask_filter = false; // No mask yet. 
+  constexpr bool with_mask_filter = true; 
 
   // Initialise mask for leaves to -1
   constexpr bool with_leaves_local = true;
@@ -1960,7 +1900,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
   if (level_min < level_coarse)
   {
     const level_t level_diff = level_coarse - level_min;
-    restrict_to_uniform_grid<without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
+    restrict_to_uniform_grid<with_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
       uniform_grids.restriction<without_mask_filter, Mask, Mask>(uniform_grids.get_level_max() - ilevel_diff);
   }
