@@ -94,14 +94,14 @@ public:
     const uint32_t ncells_tot = 1 << (3*level_max); // TODO: Do better? Like only allocate max number of cells at a given level
     Kokkos::View<uint32_t*> tmp_indices("recv_indices", ncells_tot);
     Kokkos::View<real_u_t*> tmp_cells("recv_cells", ncells_tot*max_tmp_fields);
+    constexpr real_u_t minus_one = -1.;
     
     for (level_t level = 0; level <= level_max; level++)
     {
       const uint32_t nCells_1d = 1 << level;
       uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
-      auto mask_view = Kokkos::subview(uniform_grids[level], 
-        Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask+1)));
-      Kokkos::deep_copy(mask_view, real_u_t(-1.));
+      auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask+1)));
+      Kokkos::deep_copy(mask_view, minus_one);
     }
     this->uniform_grids = uniform_grids;
     this->tmp_indices = tmp_indices;
@@ -112,15 +112,10 @@ public:
   template<KernelMode kernel_mode>
   void V_cycle(const uint32_t Npre, const uint32_t Npost, const int level_diff = -1)
   {
-    if constexpr (kernel_mode == KernelMode::UNIFORM)
-      V_cycle_flat<kernel_mode>(Npre, Npost, this->level_max, this->level_min);
-    else if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
-    {
-      const level_t level_min = std::max(this->level_min, this->level_max - level_diff + 1);
-      V_cycle_flat<kernel_mode>(Npre, Npost, this->level_max, level_min);
-    }
-    else
-      static_assert(kernel_mode == KernelMode::AMR, "UniformGrid V cycles should be used with 'UNIFORM' or 'MASKED_UNIFORM' modes");
+    static_assert((kernel_mode == KernelMode::UNIFORM) || (kernel_mode == KernelMode::MASKED_UNIFORM), "UniformGrid V cycles should be used with 'UNIFORM' or 'MASKED_UNIFORM' modes");
+    const level_t level_min = (kernel_mode == KernelMode::UNIFORM) ? this->level_min :
+                              std::max(this->level_min, this->level_max - level_diff + 1);
+    V_cycle_flat<kernel_mode>(Npre, Npost, this->level_max, level_min);
   };
 
   template<KernelMode kernel_mode>
