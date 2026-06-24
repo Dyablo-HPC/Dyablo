@@ -203,8 +203,8 @@ public:
   template <typename Integer_t, size_t N>
   void fill_fields(const level_t level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<real_u_t, N>& values)
   {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Cannot fill fields at levels lower than level_min" );
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Cannot fill fields at levels higher than level_max" );
     auto grid = this->uniform_grids[level];
     const size_t ncells_1d = grid.extent(0);
     Kokkos::parallel_for("Fill field", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {ncells_1d, ncells_1d, ncells_1d}),
