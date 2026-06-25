@@ -1619,28 +1619,30 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     #ifdef MPI_IS_CUDA_AWARE 
       Kokkos::fence();
       mpi_comm.MPI_Allgatherv_inplace(tmp_indices.data(), size_to_send);
-      mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data(), N*size_to_send);
+      for (uint32_t i(0); i < N; i++)
+        mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data() + i*recv_sizes, size_to_send);
       Kokkos::fence();
     #else
       auto tmp_indices_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_indices);
       mpi_comm.MPI_Allgatherv_inplace(tmp_indices_host.data(), size_to_send);
       Kokkos::deep_copy(tmp_indices, tmp_indices_host);
       auto tmp_cells_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_cells);
-      mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data(), N*size_to_send);
+      for (uint32_t i(0); i < N; i++)
+        mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data() + i*recv_sizes, size_to_send);
       Kokkos::deep_copy(tmp_cells, tmp_cells_host);
     #endif
   }
 
-  Kokkos::parallel_for("Copy back to grid", recv_sizes,
+  Kokkos::parallel_for("Copy back to grid", recv_sizes*N,
     KOKKOS_LAMBDA (const size_t index)
   {
-    const size_t idx = tmp_indices(index);
+    const size_t indice = index/N;
+    const size_t n = index % N;
+    const size_t idx = tmp_indices(indice);
     const size_t k = idx / (ncells_1d*ncells_1d);
     const size_t j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
     const size_t i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
-    for (size_t n(0); n < N; n++)
-      grid(i, j, k, iFields_parents[n]) = tmp_cells(index + recv_sizes*n);
-
+    grid(i, j, k, iFields_parents[n]) = tmp_cells(indice + recv_sizes*n);
   });
 }
 
