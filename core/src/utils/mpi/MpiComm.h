@@ -65,6 +65,9 @@ public:
   void MPI_Allgatherv_inplace( T* sendrecvbuf, int count ) const;
 
   template<typename T>
+  void MPI_Allgatherv_inplace( T* sendrecvbuf, const int counts[] ) const;
+
+  template<typename T>
   void MPI_Bcast( T* buffer, int count, int root ) const;
 
   template<typename T>

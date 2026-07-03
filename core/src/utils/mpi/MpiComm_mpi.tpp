@@ -95,13 +95,21 @@ void MpiComm::MPI_Allgatherv_inplace( T* sendrecvbuf, int count) const
 
   std::vector<int> counts( comm_size );
   this->MPI_Allgather( &count, counts.data(), 1 );
+  MpiComm::MPI_Allgatherv_inplace( sendrecvbuf, counts.data());
+}
+
+template<typename T>
+void MpiComm::MPI_Allgatherv_inplace( T* sendrecvbuf, const int counts[]) const
+{
+  int comm_size = this->MPI_Comm_size();
+
   std::vector<int> displs( comm_size );
   for(int i=1; i<comm_size; i++)
     displs[i] = displs[i-1] + counts[i-1];
 
   using namespace MpiComm_impl;
   ::MPI_Allgatherv( MPI_IN_PLACE, 0, 0,
-                    sendrecvbuf, counts.data(), displs.data(),
+                    sendrecvbuf, counts, displs.data(),
                     mpi_type<T>(), mpi_comm_id );
 }
 
