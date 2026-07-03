@@ -1618,17 +1618,17 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   {
     #ifdef MPI_IS_CUDA_AWARE 
       Kokkos::fence();
-      mpi_comm.MPI_Allgatherv_inplace(tmp_indices.data(), size_to_send);
+      mpi_comm.MPI_Allgatherv_inplace(tmp_indices.data(), cells_sizes.data());
       for (uint32_t i(0); i < N; i++)
-        mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data() + i*recv_sizes, size_to_send);
+        mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data() + i*recv_sizes, cells_sizes.data());
       Kokkos::fence();
     #else
       auto tmp_indices_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_indices);
-      mpi_comm.MPI_Allgatherv_inplace(tmp_indices_host.data(), size_to_send);
+      mpi_comm.MPI_Allgatherv_inplace(tmp_indices_host.data(), cells_sizes.data());
       Kokkos::deep_copy(tmp_indices, tmp_indices_host);
       auto tmp_cells_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_cells);
       for (uint32_t i(0); i < N; i++)
-        mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data() + i*recv_sizes, size_to_send);
+        mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data() + i*recv_sizes, cells_sizes.data());
       Kokkos::deep_copy(tmp_cells, tmp_cells_host);
     #endif
   }
