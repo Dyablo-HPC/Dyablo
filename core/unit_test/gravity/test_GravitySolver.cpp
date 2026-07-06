@@ -36,7 +36,7 @@ namespace constants{
 struct Hernquist{
   constexpr static real_t G = 1/(4*dyablo::constants::Pi);
   constexpr static real_t rho0 = 1;
-  constexpr static real_t r0 = 0.01;
+  constexpr static real_t r0 = 0.04;
   constexpr static real_t L = 1;
   
   constexpr static real_t M = 2*dyablo::constants::Pi*r0*r0*r0*rho0;
