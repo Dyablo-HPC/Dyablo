@@ -689,9 +689,15 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   if (mpi_rank == 0) printf("Now compute Force\n");
 
   //TODO: Check this
-  GhostCommunicator_full_blocks ghost_comm_full_blocks(amr_mesh, U.getShape(), -1);
-  auto Uexchange = U_.getAccessor({{"gphi", Iphi}});
-  ghost_comm_full_blocks.exchange_ghosts(Uexchange);
+  const bool has_mpi = amr_mesh.getMpiComm().MPI_Comm_size() > 1;
+  if (has_mpi)
+  {
+    GhostCommunicator_full_blocks ghost_comm_leaves_full(amr_mesh, U.getShape(), -1, false);
+    GhostCommunicator_full_blocks ghost_comm_inter_full(amr_mesh, Ufulltree.getShape(), -1, true);
+    auto Uexchange = U_.getAccessor_fulltree({{"gphi", Iphi}});
+    ghost_comm_leaves_full.exchange_ghosts(Uexchange);
+    ghost_comm_inter_full.exchange_ghosts(Uexchange);
+  }
 
   pdata->timers.get("Force").start();
   gradient_5pt(); 
