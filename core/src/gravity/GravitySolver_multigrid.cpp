@@ -432,7 +432,9 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
     update_rhomean += rhoi * size[IX] * size[IY] * size[IZ];
   }, Kokkos::Sum<real_t>(rho_mean));
   const real_t Vtot = (xmax - xmin) * (ymax - ymin) * (zmax - zmin);
-  mpi_comm.MPI_Allreduce( &rho_mean, &rho_mean, 1, MpiComm::MPI_Op_t::SUM );
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+  if (has_MPI)
+    mpi_comm.MPI_Allreduce( &rho_mean, &rho_mean, 1, MpiComm::MPI_Op_t::SUM );
   rho_mean /= Vtot;
   if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
 

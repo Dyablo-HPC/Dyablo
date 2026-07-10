@@ -1514,14 +1514,18 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
   // TODO: Better selection for masked data. SHould already be ni the iterationspace
-  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
   auto mpi_size = mpi_comm.MPI_Comm_size();
   auto mpi_rank = mpi_comm.MPI_Comm_rank();
+  const bool has_MPI = mpi_size > 1;
   const uint32_t b = iter_space_level.bx() / 2;
   const uint32_t nbCellsPerBlock = b*b*b;
   const int size_to_send = iter_space_level.iOct_count() * nbCellsPerBlock;
   std::vector<int> cells_sizes( mpi_size ), cells_sizes_begin( mpi_size );
-  mpi_comm.MPI_Allgather(&size_to_send, cells_sizes.data(), 1);
+  if (has_MPI)
+    mpi_comm.MPI_Allgather(&size_to_send, cells_sizes.data(), 1);
+  else
+    cells_sizes[0] = size_to_send;
   const uint32_t recv_sizes = std::accumulate(cells_sizes.begin(), cells_sizes.end(), 0);
   std::exclusive_scan(cells_sizes.begin(), cells_sizes.end(), cells_sizes_begin.begin(), 0);
   const uint32_t index_offset = cells_sizes_begin[mpi_rank];
@@ -1562,8 +1566,6 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   });
 
   // First_mpi_level reduction, common to all tasks
-  const bool has_MPI = mpi_size > 1;
-
   if (has_MPI)
   {
     #ifdef MPI_IS_CUDA_AWARE 
@@ -1685,7 +1687,9 @@ real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_level
     update_tmp_sqr += tmp * tmp;
   }, Kokkos::Sum<real_t>(tmp_sqr));
 
-  mpi_comm.MPI_Allreduce( &tmp_sqr, &tmp_sqr, 1, MpiComm::MPI_Op_t::SUM );
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+  if (has_MPI)
+    mpi_comm.MPI_Allreduce( &tmp_sqr, &tmp_sqr, 1, MpiComm::MPI_Op_t::SUM );
   return Kokkos::sqrt(tmp_sqr);
 }
 /**
@@ -1720,7 +1724,9 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level, IterationSpa
     const real_t truncation_tmp = U.at(iCell, Irhs) - U.at(iCell, Iresidual);
     update_truncation_sqr += truncation_tmp * truncation_tmp;
   }, Kokkos::Sum<real_t>(truncation_sqr));
-  mpi_comm.MPI_Allreduce( &truncation_sqr, &truncation_sqr, 1, MpiComm::MPI_Op_t::SUM );
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+  if (has_MPI)
+    mpi_comm.MPI_Allreduce( &truncation_sqr, &truncation_sqr, 1, MpiComm::MPI_Op_t::SUM );
   return Kokkos::sqrt(truncation_sqr);
 }
 /**
