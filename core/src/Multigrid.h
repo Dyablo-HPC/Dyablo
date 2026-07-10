@@ -739,7 +739,7 @@ public:
 
 
   void compute_mask(UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  void compute_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels);
+  void prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels, const VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children);
 
 private:
   Theory_impl& m_theory;
@@ -1009,55 +1009,6 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
       real_t cell_value = U.at( iCell_n, Ifields_parents[i] );
       result[i] += f * cell_value;
     }
-  }
-  return result;
-}
-
-/**
-  * @brief Compute interpolated fine-level value from coarse parent cells.
-  *
-  * Performs first-order prolongation (trilinear interpolation) using the parent
-  * and neighboring coarse cells to compute an interpolated value for a fine-level cell.
-  *
-  * @tparam Array_t Type of data arrays.
-  * @tparam Integer_t Integer type for field index.
-  * @param U Main data array.
-  * @param Uintermediate Intermediate data array.
-  * @param level Current grid level.
-  * @param iCell Index of the fine cell to interpolate.
-  * @param iter_space Iteration space describing the grid.
-  * @param Ifield Field index being interpolated.
-  * @return Interpolated value for the fine cell.
-  */
-template< typename Array_t >
-KOKKOS_INLINE_FUNCTION
-real_t cic_interface_kernel(const Array_t& U, const level_t level, const CellIndex& iCell, const LightOctree& lmesh, const CellIndex::offset_t& offset) 
-{
-  real_t result(0.);
-  uint32_t counter(0u);
-  const int8_t offset_x = (!abs(offset[IX])); 
-  const int8_t offset_y = (!abs(offset[IY])); 
-  const int8_t offset_z = (!abs(offset[IZ]));
-  constexpr Kokkos::Array<real_t, 4> tmp = {9./32., 3./32., 3./32., 1./32.};
-
-  // If intermediate, neighbour is at same level. If leaf, neighbour is same level or bigger.
-  ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
-
-  for (int8_t i(0); i <= offset_x; i++)
-  for (int8_t j(0); j <= offset_y; j++)
-  for (int8_t k(0); k <= offset_z; k++)
-  {
-    for (int8_t l(0); l <= 1; l++)
-    {
-      const int8_t shift_x = l*offset[IX] + i * (2u*(iCell.i % 2u) - 1u);
-      const int8_t shift_y = l*offset[IY] + j * (2u*(iCell.j % 2u) - 1u);
-      const int8_t shift_z = l*offset[IZ] + k * (2u*(iCell.k % 2u) - 1u);
-      const CellIndex::offset_t shift = {shift_x, shift_y, shift_z};
-      const CellIndex iCell_n = iCell.getNeighbor(shift, search_neighbor_intermediate);
-      const auto Ifield_neighbour = (iCell_n.status == CellIndex::BIGGER) ? Isolution : Iresidual;
-      result += tmp[counter]*U.at( iCell_n, Ifield_neighbour ); ;
-    }
-    counter++;
   }
   return result;
 }
@@ -1388,8 +1339,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
 
     multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
-    compute_coarse_fine_transition(ilevel, iterationspace_levels); // TODO: Fuse some redundant calculations with the prolongation?
-    multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
+    prolongation_and_coarse_fine_transition(ilevel, iterationspace_levels, Iresidual, Isolution);
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, ilevel, ghost_comms, subset_levels, mpi_comm);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
@@ -1903,40 +1853,95 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
       uniform_grids.restriction<without_mask_filter, Mask, Mask>(uniform_grids.get_level_max() - ilevel_diff);
   }
 }
-/**
- * @brief Interpolates all the contributions at a fine-coarse grid boundary using coarser neighbors.
- *
- * @param[in] level The multigrid level at which we compute the transition.
- */
+
 template<class Theory_impl>
-void Multigrid<Theory_impl>::compute_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels)
+void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels, const VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children)
 {
   auto& U = pdata->U;
-  const auto iter_space = U.getShape();
+  auto& Ufulltree = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
-  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   constexpr bool with_leaves_local = true;
   constexpr bool without_intermediates_local = false;
   constexpr bool without_leaves_ghost = false;
   constexpr bool without_intermediates_ghost = false;
-  constexpr int BIGGER_CELL = CellIndex::INVALID;
 
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
-  foreach_cell.foreach_cell( "Gravity_mg::compute_coarse_fine_transition", iter_space_level,
-    KOKKOS_LAMBDA(const CellIndex& iCell)
-  { 
-    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    for (ComponentIndex3D dir: {IX, IY, IZ})
-    for (int16_t side : {-1, +1})
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, U.getShape());
+  foreach_cell.foreach_cell( "Prolongation and coarse-fine", iter_space_level,
+    KOKKOS_LAMBDA( const CellIndex& iCell )
+  {
+    ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
+
+    const int shift_x = (iCell.i & 1u) ? 1 : -1;
+    const int shift_y = (iCell.j & 1u) ? 1 : -1;
+    const int shift_z = (iCell.k & 1u) ? 1 : -1;
+
+    Kokkos::Array<real_t, 8> neighbour_values;
+    // Get neighbour values
+    bool bigger_x(false), bigger_y(false), bigger_z(false);
+    for (int dz(0); dz <= 1; dz++)
+    for (int dy(0); dy <= 1; dy++)
+    for (int dx(0); dx <= 1; dx++)
     {
-      CellIndex::offset_t offset = {}; offset[dir] = side;
-      const CellIndex iCell_n = iCell.getNeighbor( offset, search_neighbor); // TODO: We already have iCell and iCell_n to interface, just need to compute 6 other neighbours, not 8!
-      if (BIGGER_CELL == iCell_n.status) 
-        U.at(iCell, IP[dir]) = multigrid_utils::cic_interface_kernel(U, level, iCell, lmesh, offset);
+      const uint32_t idx = dx + 2 * (dy + 2* dz);
+      const CellIndex iCell_n = iCell.getNeighbor( {
+        static_cast<int16_t>(dx*shift_x), 
+        static_cast<int16_t>(dy*shift_y), 
+        static_cast<int16_t>(dz*shift_z)}, 
+        search_neighbor_intermediate 
+      );
+      bool is_bigger = (iCell_n.status == CellIndex::BIGGER);
+      auto Ifield_neighbour = is_bigger ? Ifields_children : Ifields_parents;
+      neighbour_values[idx] = Ufulltree.at( iCell_n, Ifield_neighbour );
+      if (idx == 1)
+        bigger_x = is_bigger;
+      else if (idx == 2)
+        bigger_y = is_bigger;
+      else if (idx == 4)
+        bigger_z = is_bigger;
+    }
+
+    // Store prolongation result
+    constexpr real_t f000 = 27./64;
+    constexpr real_t f001 = 9./64.;
+    constexpr real_t f011 = 3./64.;
+    constexpr real_t f111 = 1./64.;
+    U.at(iCell, Ifields_children) += f000*neighbour_values[0]
+                                    +f001*(neighbour_values[1] + neighbour_values[2] + neighbour_values[4]) 
+                                    +f011*(neighbour_values[3] + neighbour_values[5] + neighbour_values[6])
+                                    +f111*neighbour_values[7] ;
+
+    // Store coarse-fine interface
+    constexpr real_t f1 = 9./32;
+    constexpr real_t f2 = 3./32;
+    constexpr real_t f3 = 1./32;
+    if (bigger_x)
+    {
+
+      U.at(iCell, Iphix) = f1*(neighbour_values[0] + neighbour_values[1])
+              + f2*(neighbour_values[2] + neighbour_values[3] + neighbour_values[4] + neighbour_values[5])
+              + f3*(neighbour_values[6] + neighbour_values[7]);
+    }
+
+    if (bigger_y)
+    {
+      U.at(iCell, Iphiy) = f1*(neighbour_values[0] + neighbour_values[2])
+              + f2*(neighbour_values[1] + neighbour_values[3] + neighbour_values[4] + neighbour_values[6])
+              + f3*(neighbour_values[5] + neighbour_values[7]);
+    }
+
+    if (bigger_z)
+    {
+      U.at(iCell, Iphiz) = f1*(neighbour_values[0] + neighbour_values[4])
+              + f2*(neighbour_values[1] + neighbour_values[2] + neighbour_values[5] + neighbour_values[6])
+              + f3*(neighbour_values[3] + neighbour_values[7]);
     }
   });
+
+  multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Ifields_parents), kokkos_array<int>(Ifields_children));
 }
+
+
 
 /**
  * @brief Residual on a uniform grid.
