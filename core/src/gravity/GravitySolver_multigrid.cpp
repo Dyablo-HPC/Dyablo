@@ -98,15 +98,15 @@ void GravitySolver_multigrid::gradient_3pt()
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
     const level_t level = lmesh.getLevel(iCell.iOct);
     const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> size = {
-          (xmax-xmin)/(nocts1d * iter_space.bx), 
-          (ymax-ymin)/(nocts1d * iter_space.by), 
-          (zmax-zmin)/(nocts1d * iter_space.bz)
+    const Kokkos::Array<real_t, 3> inv_size = {
+          (nocts1d * iter_space.bx)/(xmax-xmin), 
+          (nocts1d * iter_space.by)/(ymax-ymin), 
+          (nocts1d * iter_space.bz)/(zmax-zmin)
     };
     const real_t phi_C = U.at(iCell, Iphi);
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
-      real_t phi_L(0.), phi_R(0.), f_L(0.), f_R(0.), f_C(0.);
+      real_t phi_L(0.), phi_R(0.), stencil_num(0.);
       CellIndex::offset_t offset = {}; offset[dir] = -1;
       const CellIndex iCell_L = iCell.getNeighbor(offset, search_neighbor);
       offset[dir] = 1;
@@ -116,26 +116,29 @@ void GravitySolver_multigrid::gradient_3pt()
       {
         phi_L = iCell_L.is_boundary() ? 0. : U.at(iCell, IP[dir]);
         phi_R = U.at(iCell_R, Iphi);
-        f_L = 4./3.;
-        f_C = -1.0;
-        f_R = -1./3.;
+        constexpr real_t f_L = 4./3.;
+        constexpr real_t f_C = -1.0;
+        constexpr real_t f_R = -1./3.;
+        stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
       else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
       {
         phi_L = U.at(iCell_L, Iphi);
         phi_R = iCell_R.is_boundary() ? 0. : U.at(iCell, IP[dir]);
-        f_L = 1./3.;
-        f_C = 1.0;
-        f_R = -4./3.;
+        constexpr real_t f_L = 1./3.;
+        constexpr real_t f_C = 1.0;
+        constexpr real_t f_R = -4./3.;
+        stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
       else // All cells at same level and not boundary
       {
         phi_L = Ufulltree.at(iCell_L, Iphi);
         phi_R = Ufulltree.at(iCell_R, Iphi);
-        f_L = 0.5;
-        f_R = -0.5;
+        constexpr real_t f_L = 0.5;
+        constexpr real_t f_R = -0.5;
+        stencil_num = f_L * phi_L + f_R * phi_R;
       }
-      U.at(iCell, IG[dir]) = (f_L * phi_L + f_C * phi_C + f_R * phi_R)/size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
     }
   });
 }
@@ -162,16 +165,16 @@ void GravitySolver_multigrid::gradient_5pt()
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
     const level_t level = lmesh.getLevel(iCell.iOct);
     const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> size = {
-          (xmax-xmin)/(nocts1d * iter_space.bx), 
-          (ymax-ymin)/(nocts1d * iter_space.by), 
-          (zmax-zmin)/(nocts1d * iter_space.bz)
+    const Kokkos::Array<real_t, 3> inv_size = {
+          (nocts1d * iter_space.bx)/(xmax-xmin), 
+          (nocts1d * iter_space.by)/(ymax-ymin), 
+          (nocts1d * iter_space.bz)/(zmax-zmin)
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
-      real_t phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), f_2L(0.), f_L(0.), f_R(0.), f_2R(0.), f_C(0.);
+      real_t phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), stencil_num(0.);
       CellIndex::offset_t offset = {}; offset[dir] = -1;
       const CellIndex iCell_L = iCell.getNeighbor(offset, search_neighbor);
       offset[dir] = -2;
@@ -186,20 +189,22 @@ void GravitySolver_multigrid::gradient_5pt()
         phi_L = iCell_L.is_boundary() ? 0. : U.at(iCell, IP[dir]);
         phi_R = U.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
-        f_L = 16./15.;
-        f_C = -0.5;
-        f_R = -2./3.;
-        f_2R = 1./10.;
+        constexpr real_t f_L = 16./15.;
+        constexpr real_t f_C = -0.5;
+        constexpr real_t f_R = -2./3.;
+        constexpr real_t f_2R = 1./10.;
+        stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
       else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
       {
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
         phi_L = U.at(iCell_L, Iphi);
         phi_R = iCell_R.is_boundary() ? 0. : U.at(iCell, IP[dir]);
-        f_2L = -1./10.;
-        f_L = 2./3.;
-        f_C = 0.5;
-        f_R = -16./15.;
+        constexpr real_t f_2L = -1./10.;
+        constexpr real_t f_L = 2./3.;
+        constexpr real_t f_C = 0.5;
+        constexpr real_t f_R = -16./15.;
+        stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
       else if (BIGGER_CELL == iCell_2L.status || iCell_2L.is_boundary())
       {
@@ -207,11 +212,12 @@ void GravitySolver_multigrid::gradient_5pt()
         phi_L = U.at(iCell_L, Iphi);
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
-        f_2L = -64./210.;
-        f_L = 1.;
-        f_C = -35./210.;
-        f_R = -126./210.;
-        f_2R = 15./210.;
+        constexpr real_t f_2L = -64./210.;
+        constexpr real_t f_L = 1.;
+        constexpr real_t f_C = -35./210.;
+        constexpr real_t f_R = -126./210.;
+        constexpr real_t f_2R = 15./210.;
+        stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
       else if (BIGGER_CELL == iCell_2R.status || iCell_2R.is_boundary())
       {
@@ -219,11 +225,12 @@ void GravitySolver_multigrid::gradient_5pt()
         phi_L = Ufulltree.at(iCell_L, Iphi);
         phi_R = U.at(iCell_R, Iphi);
         phi_2R = iCell_2R.is_boundary() ? 0. : U.at(iCell_R, IP[dir]);
-        f_2L = -15./210.;
-        f_L = 126./210.;
-        f_C = 35./210.;
-        f_R = -1.;
-        f_2R = 64./210.;
+        constexpr real_t f_2L = -15./210.;
+        constexpr real_t f_L = 126./210.;
+        constexpr real_t f_C = 35./210.;
+        constexpr real_t f_R = -1.;
+        constexpr real_t f_2R = 64./210.;
+        stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
       else // All cells at same level
       {
@@ -231,12 +238,13 @@ void GravitySolver_multigrid::gradient_5pt()
         phi_L = Ufulltree.at(iCell_L, Iphi);
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
-        f_2L = -1./12.;
-        f_L = 2./3.;
-        f_R = -2./3.;
-        f_2R = 1./12.;
+        constexpr real_t f_2L = -1./12.;
+        constexpr real_t f_L = 2./3.;
+        constexpr real_t f_R = -2./3.;
+        constexpr real_t f_2R = 1./12.;
+        stencil_num = f_2L * phi_2L + f_L * phi_L + f_R * phi_R + f_2R * phi_2R;
       }
-      U.at(iCell, IG[dir]) = (f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R)/size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
     }
   });
 }
@@ -263,16 +271,16 @@ void GravitySolver_multigrid::gradient_7pt()
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
     const level_t level = lmesh.getLevel(iCell.iOct);
     const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> size = {
-          (xmax-xmin)/(nocts1d * iter_space.bx), 
-          (ymax-ymin)/(nocts1d * iter_space.by), 
-          (zmax-zmin)/(nocts1d * iter_space.bz)
+    const Kokkos::Array<real_t, 3> inv_size = {
+          (nocts1d * iter_space.bx)/(xmax-xmin), 
+          (nocts1d * iter_space.by)/(ymax-ymin), 
+          (nocts1d * iter_space.bz)/(zmax-zmin)
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
-      real_t phi_3L(0.), phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), phi_3R(0.), f_3L(0.), f_2L(0.), f_L(0.), f_R(0.), f_2R(0.), f_3R(0.), f_C(0.);
+      real_t phi_3L(0.), phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), phi_3R(0.), stencil_num(0.);
       CellIndex::offset_t offset = {}; offset[dir] = -1;
       const CellIndex iCell_L = iCell.getNeighbor(offset, search_neighbor);
       offset[dir] = -2;
@@ -292,11 +300,12 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_R = U.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
         phi_3R = Ufulltree.at(iCell_3R, Iphi);
-        f_L = 192./210.;
-        f_C = -35./210.;
-        f_R = -1.;
-        f_2R = 63./210.;
-        f_3R = -10./210.;
+        constexpr real_t f_L = 192./210.;
+        constexpr real_t f_C = -35./210.;
+        constexpr real_t f_R = -1.;
+        constexpr real_t f_2R = 63./210.;
+        constexpr real_t f_3R = -10./210.;
+        stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
       else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
       {
@@ -304,11 +313,12 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
         phi_L = U.at(iCell_L, Iphi);
         phi_R = iCell_R.is_boundary() ? 0. : U.at(iCell, IP[dir]);
-        f_3L = 10./210.;
-        f_2L = -63./210.;
-        f_L = 1.;
-        f_C = 35./210.;
-        f_R = -192./210.;
+        constexpr real_t f_3L = 10./210.;
+        constexpr real_t f_2L = -63./210.;
+        constexpr real_t f_L = 1.;
+        constexpr real_t f_C = 35./210.;
+        constexpr real_t f_R = -192./210.;
+        stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
       else if (BIGGER_CELL == iCell_2L.status || iCell_2L.is_boundary())
       {
@@ -317,12 +327,13 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
         phi_3R = Ufulltree.at(iCell_3R, Iphi);
-        f_2L = -256./1260.;
-        f_L = 945./1260.;
-        f_C = 210./1260.;
-        f_R = -1134./1260.;
-        f_2R = 270./1260.;
-        f_3R = -35./1260.;
+        constexpr real_t f_2L = -256./1260.;
+        constexpr real_t f_L = 945./1260.;
+        constexpr real_t f_C = 210./1260.;
+        constexpr real_t f_R = -1134./1260.;
+        constexpr real_t f_2R = 270./1260.;
+        constexpr real_t f_3R = -35./1260.;
+        stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
       else if (BIGGER_CELL == iCell_2R.status || iCell_2R.is_boundary())
       {
@@ -331,12 +342,13 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_L = Ufulltree.at(iCell_L, Iphi);
         phi_R = U.at(iCell_R, Iphi);
         phi_2R = iCell_2R.is_boundary() ? 0. : U.at(iCell_R, IP[dir]);
-        f_3L = 35./1260.;
-        f_2L = -270./1260.;
-        f_L = 1134./1260.;
-        f_C = -210./1260.;
-        f_R = -945./1260.;
-        f_2R = 256./1260.;
+        constexpr real_t f_3L = 35./1260.;
+        constexpr real_t f_2L = -270./1260.;
+        constexpr real_t f_L = 1134./1260.;
+        constexpr real_t f_C = -210./1260.;
+        constexpr real_t f_R = -945./1260.;
+        constexpr real_t f_2R = 256./1260.;
+        stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
       else if (BIGGER_CELL == iCell_3L.status || iCell_3L.is_boundary())
       {
@@ -346,13 +358,14 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
         phi_3R = Ufulltree.at(iCell_3R, Iphi);
-        f_3L = 1024./13860.;
-        f_2L = -3465./13860.;
-        f_L = 11550./13860.;
-        f_C = -924./13860.;
-        f_R = -9900./13860.;
-        f_2R = 1925./13860.;
-        f_3R = -210./13860.;
+        constexpr real_t f_3L = 1024./13860.;
+        constexpr real_t f_2L = -3465./13860.;
+        constexpr real_t f_L = 11550./13860.;
+        constexpr real_t f_C = -924./13860.;
+        constexpr real_t f_R = -9900./13860.;
+        constexpr real_t f_2R = 1925./13860.;
+        constexpr real_t f_3R = -210./13860.;
+        stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
       else if (BIGGER_CELL == iCell_3R.status || iCell_3R.is_boundary())
       {
@@ -362,13 +375,14 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
         phi_3R = iCell_3R.is_boundary() ? 0. : U.at(iCell_2R, IP[dir]); 
-        f_3L = 210./13860.;
-        f_2L = -1925./13860.;
-        f_L = 9900./13860.;
-        f_C = 924./13860.;
-        f_R = -11550./13860.;
-        f_2R = 3465./13860.;
-        f_3R = -1024./13860.;
+        constexpr real_t f_3L = 210./13860.;
+        constexpr real_t f_2L = -1925./13860.;
+        constexpr real_t f_L = 9900./13860.;
+        constexpr real_t f_C = 924./13860.;
+        constexpr real_t f_R = -11550./13860.;
+        constexpr real_t f_2R = 3465./13860.;
+        constexpr real_t f_3R = -1024./13860.;
+        stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
       else // All cells at same level
       {
@@ -378,14 +392,15 @@ void GravitySolver_multigrid::gradient_7pt()
         phi_R = Ufulltree.at(iCell_R, Iphi);
         phi_2R = Ufulltree.at(iCell_2R, Iphi);
         phi_3R = Ufulltree.at(iCell_3R, Iphi);
-        f_3L = 1./60.;
-        f_2L = -9./60.;
-        f_L = 45./60.;
-        f_R = -45./60.;
-        f_2R = 9./60.;
-        f_3R = -1./60.;
+        constexpr real_t f_3L = 1./60.;
+        constexpr real_t f_2L = -9./60.;
+        constexpr real_t f_L = 45./60.;
+        constexpr real_t f_R = -45./60.;
+        constexpr real_t f_2R = 9./60.;
+        constexpr real_t f_3R = -1./60.;
+        stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
-      U.at(iCell, IG[dir]) = (f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R)/size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
     }
   });
 }
