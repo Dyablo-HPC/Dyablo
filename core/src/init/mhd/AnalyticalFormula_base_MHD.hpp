@@ -19,7 +19,7 @@ struct AnalyticalFormula_base_MHD
   void setState(const UserData::FieldAccessor &Uout,
                 const ForeachCell::CellIndex &iCell, const State &u) const
   {
-    HyperbolicPolicy_State_GLMMHD({3}).setConsState(Uout, iCell, u);
+    HyperbolicPolicy_State_GLMMHD({3, true}).setConsState(Uout, iCell, u);
   }
 };
 

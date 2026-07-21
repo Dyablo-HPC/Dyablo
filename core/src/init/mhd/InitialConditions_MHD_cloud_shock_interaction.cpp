@@ -65,7 +65,7 @@ struct AnalyticalFormula_MHD_cloud_shock_interaction : public AnalyticalFormula_
         qbubble = qright;
         qbubble.rho = 10.0;
 
-        HyperbolicPolicy_State_GLMMHD policy ({ndim, gamma0});
+        HyperbolicPolicy_State_GLMMHD policy ({ndim, true, gamma0});
         uleft = policy.primToCons(qleft);
         uright = policy.primToCons(qright);
         ububble = policy.primToCons(qbubble);

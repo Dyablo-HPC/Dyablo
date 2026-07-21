@@ -20,7 +20,7 @@ struct AnalyticalFormula_base_hydro
   void setState(const UserData::FieldAccessor &Uout,
                 const ForeachCell::CellIndex &iCell, const State &u) const
   {
-    HyperbolicPolicy_State_Hydro({3}).setConsState(Uout, iCell, u);
+    HyperbolicPolicy_State_Hydro({3, true}).setConsState(Uout, iCell, u);
   }
 };
 

@@ -128,7 +128,7 @@ struct AnalyticalFormula_Zeldovitch_pancake : public AnalyticalFormula_base_hydr
     res.v   = 0.0;
     res.w   = 0.0;
 
-    HyperbolicPolicy_State_Hydro policy ({ndim, gamma0});
+    HyperbolicPolicy_State_Hydro policy ({ndim, true, gamma0});
     State cons_res = policy.primToCons(res);
     return cons_res;
   }

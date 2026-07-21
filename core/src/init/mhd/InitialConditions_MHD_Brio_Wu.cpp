@@ -74,7 +74,7 @@ struct AnalyticalFormula_MHD_Brio_Wu : public AnalyticalFormula_base_MHD
     q.Bz = Bz0;
     q.psi = 0.0;
 
-    return HyperbolicPolicy_State_GLMMHD({3, gamma0}).primToCons(q); 
+    return HyperbolicPolicy_State_GLMMHD({3, true, gamma0}).primToCons(q); 
   }
 };
 } // namespace dyablo

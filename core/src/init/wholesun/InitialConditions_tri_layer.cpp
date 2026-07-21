@@ -119,7 +119,7 @@ struct AnalyticalFormula_tri_layer : public AnalyticalFormula_base_hydro
     q.v   = 0.0;
     q.w   = 0.0;
 
-    HyperbolicPolicy_State_Hydro policy ({ndim, gamma0});
+    HyperbolicPolicy_State_Hydro policy ({ndim, false, gamma0});
     State cons_res = policy.primToCons(q);
     return cons_res;
   }

@@ -151,7 +151,7 @@ struct AnalyticalFormula_Zeldovitch_hydro : public AnalyticalFormula_base_hydro
     res.v   = 0.0;
     res.w   = 0.0;
 
-    HyperbolicPolicy_State_Hydro policy ({ndim, gamma0});
+    HyperbolicPolicy_State_Hydro policy ({ndim, true, gamma0});
     State cons_res = policy.primToCons(res);
     res2 = policy.consToPrim(cons_res);
     cons_res.rho_S = res.p * Kokkos::pow(res.rho, 1.0-gamma0);

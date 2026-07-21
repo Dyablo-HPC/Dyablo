@@ -82,21 +82,21 @@ struct HyperbolicPolicy_Hydro_Params
   {
     return {
       .ndim   = configMap.getValue<int>("mesh", "ndim", 3),
+      .use_dual_energy = configMap.getValue<bool>("hydro", "use_dual_energy", true),
       .gamma0 = configMap.getValue<real_t>("hydro", "gamma0", 1.4),
       .smallr = configMap.getValue<real_t>("hydro", "smallr", 1e-10),
       .smallp = configMap.getValue<real_t>("hydro", "smallp", 1e-10),
       .smallc = configMap.getValue<real_t>("hydro", "smallc", 1e-10),
-      .use_dual_energy = configMap.getValue<bool>("hydro", "use_dual_energy", false),
       .dual_energy_threshold = configMap.getValue<real_t>("hydro", "dual_energy_threshold", 0.1) 
     };
   }
 
   int ndim;
+  bool use_dual_energy;
   real_t gamma0;
   real_t smallr;
   real_t smallp;
   real_t smallc;
-  bool use_dual_energy;
   real_t dual_energy_threshold;
 };
 

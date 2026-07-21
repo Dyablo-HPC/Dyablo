@@ -81,7 +81,7 @@ struct AnalyticalFormula_MHD_isodensity_vortex : public AnalyticalFormula_base_M
         res.By  = B0 + dBy;
         res.Bz  = B0 + dBz;
 
-        HyperbolicPolicy_State_GLMMHD policy ({ndim, gamma0});
+        HyperbolicPolicy_State_GLMMHD policy ({ndim, true, gamma0});
         ConsState cons_res = policy.primToCons(res);
         return cons_res; 
     } 

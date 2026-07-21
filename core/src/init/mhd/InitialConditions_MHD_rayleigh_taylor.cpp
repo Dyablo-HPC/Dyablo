@@ -96,6 +96,7 @@ struct AnalyticalFormula_MHD_RayleighTaylor : public AnalyticalFormula_base_MHD
     res.rho_u = rho*u;
     res.rho_v = rho*v;
     res.rho_w = rho*w;
+    res.rho_S = P * Kokkos::pow(rho, 1.0-gamma0);
     res.e_tot = Ek + P / (gamma0-1.0) + 0.5 * (B0x*B0x + B0y*B0y);
     res.Bx = B0x;
     res.By = B0y;
