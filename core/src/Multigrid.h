@@ -92,22 +92,99 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.bz, "bx should be equal to bz" );
     this->level_max = level_coarse + Kokkos::log2( bx ) - 1;
     DYABLO_ASSERT_HOST_DEBUG( level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
-    std::vector<UniformView_t> uniform_grids(this->level_max + 1);
-    const uint32_t ncells_tot = 1 << (3*level_max); // TODO: Do better? Like only allocate max number of cells at a given level
+    const uint32_t ncells_tot = 1 << (3*level_max);
     Kokkos::View<uint32_t*> tmp_indices("recv_indices", ncells_tot);
     Kokkos::View<real_u_t*> tmp_cells("recv_cells", ncells_tot*max_tmp_fields);
+
+    // MPI Ranks
+    constexpr int level_nompi = 3; // TODO: Should be given by parameter file. Set to level=5, meaning 32^3 for the moment
+    int mpi_size = GlobalMpiSession::get_comm_world().MPI_Comm_size();
+    int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
+    int logsize = std::log2(mpi_size) / 3.;
+    int nranks_level_max = 1 << (3*logsize);
+
+    /* if (mpi_rank >= nranks_level_max)
+      return; */
+
+    std::vector<int> ntasks_per_level(level_max);
+    std::vector<std::array<int,27>> neighbouring_ranks_per_level(level_max);
+    for (level_t level = 0; level <= level_max; level++)
+    {
+      if (level <= level_nompi)
+        ntasks_per_level[level] = 1;
+      else
+        ntasks_per_level[level] = nranks_level_max; // TODO: Change nranks as a function of work load per GPU
+    }
+    this->ntasks_per_level = ntasks_per_level;
+
+    // Neighbours
+    int dim = 3;
+    uint32_t ix = morton_extract_coord<IX>(dim, mpi_rank);
+    uint32_t iy = morton_extract_coord<IY>(dim, mpi_rank);
+    uint32_t iz = morton_extract_coord<IZ>(dim, mpi_rank);
+    if (mpi_rank >= nranks_level_max)
+    {
+      for (level_t level = level_nompi + 1; level <= level_max; level++)
+      {
+        int nranks_1d = std::cbrt(ntasks_per_level[level]);
+        for (int dz = -1; dz <= 1; dz++)
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+          int ix_n = (ix + dx ) % nranks_1d;
+          int iy_n = (iy + dy ) % nranks_1d;
+          int iz_n = (iz + dz ) % nranks_1d;
+          int rank_n = compute_morton_key(ix_n, iy_n, iz_n);
+          neighbouring_ranks_per_level[level][(dz+1)*9 + (dy+1)*3 + (dx+1)] = rank_n;
+        }
+      }
+    }
+    this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
+
+    // Unigrid
+    std::vector<UniformView_t> uniform_grids(this->level_max + 1);
     constexpr real_u_t minus_one = -1.;
     
     for (level_t level = 0; level <= level_max; level++)
     {
-      const uint32_t nCells_1d = 1 << level;
+      uint32_t nCells_1d = 1 << level;
+      if (level > level_nompi)
+        nCells_1d = nCells_1d/std::cbrt(ntasks_per_level[level]) + 1;
+
       uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
       auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask+1)));
       Kokkos::deep_copy(mask_view, minus_one);
+      if (mpi_rank == 0) printf("UniformGrid: Level %d ncells_1d %d ntasks %d\n", level, nCells_1d, ntasks_per_level[level]);
     }
     this->uniform_grids = uniform_grids;
     this->tmp_indices = tmp_indices;
     this->tmp_cells = tmp_cells;
+
+    // Fill ghost views
+    // Create vector of view/array to keep data
+    for (level_t level = level_nompi + 1; level <= level_max; level++)
+    {
+      const int tasks = ntasks_per_level[level];
+      if (mpi_rank >= tasks)
+        continue;
+      const uint32_t N = 1 << level;
+      const uint32_t Np1 = N + 1;
+      Kokkos::View<uint32_t*> tmp_indices_faces("tmp_indices_faces", 6*N*N);
+      Kokkos::View<uint32_t*> tmp_indices_edges("tmp_indices_edges", 12*N);
+      
+      Kokkos::Array<uint32_t,8> tmp_indices_corners = {
+        0,  // (x = 0, y = 0, z = 0)
+        Np1, // (x = 1, y = 0, z = 0)
+        Np1*Np1, // (x = 0, y = 1, z = 0)
+        Np1*(Np1+1), // (x = 1, y = 1, z = 0)
+        Np1*(Np1*Np1 - (Np1 + 1)), // (x = 0, y = 0, z = 1)
+        Np1*Np1*(Np1 - 1), // (x = 1, y = 0, z = 1)
+        Np1*(Np1*Np1 - 1), // (x = 0, y = 1, z = 1)
+        Np1*Np1*Np1 // (x = 1, y = 1, z = 1)
+      };
+      
+    }
+    // tmp_indices_faces, tmp_indices_corners, tmp_indices_edges
   };
   ~UniformGrid() = default;
 
@@ -503,6 +580,10 @@ private:
   Kokkos::Array<bool,3> periodic;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_max; // Max cell level
+  // MPI
+  std::vector<int> ntasks_per_level;
+  std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
+  std::vector<Kokkos::View<uint32_t*>> tmp_indices_faces, tmp_indices_edges, tmp_indices_corners;
   // TODO: Find a way to connect the stencils to the theory implementation 
   // without having to rewrite them for each implementation. 
   // Maybe by having a stencil provider in the theory implementation that can be called in the kernels?
