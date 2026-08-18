@@ -226,7 +226,7 @@ public:
   template<int Index>
   Kokkos::View<real_u_t*> send_buffer_faces(const int level)
   {
-    const int N = 2 << level;
+    const int N = 1 << level;
     auto grid = this->uniform_grids[level];
     auto tmp_cells = this->tmp_cells;
     Kokkos::parallel_for("Residual", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, 6}),
@@ -251,8 +251,8 @@ public:
   template<int Index>
   void exchange_faces(const int level)
   {
-    const int ncells_1d = 2 << level;
-    auto send_buffer_faces = send_buffer_faces<Index>(level);
+    //const int ncells_1d = 1 << level;
+    //auto send_buffer_faces = send_buffer_faces<Index>(level);
   }
 
   template<int Index>
@@ -382,43 +382,207 @@ public:
   template <typename Function, typename... Reducer_t>
   void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
   {
-    const size_t N = this->uniform_grids[level].extent(0);
-    Kokkos::parallel_reduce( kernel_name, 
-      Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
-      KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, typename Reducer_t::value_type&... update )
-    {
-      f( i, j, k, update... );
-    }, reducer...);
+    const int ntasks = this->ntasks_per_level[level];
+    if (ntasks == 1)
+      reduce_cell<false>(kernel_name, level, f, reducer...);
+    else
+      reduce_cell<true>(kernel_name, level, f, reducer...);
   }
 
   template <typename Function>
   void foreach_cell(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const size_t N = this->uniform_grids[level].extent(0);
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
-    { 
-      f( i, j, k );
-    });
+    const int ntasks = this->ntasks_per_level[level];
+    if (ntasks == 1)
+      foreach_cell<false>(kernel_name, level, f);
+    else
+      foreach_cell<true>(kernel_name, level, f);
   }
 
   template <bool is_red, typename Function>
   void foreach_gauss_seidel(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const size_t N = this->uniform_grids[level].extent(0);
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N/2, N, N}),
-      KOKKOS_CLASS_LAMBDA(size_t i, const size_t j, const size_t k)
+    const int ntasks = this->ntasks_per_level[level];
+    if (ntasks == 1)
+      foreach_gauss_seidel<is_red, false>(kernel_name, level, f);
+    else
+      foreach_gauss_seidel<is_red, true>(kernel_name, level, f);
+  }
+
+  template <bool has_ghosts, typename Function, typename... Reducer_t>
+  void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  {
+    const size_t N = 1 << level;
+    Kokkos::parallel_reduce( kernel_name, 
+      Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
+      KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, typename Reducer_t::value_type&... update )
+    {
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update... );
+    }, reducer...);
+  }
+
+  template <bool has_ghosts, typename Function>
+  void foreach_cell(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const size_t N = 1 << level;
+    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
+      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
-      i *= 2;
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
+    });
+  }
+
+  template <bool has_ghosts, typename Function>
+  void foreach_cell_interior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const size_t N = 1 << level;
+    const size_t M = N - 2; // size of update region
+    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M, M, M}),
+      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+    { 
+      f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts );
+    });
+  }
+
+  template <bool has_ghosts, typename Function>
+  void foreach_cell_exterior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const size_t N = 1 << level;
+    const int M = N - 2; // size of interior region
+    const int n_xfaces = 2*M*M;
+    const int n_yfaces = 2*N*M;
+    const int n_zfaces = 2*N*N;
+    const int n_tot = n_xfaces + n_yfaces + n_zfaces;
+    
+    Kokkos::parallel_for(kernel_name, n_tot,
+      KOKKOS_LAMBDA(int index)
+    { 
+      int i,j,k;
+      
+      if (index < n_xfaces) // X face
+      {
+        const int face = index / (M*M);
+        index = index % (M*M);
+        i = face*(N-1);
+        k = index / M;
+        j = index - k*M + 1;
+        k += 1;
+      }
+      else if (index < (n_xfaces + n_yfaces)) // Y face
+      {
+        index -= n_xfaces;
+        const int face = index / (N*M);
+        index = index % (N*M);
+        j = face*(N-1);
+        k = (index / N);
+        i = index - k*N;
+        k += 1;
+      }
+      else // Z face
+      {
+        index -= n_xfaces + n_yfaces;
+        const int face = index / (N*N);
+        index = index % (N*N);
+        k = face*(N-1);
+        j = (index / N);
+        i = index - j*N;
+      }
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
+    });
+  }
+
+  template <bool is_red, bool has_ghosts, typename Function>
+  void foreach_gauss_seidel(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int N = 1 << level;
+    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N/2, N, N}),
+      KOKKOS_LAMBDA(int i, const int j, const int k)
+    { 
+      const int parity = ((j + k) & 1);
       if constexpr (is_red)
-      {
-        i += ((i + j + k) % 2) == 0;
-      }
+        i = 2 * i + 1 - parity;
       else
+        i = 2 * i + parity;
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
+    });
+  }
+  template <bool is_red, bool has_ghosts, typename Function>
+  void foreach_gauss_seidel_interior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int N = 1 << level;
+    const int M = N - 2; // size of update region
+    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M/2, M, M}),
+      KOKKOS_LAMBDA(int i, const int j, const int k)
+    { 
+      const int parity = ((j + k) & 1);
+      if constexpr (!is_red) // In 3D, interior colouring is opposite of full cube.
+        i = 2 * i + 1 - parity;
+      else
+        i = 2 * i + parity;
+      f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts );
+    });
+  }
+
+  template <bool is_red, bool has_ghosts, typename Function>
+  void foreach_gauss_seidel_exterior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const size_t N = 1 << level;
+    const int M = N - 2; // size of interior region
+    const int n_xfaces = 2*M*M;
+    const int n_yfaces = 2*N*M;
+    const int n_zfaces = 2*N*N;
+    const int n_tot = n_xfaces + n_yfaces + n_zfaces;
+    
+    Kokkos::parallel_for(kernel_name, n_tot/2,
+      KOKKOS_LAMBDA(int index)
+    { 
+      index *= 2;
+      int i,j,k;
+      
+      if (index < n_xfaces) // X face
       {
-        i += (i + j + k) % 2;
+        const int face = index / (M*M);
+        index = index % (M*M);
+        i = face*(N-1);
+        k = index / M;
+        j = index - k*M;
+        k += 1;
+        const int parity = ((i + k) & 1);
+        if constexpr (!is_red)
+          j += 2 - parity;
+        else
+          j += 1 + parity;
       }
-      f( i, j, k );
+      else if (index < (n_xfaces + n_yfaces)) // Y face
+      {
+        index -= n_xfaces;
+        const int face = index / (N*M);
+        index = index % (N*M);
+        j = face*(N-1);
+        k = index / N;
+        i = index - k*N;
+        k += 1;
+        const int parity = ((j + k) & 1);
+        if constexpr (is_red)
+          i += 1 - parity;
+        else
+          i += parity;
+      }
+      else // Z face
+      {
+        index -= n_xfaces + n_yfaces;
+        const int face = index / (N*N);
+        index = index % (N*N);
+        k = face*(N-1);
+        j = index / N;
+        i = index - j*N;
+        const int parity = ((k + j) & 1);
+        if constexpr (is_red)
+          i += 1 - parity;
+        else
+          i += parity;
+      }
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
     });
   }
 
