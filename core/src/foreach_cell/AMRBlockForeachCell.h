@@ -432,6 +432,63 @@ public:
 
       return CellIndex{};
     }
+
+    KOKKOS_INLINE_FUNCTION
+    LightOctree::OctantIndex getOct(uint32_t iOct_in) const
+    {
+      using OctantIndex = LightOctree::OctantIndex;
+      DYABLO_ASSERT_KOKKOS_DEBUG( iOct_in < iOct_count(), "iOct_in out of range" );
+
+      if constexpr (_leaves_local)
+      {
+        if( iOct_in < nbOcts() )
+        {
+          return OctantIndex{
+              .iOct = iOct_in,
+              .isGhost=false,
+              .isIntermediate=false,
+            };
+        }
+      }
+      if constexpr (_leaves_ghost)
+      {
+        if( iOct_in >= nbOcts() 
+         && iOct_in < nbOcts()+nbGhosts() )
+        {
+          return OctantIndex{
+              .iOct = iOct_in - nbOcts(),
+              .isGhost=true,
+              .isIntermediate=false,
+            };
+        }
+      }
+      if constexpr (_intermediates_local)
+      {
+        if( iOct_in >= nbOcts()+nbGhosts() 
+         && iOct_in < nbOcts()+nbGhosts()+nbIntermediateOcts() )
+        {
+          return OctantIndex{
+              .iOct = iOct_in - nbOcts() - nbGhosts(),
+              .isGhost=false,
+              .isIntermediate=true,
+            };
+        }
+      }
+      if constexpr (_intermediates_ghost)
+      {
+        if( iOct_in >= nbOcts()+nbGhosts()+nbIntermediateOcts()
+         && iOct_in < nbOcts()+nbGhosts()+nbIntermediateOcts()+nbIntermediateGhosts() )
+        {
+          return OctantIndex{
+              .iOct = iOct_in - nbOcts() - nbGhosts() - nbIntermediateOcts(),
+              .isGhost=true,
+              .isIntermediate=true,
+            };
+        }
+      }
+
+      return OctantIndex{};
+    }
   };
   using IterationSpace_fullArray = IterationSpace_fullArray_impl<true, false, false, false>;
   using IterationSpace_fullArray_ghost = IterationSpace_fullArray_impl<false, true, false, false>;
