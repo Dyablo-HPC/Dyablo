@@ -70,6 +70,26 @@ public:
 
     return iCell;
   }
+
+  using OctantIndex = LightOctree::OctantIndex;
+  KOKKOS_INLINE_FUNCTION
+  OctantIndex getOct(uint32_t iOct_in) const
+  {
+    OctantIndex iOct_out = full_array.getOct(iOct_in);
+
+    uint32_t iOct_filtered = 0;
+    if(      !iOct_out.isGhost && !iOct_out.isIntermediate )
+        iOct_filtered = iOcts_locals(iOct_out.iOct);
+    else if(  iOct_out.isGhost && !iOct_out.isIntermediate )
+        iOct_filtered = iOcts_ghosts(iOct_out.iOct);
+    else if( !iOct_out.isGhost &&  iOct_out.isIntermediate )
+        iOct_filtered = iOcts_intermediates(iOct_out.iOct);
+    else//if( iOct_out.isGhost &&  iOct_out.isIntermediate )
+        iOct_filtered = iOcts_intermediate_ghosts(iOct_out.iOct);
+    iOct_out.iOct = iOct_filtered;
+
+    return iOct_out;
+  }
 };
 
 /***
