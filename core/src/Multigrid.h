@@ -3125,7 +3125,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
       const int ntasks_fine = uniform_grids.ntasks_at_level(level_grid_max - ilevel_diff + 1);
       const int ntasks_coarse = uniform_grids.ntasks_at_level(level_grid_max - ilevel_diff);
       uniform_grids.restriction<without_mask_filter, Mask, Mask>(level_grid_max - ilevel_diff);
-      if (ntasks_coarse == ntasks_fine)
+      if (ntasks_coarse != ntasks_fine)
         uniform_grids.gather<Mask>(level_grid_max);
     }
   }
