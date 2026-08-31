@@ -287,9 +287,13 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N));
-    Kokkos::parallel_for("Residual", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, 6}),
-      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t face)
+    Kokkos::parallel_for("Residual", 6*N*N,
+      KOKKOS_LAMBDA(int index)
     { 
+      const int face = index / (N*N);
+      index = index % (N*N);
+      const int j = index / N;
+      const int i = index - j*N;
       int x, y, z;
 
       switch (face) 
@@ -310,9 +314,13 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N, 12*N*N));
-    Kokkos::parallel_for("Residual", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, 6}),
-      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t face)
+    Kokkos::parallel_for("Residual", 6*N*N,
+      KOKKOS_LAMBDA(int index)
     { 
+      const int face = index / (N*N);
+      index = index % (N*N);
+      const int j = index / N;
+      const int i = index - j*N;
       int x, y, z;
       switch (face) 
       {
@@ -430,8 +438,7 @@ public:
   {
     const int ntasks = this->ntasks_at_level(level);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    if (ntasks == 1 || mpi_rank >= ntasks)
-      return;
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
     
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
@@ -478,8 +485,7 @@ public:
   {
     const int ntasks = this->ntasks_at_level(level);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    if (ntasks == 1 || mpi_rank >= ntasks)
-      return;
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
     
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
@@ -553,10 +559,12 @@ public:
   template<int Index>
   void gather(const int level)
   {
+    const int ntasks_fine = this->ntasks_at_level(level+1);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (mpi_rank >= ntasks_fine) return;    
     const int ntasks = this->ntasks_at_level(level);
     auto grid = this->uniform_grids[level];
     int N = grid.extent(0) / 2;  
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     std::vector<MPI_Request_t> mpi_requests;
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
@@ -572,10 +580,13 @@ public:
         }
       }
       // Send data
+      const int cube_x = mpi_rank % 2;
+      const int cube_y = (mpi_rank / 2) % 2;
+      const int cube_z = mpi_rank / 4;      
       auto send_grid = Kokkos::subview(grid, 
-                          std::make_pair(0, N), 
-                          std::make_pair(0, N), 
-                          std::make_pair(0, N), 
+                          std::make_pair(N*cube_x, N*(cube_x+1)), 
+                          std::make_pair(N*cube_y, N*(cube_y+1)), 
+                          std::make_pair(N*cube_z, N*(cube_z+1)), 
                           Index);
       Kokkos::parallel_for("Pack send", N*N*N,
         KOKKOS_LAMBDA (const int index)
@@ -584,7 +595,6 @@ public:
         const int j = (index - k*N*N)/N;
         const int i = index - k*N*N - j*N;
         send_data(index) = send_grid(i, j, k);
-        //printf("Rank %d ijk %d %d %d value %.8e\n", mpi_rank, i,j,k, send_data(index));
       });
       Kokkos::fence();
       this->MPI_Isend(send_data, 0, mpi_rank, mpi_requests);
@@ -603,7 +613,6 @@ public:
           const int j = (idx - k*N*N)/N;
           const int i = idx - k*N*N - j*N;
           grid(cube_x * N + i, cube_y * N + j, cube_z * N + k, Index) = recv_data(index);
-          //printf("Index %d cube %d %d %d ijk %d %d %d value %.8e\n", index, cube_x, cube_y, cube_z, i, j, k, recv_data(index));
         });
       }
     }
@@ -618,12 +627,14 @@ public:
   template<int Index>
   void scatter(const int level)
   {
+    const int ntasks_fine = this->ntasks_at_level(level+1);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (mpi_rank >= ntasks_fine) return;
+
     // Scatter data from 1 rank into 8, accounting for ghosts, therefore needs overlap.
     const int ntasks = this->ntasks_at_level(level);
     const int has_ghosts = (ntasks > 1);
     const auto grid_coarse = this->uniform_grids[level];
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    if (mpi_rank == 0) printf("Scatter!\n");
     if (has_ghosts)
     {
       // TODO: Implement that later
@@ -740,9 +751,8 @@ public:
     for (level_t level = level_max; level > level_min; level--)
     {
       smoothing<kernel_mode, zero_initialise>(level, Npre);
+      exchange_faces<Sol>(level);
       residual<kernel_mode>(level);
-      norm = L2_norm<Res>(level);
-      if (mpi_rank == 0) printf("Rank %d level %d ntasks %d Res %.8e\n", mpi_rank, level, ntasks[level], norm);
       restriction<mask_filter, Rhs, Res>(level - 1);
 
       if (ntasks[level] != ntasks[level - 1])
@@ -751,6 +761,8 @@ public:
 
     // Compute coarsest solve
     smoothing<kernel_mode, zero_initialise>(level_min, Npre);
+    real_u_t norm = L2_norm<Sol>(level_min);
+    if (mpi_rank == 0) printf("Rank %d level_coarsest %d ntasks %d Sol %.8e\n", mpi_rank, level_min, ntasks[level_min], norm);
 
     // Coarse to fine sweep
     for (level_t level = level_min + 1; level <= level_max; level++)
@@ -758,17 +770,11 @@ public:
       if (ntasks[level] != ntasks[level - 1])
         scatter<Sol>(level-1);
 
-      norm = L2_norm<Sol>(level);
-      if (mpi_rank == 0) printf("Rank %d level %d ntasks %d Before prolong %.8e\n", mpi_rank, level, ntasks[level], norm);
       prolongation<mask_filter>(level);
-      norm = L2_norm<Sol>(level);
-      if (mpi_rank == 0) printf("Rank %d level %d ntasks %d After prolong %.8e\n", mpi_rank, level, ntasks[level], norm);
       exchange_faces<Sol>(level);
       smoothing<kernel_mode>(level, Npost);
       exchange_faces<Sol>(level);
       exchange_edges_and_corners<Sol>(level);
-      norm = L2_norm<Sol>(level);
-      if (mpi_rank == 0) printf("Rank %d level %d ntasks %d Post smooth %.8e\n", mpi_rank, level, ntasks[level], norm);
     }
   };
 
@@ -1041,6 +1047,10 @@ public:
   template <KernelMode kernel_mode, bool zero_initialise = false>
   void smoothing(const level_t level, const uint32_t Niter)
   {
+    const int ntasks = this->ntasks_at_level(level);
+    const int ntasks_finest = this->ntasks_at_level(this->level_max);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
     DYABLO_ASSERT_HOST_DEBUG( Niter != 0, "Niter should not be equal to zero" );  
     for (uint32_t iter = 0; iter < Niter; iter++)
     {
@@ -1077,6 +1087,11 @@ public:
   template <KernelMode kernel_mode>
   void residual(const level_t level)
   {
+    const int ntasks = this->ntasks_at_level(level);
+    const int ntasks_finest = this->ntasks_at_level(this->level_max);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
+
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
@@ -1115,6 +1130,11 @@ public:
 
   void initialise_lhs_from_rhs(const level_t level)
   {
+    const int ntasks = this->ntasks_at_level(level);
+    const int ntasks_finest = this->ntasks_at_level(this->level_max);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
+
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
@@ -1214,6 +1234,11 @@ public:
   template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren>
   void restriction(const level_t level)
   {
+    const int ntasks = this->ntasks_at_level(level+1);
+    const int ntasks_finest = this->ntasks_at_level(this->level_max);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
+
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( (level+1) <= level_max, "Requesting uniform grid fields at level "+std::to_string(level+1)+" but max level is "+std::to_string(level_max) );
     const int ntasks_fine = this->ntasks_at_level(level+1);
@@ -1222,10 +1247,17 @@ public:
     const int has_ghosts_fine = (ntasks_fine > 1);
     const int Nf = this->uniform_grids[level+1].extent(0) - 2*has_ghosts_fine;
     const int Nc = Nf/2;
+    int cube_x(0), cube_y(0), cube_z(0);
+    if (ntasks_coarse < ntasks_fine)
+    {
+      cube_x = mpi_rank % 2;
+      cube_y = (mpi_rank / 2) % 2;
+      cube_z = mpi_rank / 4;
+    }
     auto grid_coarse = Kokkos::subview(this->uniform_grids[level], 
-                std::make_pair(has_ghosts_coarse, Nc + has_ghosts_coarse), 
-                std::make_pair(has_ghosts_coarse, Nc + has_ghosts_coarse), 
-                std::make_pair(has_ghosts_coarse, Nc + has_ghosts_coarse), 
+                std::make_pair(has_ghosts_coarse + Nc*cube_x, has_ghosts_coarse + Nc*(cube_x+1)), 
+                std::make_pair(has_ghosts_coarse + Nc*cube_y, has_ghosts_coarse + Nc*(cube_y+1)), 
+                std::make_pair(has_ghosts_coarse + Nc*cube_z, has_ghosts_coarse + Nc*(cube_z+1)), 
                 Kokkos::ALL()); 
     auto grid_fine = Kokkos::subview(this->uniform_grids[level+1], 
                 std::make_pair(has_ghosts_fine, Nc + has_ghosts_fine), 
@@ -1333,6 +1365,11 @@ public:
   template<bool mask_filter>
   void prolongation(const level_t level)
   {
+    const int ntasks = this->ntasks_at_level(level);
+    const int ntasks_finest = this->ntasks_at_level(this->level_max);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
+
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid_fine = this->uniform_grids[level];
@@ -1342,7 +1379,6 @@ public:
     const Kokkos::Array<bool, 3> periodic = this->periodic;
     const int has_ghosts_coarse = (this->ntasks_at_level(level-1) > 1);
     const int has_ghosts_fine = (this->ntasks_at_level(level) > 1);
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     foreach_cell("Prolongation", level,
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
@@ -2329,21 +2365,16 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   {
     const int coarsest_amr_level = - 1 + ilevel - pdata->mg_amr_level_range;
     compute_mask(uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
-    printf("Injection %d\n", ilevel);
 
     multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
-    printf("Prolong + coarse-fine %d\n", ilevel);
     prolongation_and_coarse_fine_transition(ilevel, iterationspace_levels, Iresidual, Isolution);
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, ilevel, ghost_comms, subset_levels, mpi_comm);
     // Truncation
-    printf("Op stencil %d\n", ilevel);
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
-    printf("Restrictino %d\n", ilevel);
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, ilevel - 1, ghost_comms, subset_levels, mpi_comm);
-    printf("Op stencil coarse %d\n", ilevel);
     operator_stencil<KernelMode::MASKED_UNIFORM>(ilevel - 1, iterationspace_levels);
     const real_t truncation = truncation_norm(ilevel - 1, iterationspace_levels);
     const real_t threshold = epsilon * truncation;
@@ -2681,7 +2712,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   Kokkos::View<int*> send_indices("send indices", total_send_count);
   Kokkos::View<int*> recv_indices("recv indices", total_recv_count);
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
-  printf("Rank %d send_count %d\n", mpi_rank, total_send_count);
   const int ncells_1d = ncells_1d_tot / ntasks_1d;
 
   Kokkos::parallel_for("Restriction", total_send_count, 
@@ -2707,6 +2737,9 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     for (int16_t dx = 0; dx < 2; dx++)
     {
       CellIndex iCell_n = iCell.getNeighbor({dx,dy,dz}, search_local);
+      if constexpr (mask_filter)
+      if (U.at(iCell_n, Imask) < 0) continue;
+
       for (size_t n(0); n < N; n++)
         tmp[n] += U.at(iCell_n, iFields_children[n]);
     }
@@ -2856,9 +2889,8 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
   uniform_grids.MPI_Irecv(recv_data, recv_sizes_offsets, 0, mpi_requests);
   if (mpi_rank < ntasks)
   {
-    auto send_data = Kokkos::subview(data, std::make_pair(total_recv_count, total_recv_count + N*N*N));
     auto send_indices = uniform_grids.get_indices_recv_from_amr();
-    DYABLO_ASSERT_HOST_DEBUG(send_indices.size() == send_data.size(), "Indices and coarse grid size should be equal");
+    auto send_data = Kokkos::subview(data, std::make_pair(total_recv_count, total_recv_count + int(send_indices.size())));
     Kokkos::parallel_for("Pack coarse data", send_indices.size(),
       KOKKOS_LAMBDA (int index)
     {
@@ -2909,14 +2941,14 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
       { 
         const uint32_t di = ichild % 2;
         const uint32_t dj = (ichild / 2) % 2;
-        const uint32_t dk = (ichild / 4) % 2; 
+        const uint32_t dk = ichild / 4; 
         const CellIndex iCell = {iOct, 2*i + di, 2*j + dj, 2*k + dk, b, b, b};
         Ufulltree.at(iCell, Iresidual) = recv_data_rank(index);
       });
     });
   }
-  multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, level_coarse, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation<Target::LOCALS>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comms, subset_levels, mpi_comm);
+  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
 /**
@@ -3120,13 +3152,22 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
   {
     const level_t level_diff = level_coarse - level_min;
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
+    uniform_grids.exchange_faces<Mask>(level_grid_max);
+    uniform_grids.exchange_edges_and_corners<Mask>(level_grid_max);
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
     {
-      const int ntasks_fine = uniform_grids.ntasks_at_level(level_grid_max - ilevel_diff + 1);
-      const int ntasks_coarse = uniform_grids.ntasks_at_level(level_grid_max - ilevel_diff);
-      uniform_grids.restriction<without_mask_filter, Mask, Mask>(level_grid_max - ilevel_diff);
+      const int level = level_grid_max - ilevel_diff;
+      const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
+      const int ntasks_coarse = uniform_grids.ntasks_at_level(level);
+      uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
       if (ntasks_coarse != ntasks_fine)
-        uniform_grids.gather<Mask>(level_grid_max);
+      {
+        uniform_grids.gather<Mask>(level);
+        uniform_grids.scatter<Mask>(level);
+        // TODO: Actually need some kind of pre-gather exchange instead of scatter here
+      }
+      uniform_grids.exchange_faces<Mask>(level);
+      uniform_grids.exchange_edges_and_corners<Mask>(level);
     }
   }
 }
