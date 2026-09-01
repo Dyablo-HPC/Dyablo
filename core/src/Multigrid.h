@@ -103,8 +103,8 @@ public:
 
     // MPI Ranks
     constexpr int level_nompi = 3; // TODO: Should be given by parameter file. Set to level=5, meaning 32^3 for the moment
-    int mpi_size = GlobalMpiSession::get_comm_world().MPI_Comm_size();
-    int mpi_rank = GlobalMpiSession::get_comm_world().MPI_Comm_rank();
+    int mpi_size = mpi_comm.MPI_Comm_size();
+    int mpi_rank = mpi_comm.MPI_Comm_rank();
     int logsize = std::log2(mpi_size) / 3.;
     int nranks_level_max = 1 << (3*logsize);
 
@@ -564,64 +564,61 @@ public:
     if (mpi_rank >= ntasks_fine) return;    
     const int ntasks = this->ntasks_at_level(level);
     auto grid = this->uniform_grids[level];
-    int N = grid.extent(0) / 2;  
+    const int has_ghost = (ntasks > 1);
+    int N = grid.extent(0) / 2 - has_ghost;  
     std::vector<MPI_Request_t> mpi_requests;
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
-    if (ntasks == 1)
+
+    // Prepare recv buffers
+    if (mpi_rank < ntasks)
     {
-      // Prepare recv buffers
-      if (mpi_rank == 0)
+      for (int irank = 0; irank < 8; irank++)
       {
-        for (int irank = 0; irank < 8; irank++)
-        {
-          auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(irank*N*N*N, (irank+1)*N*N*N));
-          this->MPI_Irecv(recv_buffer, irank, irank, mpi_requests);
-        }
-      }
-      // Send data
-      const int cube_x = mpi_rank % 2;
-      const int cube_y = (mpi_rank / 2) % 2;
-      const int cube_z = mpi_rank / 4;      
-      auto send_grid = Kokkos::subview(grid, 
-                          std::make_pair(N*cube_x, N*(cube_x+1)), 
-                          std::make_pair(N*cube_y, N*(cube_y+1)), 
-                          std::make_pair(N*cube_z, N*(cube_z+1)), 
-                          Index);
-      Kokkos::parallel_for("Pack send", N*N*N,
-        KOKKOS_LAMBDA (const int index)
-      {
-        const int k = index / (N*N);
-        const int j = (index - k*N*N)/N;
-        const int i = index - k*N*N - j*N;
-        send_data(index) = send_grid(i, j, k);
-      });
-      Kokkos::fence();
-      this->MPI_Isend(send_data, 0, mpi_rank, mpi_requests);
-      this->MPI_Waitall(mpi_requests);
-      if (mpi_rank == 0)
-      {
-        Kokkos::parallel_for("Gather recv data", 8*N*N*N,
-          KOKKOS_LAMBDA(const int index)
-        {
-          const int cube = index / (N*N*N);
-          const int cube_z = cube / 4;
-          const int cube_y = (cube / 2) % 2;
-          const int cube_x = cube % 2;
-          const int idx = index % (N*N*N);
-          const int k = idx / (N*N);
-          const int j = (idx - k*N*N)/N;
-          const int i = idx - k*N*N - j*N;
-          grid(cube_x * N + i, cube_y * N + j, cube_z * N + k, Index) = recv_data(index);
-        });
+        const int rank = 8*mpi_rank + irank;
+        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(irank*N*N*N, (irank+1)*N*N*N));
+        this->MPI_Irecv(recv_buffer, rank, rank, mpi_requests);
       }
     }
-    else
+    // Send data
+    const int cube_x = mpi_rank % 2;
+    const int cube_y = (mpi_rank / 2) % 2;
+    const int cube_z = mpi_rank / 4;      
+    auto send_grid = Kokkos::subview(grid, 
+                        std::make_pair(has_ghost + N*cube_x, has_ghost + N*(cube_x+1)), 
+                        std::make_pair(has_ghost + N*cube_y, has_ghost + N*(cube_y+1)), 
+                        std::make_pair(has_ghost + N*cube_z, has_ghost + N*(cube_z+1)), 
+                        Index);
+    Kokkos::parallel_for("Pack send", N*N*N,
+      KOKKOS_LAMBDA (const int index)
     {
-      // TODO: Nothing yet
-      N -= 1;
-      printf("Issue!!!!\n");
-    }    
+      const int k = index / (N*N);
+      const int j = (index - k*N*N)/N;
+      const int i = index - k*N*N - j*N;
+      send_data(index) = send_grid(i, j, k);
+    });
+    Kokkos::fence();
+    this->MPI_Isend(send_data, mpi_rank/8, mpi_rank, mpi_requests);
+    this->MPI_Waitall(mpi_requests);
+
+    if (mpi_rank < ntasks)
+    {
+      Kokkos::parallel_for("Gather recv data", 8*N*N*N,
+        KOKKOS_LAMBDA(const int index)
+      {
+        const int cube = index / (N*N*N);
+        const int cube_z = cube / 4;
+        const int cube_y = (cube / 2) % 2;
+        const int cube_x = cube % 2;
+        const int idx = index % (N*N*N);
+        const int k = idx / (N*N);
+        const int j = (idx - k*N*N)/N;
+        const int i = idx - k*N*N - j*N;
+        grid( has_ghost + cube_x * N + i, 
+              has_ghost + cube_y * N + j, 
+              has_ghost + cube_z * N + k, Index) = recv_data(index);
+      });
+    }
   }
 
   template<int Index>
@@ -635,69 +632,34 @@ public:
     const int ntasks = this->ntasks_at_level(level);
     const int has_ghosts = (ntasks > 1);
     const auto grid_coarse = this->uniform_grids[level];
-    if (has_ghosts)
-    {
-      // TODO: Implement that later
-    }
-    else
-    {
-      const int N = grid_coarse.extent(0);
-      const int M = N/2 + 2; // Size to send to each rank
-      auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(7*M*M*M, 8*M*M*M));
-      std::vector<MPI_Request_t> mpi_requests;
-      if(mpi_rank > 0 && mpi_rank < 8)
-        this->MPI_Irecv(recv_buffer, 0, 0, mpi_requests);
+    const int N = grid_coarse.extent(0) - 2*has_ghosts;
+    const int M = N/2 + 2; // Size to send to each rank
+    auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(8*M*M*M, 9*M*M*M));
+    std::vector<MPI_Request_t> mpi_requests;
+    this->MPI_Irecv(recv_buffer, mpi_rank/8, mpi_rank, mpi_requests);
 
-      if (mpi_rank == 0)
+    if (mpi_rank < ntasks)
+    {
+      auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*M*M*M));
+      Kokkos::parallel_for("Pack scatter", 8*M*M*M,
+        KOKKOS_LAMBDA(int index) 
       {
-        auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(0, 7*M*M*M));
-        Kokkos::parallel_for("Pack scatter", 7*M*M*M,
-          KOKKOS_LAMBDA(int index) 
+        const int cube = index / (M*M*M);
+        const int cube_z = cube / 4;
+        const int cube_y = (cube / 2) % 2;
+        const int cube_x = cube % 2;
+        index = index % (M*M*M);
+        int k = index / (M*M);
+        int j = (index - k*M*M)/M;
+        int i = index - k*M*M - j*M;
+        if (has_ghosts)
         {
-          const int cube = 1 + index / (M*M*M);
-          const int cube_z = cube / 4 ;
-          const int cube_y = (cube / 2) % 2;
-          const int cube_x = cube % 2;
-          index = index % (M*M*M);
-          int k = index / (M*M);
-          int j = (index - k*M*M)/M;
-          int i = index - k*M*M - j*M;
-          k += cube_z*N/2 - 1;
-          j += cube_y*N/2 - 1;
-          i += cube_x*N/2 - 1;
-          if (k == -1)
-            k = N - 1;
-          else if (k == N)
-            k = 0;
-          if (j == -1)
-            j = N - 1;
-          else if (j == N)
-            j = 0;
-          if (i == -1)
-            i = N - 1;
-          else if (i == N)
-            i = 0;
-          send_buffer(index + (cube-1)*M*M*M) = grid_coarse(i, j, k, Index);
-        });
-        Kokkos::fence();
-        for (int irank = 1; irank < 8; irank++)
-        {
-          auto send_data = Kokkos::subview(send_buffer, std::make_pair((irank - 1)*M*M*M, irank*M*M*M));
-          this->MPI_Isend(send_data, irank, 0, mpi_requests);
+          k += cube_z*N/2;
+          j += cube_y*N/2;
+          i += cube_x*N/2;
         }
-      }
-      this->MPI_Waitall(mpi_requests);
-      if (mpi_rank < 8 && mpi_rank > 0)
-      {
-        Kokkos::parallel_for("Unpack scatter", M*M*M,
-          KOKKOS_LAMBDA(int index) 
+        else // Only 1 task
         {
-          int k = index / (M*M);
-          int j = (index - k*M*M)/M;
-          int i = index - k*M*M - j*M;
-          const int cube_z = mpi_rank / 4;
-          const int cube_y = (mpi_rank / 2) % 2;
-          const int cube_x = mpi_rank % 2;
           k += cube_z*N/2 - 1;
           j += cube_y*N/2 - 1;
           i += cube_x*N/2 - 1;
@@ -713,11 +675,53 @@ public:
             i = N - 1;
           else if (i == N)
             i = 0;
-          grid_coarse(i, j, k, Index) = recv_buffer(index);
-        });
+        }
+        send_buffer(index + cube*M*M*M) = grid_coarse(i, j, k, Index);
+      });
+      Kokkos::fence();
+      for (int irank = 0; irank < 8; irank++)
+      {
+        const int rank = 8*mpi_rank+ irank;
+        auto send_data = Kokkos::subview(send_buffer, std::make_pair(irank*M*M*M, (irank+1)*M*M*M));
+        this->MPI_Isend(send_data, rank, rank, mpi_requests);
       }
     }
-
+    this->MPI_Waitall(mpi_requests);
+    Kokkos::parallel_for("Unpack scatter", M*M*M,
+      KOKKOS_LAMBDA(int index) 
+    {
+      int k = index / (M*M);
+      int j = (index - k*M*M)/M;
+      int i = index - k*M*M - j*M;
+      const int cube_z = mpi_rank / 4;
+      const int cube_y = (mpi_rank / 2) % 2;
+      const int cube_x = mpi_rank % 2;
+      if (has_ghosts)
+      {
+        k += cube_z*N/2;
+        j += cube_y*N/2;
+        i += cube_x*N/2;
+      }
+      else // Only 1 task
+      {
+        k += cube_z*N/2 - 1;
+        j += cube_y*N/2 - 1;
+        i += cube_x*N/2 - 1;
+        if (k == -1)
+          k = N - 1;
+        else if (k == N)
+          k = 0;
+        if (j == -1)
+          j = N - 1;
+        else if (j == N)
+          j = 0;
+        if (i == -1)
+          i = N - 1;
+        else if (i == N)
+          i = 0;
+      }
+      grid_coarse(i, j, k, Index) = recv_buffer(index);
+    });
   }
 
   template<KernelMode kernel_mode>
@@ -2509,7 +2513,7 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   UniformGrid& uniform_grids, 
   IterationSpace_levels& iterationspace_levels,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
-{ // TODO: Add Target?
+{
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
@@ -2527,7 +2531,6 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   // TODO: Iterate over parents? If so, take care of not counting ghosts
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
-  // TODO: Better selection for masked data. SHould already be ni the iterationspace
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
   const int mpi_size = mpi_comm.MPI_Comm_size();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
@@ -2625,7 +2628,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   UniformGrid& uniform_grids, 
   IterationSpace_levels& iterationspace_levels,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
-{ // TODO: Add Target?
+{
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
@@ -2643,7 +2646,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   // TODO: Iterate over parents? If so, take care of not counting ghosts
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
-  // TODO: Better selection for masked data. SHould already be ni the iterationspace
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
   auto mpi_size = mpi_comm.MPI_Comm_size();
   const uint32_t b = iter_space_level.bx() / 2;
@@ -2711,7 +2713,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   Kokkos::View<real_u_t*> recv_data("recv_buffer", total_recv_count*N);
   Kokkos::View<int*> send_indices("send indices", total_send_count);
   Kokkos::View<int*> recv_indices("recv indices", total_recv_count);
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const int ncells_1d = ncells_1d_tot / ntasks_1d;
 
   Kokkos::parallel_for("Restriction", total_send_count, 
