@@ -162,19 +162,19 @@ public:
     if( ndim == 3 )
     {
       if( use_dual_energy )
-        std::tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w) 
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w) 
           = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::Irho_vz );
       else
-        std::tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w) 
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w) 
           = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz );
     }
     else
     {
       if( use_dual_energy )
-        std::tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v) 
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v) 
           = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy);
       else
-        std::tie(u.rho, u.e_tot, u.rho_u, u.rho_v) 
+        dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v) 
           = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy);        
     }
 
@@ -191,19 +191,19 @@ public:
     {
       if( use_dual_energy )
         U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::Irho_vz )
-          = std::tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w);
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v, u.rho_w);
       else
         U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz )
-          = std::tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w);        
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v, u.rho_w);        
     }
     else
     {
       if( use_dual_energy )
         U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy)
-          = std::tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v);
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_S, u.rho_u, u.rho_v);
       else
          U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy)
-          = std::tie(u.rho, u.e_tot, u.rho_u, u.rho_v);     
+          = dyablo_tuple_tie(u.rho, u.e_tot, u.rho_u, u.rho_v);     
     }
   }
 
@@ -215,24 +215,24 @@ public:
 
     if( ndim == 3 )
     {
-      auto [rho, e_tot, rho_u, rho_v, rho_w] 
-        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy, V::Irho_vz );
+      auto [rho, e_tot, rho_S, rho_u, rho_v, rho_w] 
+        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy, V::Irho_vz );
       Kokkos::atomic_add( &rho, u.rho );
       Kokkos::atomic_add( &e_tot, u.e_tot );
       if (use_dual_energy)
-        Kokkos::atomic_add(&U.at(iCell, ConsState::VarIndex::Irho_S), u.rho_S);
+        Kokkos::atomic_add(&rho_S, u.rho_S);
       Kokkos::atomic_add( &rho_u, u.rho_u );
       Kokkos::atomic_add( &rho_v, u.rho_v );
       Kokkos::atomic_add( &rho_w, u.rho_w );
     }
     else
     {
-      auto [rho, e_tot, rho_u, rho_v] 
-        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_vx, V::Irho_vy );
+      auto [rho, e_tot, rho_S, rho_u, rho_v] 
+        = U.at( iCell, V::Irho, V::Ie_tot, V::Irho_S, V::Irho_vx, V::Irho_vy );
       Kokkos::atomic_add( &rho, u.rho );
       Kokkos::atomic_add( &e_tot, u.e_tot );
       if (use_dual_energy)
-        Kokkos::atomic_add(&U.at(iCell, ConsState::VarIndex::Irho_S), u.rho_S);
+        Kokkos::atomic_add(&rho_S, u.rho_S);
       Kokkos::atomic_add( &rho_u, u.rho_u );
       Kokkos::atomic_add( &rho_v, u.rho_v );
     }
