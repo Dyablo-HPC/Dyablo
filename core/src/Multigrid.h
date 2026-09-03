@@ -392,7 +392,8 @@ public:
   {
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 12*N + 8));
+    const int offset_faces = 12*N*N;
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces, offset_faces + 12*N + 8));
     Kokkos::parallel_for("Residual", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
@@ -440,7 +441,8 @@ public:
   {
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(12*N + 8, 24*N + 16));
+    const int offset_faces = 12*N*N;
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces + 12*N + 8, offset_faces + 24*N + 16));
     Kokkos::parallel_for("Residual", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
@@ -560,8 +562,9 @@ public:
       send_corners_to_rank[corner] = rank_corner;
     }
     pack_edges_and_corners<Index>(level);
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 12*N + 8));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(12*N + 8, 24*N + 16));
+    const int offset_faces = 12*N*N;
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces, offset_faces + 12*N + 8));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces + 12*N + 8, offset_faces + 24*N + 16));
     MPI_exchange<real_u_t> exchange(mpi_comm);
     Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
@@ -886,6 +889,26 @@ public:
       foreach_cell<false>(kernel_name, level, f);
     else
       foreach_cell<true>(kernel_name, level, f);
+  }
+
+  template <typename Function>
+  void foreach_cell_interior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int ntasks = this->ntasks_per_level[level];
+    if (ntasks == 1)
+      foreach_cell_interior<false>(kernel_name, level, f);
+    else
+      foreach_cell_interior<true>(kernel_name, level, f);
+  }
+
+  template <typename Function>
+  void foreach_cell_exterior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int ntasks = this->ntasks_per_level[level];
+    if (ntasks == 1)
+      foreach_cell_exterior<false>(kernel_name, level, f);
+    else
+      foreach_cell_exterior<true>(kernel_name, level, f);
   }
 
   template <bool is_red, typename Function>
