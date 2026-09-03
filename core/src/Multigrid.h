@@ -79,9 +79,143 @@ using real_u_t = real_t; // Floating point type for the uniform grid.
 using UniformView_t = Kokkos::View<real_u_t****, Kokkos::LayoutLeft>;
 using MPI_Request_t = MpiComm::MPI_Request_t;
 
+template<typename T>
+class MPI_exchange
+{
+  using Buffer_t = Kokkos::View<T*>;
+  using HostBuffer_t = Kokkos::View<T*, Kokkos::HostSpace>;
+public:
+  MPI_exchange() = default;
+  MPI_exchange(const MpiComm& mpi_comm) : mpi_comm(mpi_comm)
+  {}
+  // Core
+  void irecv(const Buffer_t& recv_data, int rank, int tag)
+  {
+    #ifdef MPI_IS_CUDA_AWARE 
+      this->mpi_requests.push_back(mpi_comm.MPI_Irecv( recv_data, rank, tag ));
+    #else
+      auto recv_data_host = Kokkos::create_mirror_view(recv_data);
+      this->mpi_requests.push_back(mpi_comm.MPI_Irecv( recv_data_host, rank, tag ));
+      this->recv_device.push_back(recv_data);
+      this->recv_host.push_back(recv_data_host);
+    #endif
+  }
+  void isend(const Buffer_t& send_data, int rank, int tag)
+  {
+    #ifdef MPI_IS_CUDA_AWARE 
+      this->mpi_requests.push_back(mpi_comm.MPI_Isend(send_data, rank, tag));
+    #else
+      auto send_data_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), send_data);
+      this->mpi_requests.push_back(mpi_comm.MPI_Isend(send_data_host, rank, tag));
+      this->send_host.push_back(send_data_host);
+    #endif
+  }
+  //
+  void begin_exchange(
+    const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, 
+    const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, 
+    int tag)
+  {
+    // TODO: avoid self-rank communication
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    // Post MPI_Irecv   
+    for(int rank = 0; rank < mpi_size; rank++)
+    {
+      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
+      {
+        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
+        this->irecv(recv_buffer, rank, tag);
+      }
+    }
+    for(int rank = 0; rank < mpi_size; rank++)
+    {
+      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
+      {
+        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
+        this->isend(send_buffer, rank, tag);
+      }
+    }
+  }
+
+  void begin_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
+  {
+    this->irecv(recv_buffer, rank, tag);
+    this->isend(send_buffer, rank, tag);
+  }
+
+  void irecv(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    // Post MPI_Irecv   
+    for(int rank = 0; rank < mpi_size; rank++)
+    {
+      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
+      {
+        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
+        this->irecv(recv_buffer, rank, tag);
+      }
+    }
+  }
+
+  void isend(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    for(int rank = 0; rank < mpi_size; rank++)
+    {
+      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
+      {
+        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
+        this->isend(send_buffer, rank, tag);
+      }
+    }
+  }
+
+  void waitall()
+  {
+    this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
+    #ifndef MPI_IS_CUDA_AWARE 
+      for (size_t i = 0; i < this->recv_device.size(); i++)
+      {
+        Kokkos::deep_copy(this->recv_device[i], this->recv_host[i]);
+      }
+    #endif
+    mpi_requests.clear();
+    send_host.clear();
+    recv_host.clear();
+    recv_device.clear();  
+  }
+
+private:
+  MpiComm mpi_comm;
+  std::vector<MPI_Request_t> mpi_requests;
+  std::vector<Buffer_t> recv_device;
+  std::vector<HostBuffer_t> send_host, recv_host;
+};
+
 
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
 enum class CoarseGridMPI {Replicated, NodeAgglomerated, SpatiallyAgglomerated };
+
+template<bool mask_filter, typename Array_t>
+KOKKOS_INLINE_FUNCTION
+bool masked_cell(const Array_t& U, const CellIndex& iCell)
+{
+  if constexpr (mask_filter)
+    return U.at(iCell, Imask) <= 0;
+  else
+    return false;
+}
+
+template<bool mask_filter, typename Array_t>
+KOKKOS_INLINE_FUNCTION
+bool masked_cell(const Array_t& grid, const int i, const int j, const int k)
+{
+  if constexpr (mask_filter)
+    return grid(i, j, k, Mask) <= 0;
+  else
+    return false;
+}
+
 class UniformGrid {
 public:
   static constexpr auto mpi_strategy = CoarseGridMPI::NodeAgglomerated;
@@ -197,89 +331,6 @@ public:
 
   };
   ~UniformGrid() = default;
-
-  // General purpose
-  template<typename View>
-  void MPI_begin_exchange(
-    const View& send_data, const std::vector<int>& send_sizes_offsets, 
-    const View& recv_data, const std::vector<int>& recv_sizes_offsets, 
-    int tag, std::vector<MPI_Request_t>& mpi_requests)
-  {
-    // TODO: avoid self-rank communication
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    // Post MPI_Irecv   
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
-      {
-        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
-        MPI_Request_t r = mpi_comm.MPI_Irecv( recv_buffer, rank, tag );
-        mpi_requests.push_back(r);
-      }
-    }
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
-      {
-        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
-        MPI_Request_t r = mpi_comm.MPI_Isend( send_buffer, rank, tag );
-        mpi_requests.push_back(r);
-      }
-    }
-  }
-
-  template<typename View>
-  void MPI_begin_exchange(const View& send_buffer, const View& recv_buffer, int rank, int tag, std::vector<MPI_Request_t>& requests)
-  {
-    requests.push_back(mpi_comm.MPI_Irecv(recv_buffer, rank, tag));
-    requests.push_back(mpi_comm.MPI_Isend(send_buffer, rank, tag));
-  }
-
-  template<typename View>
-  void MPI_Irecv(const View& recv_data, const std::vector<int>& recv_sizes_offsets, int tag, std::vector<MPI_Request_t>& mpi_requests)
-  {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    // Post MPI_Irecv   
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
-      {
-        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
-        MPI_Request_t r = mpi_comm.MPI_Irecv( recv_buffer, rank, tag );
-        mpi_requests.push_back(r);
-      }
-    }
-  }
-  template<typename View>
-  void MPI_Irecv(const View& recv_data, int rank, int tag, std::vector<MPI_Request_t>& requests)
-  {
-    requests.push_back(mpi_comm.MPI_Irecv(recv_data, rank, tag));
-  }
-
-  template<typename View>
-  void MPI_Isend(const View& send_data, const std::vector<int>& send_sizes_offsets, int tag, std::vector<MPI_Request_t>& mpi_requests)
-  {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
-      {
-        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
-        MPI_Request_t r = mpi_comm.MPI_Isend( send_buffer, rank, tag );
-        mpi_requests.push_back(r);
-      }
-    }
-  }
-  template<typename View>
-  void MPI_Isend(const View& send_data, int rank, int tag, std::vector<MPI_Request_t>& requests)
-  {
-    requests.push_back(mpi_comm.MPI_Isend(send_data, rank, tag));
-  }
-
-  void MPI_Waitall(std::vector<MPI_Request_t>& mpi_requests)
-  {
-    this->mpi_comm.MPI_Waitall(mpi_requests.size(), mpi_requests.data());
-  }
 
   template<int Index>
   void pack_faces(const int level)
@@ -453,7 +504,7 @@ public:
     pack_faces<Index>(level);
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N, 12*N*N));
-    std::vector<MPI_Request_t> mpi_requests;
+    MPI_exchange<real_u_t> exchange(mpi_comm);
     Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
@@ -462,7 +513,7 @@ public:
         const int rank_send = send_to_rank[2*faces];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(2*faces*N*N, 2*(faces+1)*N*N));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(2*faces*N*N, 2*(faces+1)*N*N));
-        this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+        exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
       else
       {
@@ -472,11 +523,11 @@ public:
           // Left
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((2*faces+side)*N*N, (2*faces+side+1)*N*N));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((2*faces+side)*N*N, (2*faces+side+1)*N*N));
-          this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+          exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
         }
       }
     }
-    this->MPI_Waitall(mpi_requests);
+    exchange.waitall();
     unpack_faces<Index>(level);
   }
 
@@ -511,7 +562,7 @@ public:
     pack_edges_and_corners<Index>(level);
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 12*N + 8));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(12*N + 8, 24*N + 16));
-    std::vector<MPI_Request_t> mpi_requests;
+    MPI_exchange<real_u_t> exchange(mpi_comm);
     Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
     {
@@ -520,7 +571,7 @@ public:
         const int rank_send = send_edges_to_rank[edge*4];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
-        this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+        exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
       else
       {
@@ -529,7 +580,7 @@ public:
           const int rank_send = send_edges_to_rank[edge*4+side];
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((4*edge+side)*N, (4*edge+side+1)*N));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((4*edge+side)*N, (4*edge+side+1)*N));
-          this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+          exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
         }
       }
     }
@@ -538,7 +589,7 @@ public:
       const int rank_send = send_corners_to_rank[0];
       auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N, 12*N + 8));
       auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N, 12*N + 8));
-      this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+      exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
     }
     else
     {
@@ -547,10 +598,10 @@ public:
         const int rank_send = send_corners_to_rank[corner];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N + corner, 12*N + corner + 1));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N + corner, 12*N + corner + 1));
-        this->MPI_begin_exchange(send_buffer, recv_buffer, rank_send, 0, mpi_requests);
+        exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
     }
-    this->MPI_Waitall(mpi_requests);
+    exchange.waitall();
     unpack_edges_and_corners<Index>(level);
   }
 
@@ -566,7 +617,7 @@ public:
     auto grid = this->uniform_grids[level];
     const int has_ghost = (ntasks > 1);
     int N = grid.extent(0) / 2 - has_ghost;  
-    std::vector<MPI_Request_t> mpi_requests;
+    MPI_exchange<real_u_t> exchange(mpi_comm);
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
 
@@ -577,7 +628,7 @@ public:
       {
         const int rank = 8*mpi_rank + irank;
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(irank*N*N*N, (irank+1)*N*N*N));
-        this->MPI_Irecv(recv_buffer, rank, rank, mpi_requests);
+        exchange.irecv(recv_buffer, rank, rank);
       }
     }
     // Send data
@@ -598,8 +649,8 @@ public:
       send_data(index) = send_grid(i, j, k);
     });
     Kokkos::fence();
-    this->MPI_Isend(send_data, mpi_rank/8, mpi_rank, mpi_requests);
-    this->MPI_Waitall(mpi_requests);
+    exchange.isend(send_data, mpi_rank/8, mpi_rank);
+    exchange.waitall();
 
     if (mpi_rank < ntasks)
     {
@@ -635,8 +686,8 @@ public:
     const int N = grid_coarse.extent(0) - 2*has_ghosts;
     const int M = N/2 + 2; // Size to send to each rank
     auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(8*M*M*M, 9*M*M*M));
-    std::vector<MPI_Request_t> mpi_requests;
-    this->MPI_Irecv(recv_buffer, mpi_rank/8, mpi_rank, mpi_requests);
+    MPI_exchange<real_u_t> exchange(mpi_comm);
+    exchange.irecv(recv_buffer, mpi_rank/8, mpi_rank);
 
     if (mpi_rank < ntasks)
     {
@@ -683,10 +734,10 @@ public:
       {
         const int rank = 8*mpi_rank+ irank;
         auto send_data = Kokkos::subview(send_buffer, std::make_pair(irank*M*M*M, (irank+1)*M*M*M));
-        this->MPI_Isend(send_data, rank, rank, mpi_requests);
+        exchange.isend(send_data, rank, rank);
       }
     }
-    this->MPI_Waitall(mpi_requests);
+    exchange.waitall();
     Kokkos::parallel_for("Unpack scatter", M*M*M,
       KOKKOS_LAMBDA(int index) 
     {
@@ -791,7 +842,7 @@ public:
     return this->boundary[level];
   }
 
-  const int ntasks_at_level(int level) const
+  int ntasks_at_level(int level) const
   {
     return this->ntasks_per_level[level];
   }
@@ -1202,11 +1253,8 @@ public:
   void restriction_kernel(ViewCoarse grid_coarse, 
     const ViewFine grid_fine, const int i, const int j, const int k) const
   {
-    if constexpr (mask_filter)
-    {
-      const real_u_t mask = grid_coarse(i, j, k, Mask);
-      if (mask <= 0) return;
-    }
+    if (masked_cell<mask_filter>(grid_coarse, i, j, k))
+      return;
     
     constexpr real_u_t inv_ns = 1./8.;
 
@@ -1223,11 +1271,8 @@ public:
       const int jc = jj + dj;
       const int kc = kk + dk;
 
-      if constexpr (mask_filter)
-      {
-        const real_u_t mask = grid_fine(ic, jc, kc, Mask);
-        if (mask <= 0) continue;
-      }
+      if (masked_cell<mask_filter>(grid_fine, ic, jc, kc))
+        continue;
 
       result += grid_fine(ic, jc, kc, Ichildren);
     }
@@ -1277,38 +1322,47 @@ public:
 
   template<bool mask_filter>
   KOKKOS_INLINE_FUNCTION
-  real_u_t prolongation_kernel(const UniformView_t grid_parent, 
-    const UniformIndices_t& child_lc, const int ncells_1d, 
-    const int has_ghosts_coarse, const int has_ghosts_fine, const int mpi_rank,
-    const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
-  {
-    int i = child_lc[IX] / 2;
-    int j = child_lc[IY] / 2;
-    int k = child_lc[IZ] / 2;
+  real_u_t injection_kernel(const UniformView_t grid_coarse, 
+    const int nbCells_1d_parent, 
+    const int has_ghosts_coarse, const int has_ghosts_fine,
+    const int i, const int j, const int k, const int mpi_rank) const
+  {    
+    int ip = (i-has_ghosts_fine) / 2;
+    int jp = (j-has_ghosts_fine) / 2;
+    int kp = (k-has_ghosts_fine) / 2;
     if (has_ghosts_coarse)
     {
-      i++; j++; k++;
+      ip++; jp++; kp++;
     }
     else if (!has_ghosts_coarse && has_ghosts_fine)
     {
       const int cube_z = mpi_rank / 4;
       const int cube_y = (mpi_rank / 2) % 2;
       const int cube_x = mpi_rank % 2;
-      i += cube_x*ncells_1d/2; 
-      j += cube_y*ncells_1d/2; 
-      k += cube_z*ncells_1d/2; 
+      ip += cube_x * nbCells_1d_parent / 2; 
+      jp += cube_y * nbCells_1d_parent / 2; 
+      kp += cube_z * nbCells_1d_parent / 2; 
     }
+    if (masked_cell<mask_filter>(grid_coarse, ip, jp, kp))
+      return 0;
+    else
+      return grid_coarse(ip, jp, kp, Sol);
+  }
 
-    const int shift_x = 2 * (child_lc[IX] % 2) - 1;
-    const int shift_y = 2 * (child_lc[IY] % 2) - 1;
-    const int shift_z = 2 * (child_lc[IZ] % 2) - 1;
+  template<bool mask_filter>
+  KOKKOS_INLINE_FUNCTION
+  real_u_t prolongation_kernel(const UniformView_t grid, const int ncells_1d, const int has_ghosts, const int i, const int j, const int k) const
+  {
+    /* if (masked_cell<mask_filter>(grid, i, j, k))
+        return; */
+    const int shift_x = 2 * ((i-has_ghosts) % 2) - 1;
+    const int shift_y = 2 * ((j-has_ghosts) % 2) - 1;
+    const int shift_z = 2 * ((k-has_ghosts) % 2) - 1;
 
-    // TODO: Do something smarter, as we know the neighbours given child_lc
-    // TODO: Use boundary
     int in = i + shift_x;
     int jn = j + shift_y;
     int kn = k + shift_z;
-    if (!has_ghosts_coarse)
+    if (!has_ghosts)
     {
       in = (in == -1) ? ncells_1d - 1 : (in == ncells_1d) ? 0 : in;
       jn = (jn == -1) ? ncells_1d - 1 : (jn == ncells_1d) ? 0 : jn;
@@ -1316,55 +1370,21 @@ public:
     }
 
     real_u_t result(0);
-    constexpr real_u_t f0 = 27./64.;
-    constexpr real_u_t f1 = 9./64.;
-    constexpr real_u_t f2 = 3./64.;
-    constexpr real_u_t f3 = 1./64.;
-    if constexpr (mask_filter)
+    for( int dk=0; dk<2; dk++ )
+    for( int dj=0; dj<2; dj++ )
+    for( int di=0; di<2; di++ )
     {
-      real_u_t mask = grid_parent(i, j, k, Mask);
-      if (mask > 0) result += f0*grid_parent(i, j, k, Sol); 
-      mask = grid_parent(in, j, k, Mask);
-      if (mask > 0) result += f1*grid_parent(in, j, k, Sol); 
-      mask = grid_parent(i, jn, k, Mask);
-      if (mask > 0) result += f1*grid_parent(i, jn, k, Sol); 
-      mask = grid_parent(in, jn, k, Mask);
-      if (mask > 0) result += f2*grid_parent(in, jn, k, Sol); 
-      mask = grid_parent(i, j, kn, Mask);
-      if (mask > 0) result += f1*grid_parent(i, j, kn, Sol); 
-      mask = grid_parent(in, j, kn, Mask);
-      if (mask > 0) result += f2*grid_parent(in, j, kn, Sol); 
-      mask = grid_parent(i, jn, kn, Mask);
-      if (mask > 0) result += f2*grid_parent(i, jn, kn, Sol); 
-      mask = grid_parent(in, jn, kn, Mask);
-      if (mask > 0) result += f3*grid_parent(in, jn, kn, Sol); 
-    }
-    else
-    {
-      result = (f0*grid_parent(i, j, k, Sol)  + f1*grid_parent(in, j, k, Sol) 
-              + f1*grid_parent(i, jn, k, Sol) + f2*grid_parent(in, jn, k, Sol) 
-              + f1*grid_parent(i, j, kn, Sol) + f2*grid_parent(in, j, kn, Sol) 
-              + f2*grid_parent(i, jn, kn, Sol)+ f3*grid_parent(in, jn, kn, Sol)); 
+      const int ii = (di == 0) ? i : in;
+      const int jj = (dj == 0) ? j : jn;
+      const int kk = (dk == 0) ? k : kn;
+      if (masked_cell<mask_filter>(grid, ii, jj, kk))
+        continue;
+      
+      const real_t f = (0.75 - 0.5*di)*(0.75 - 0.5*dj)*(0.75 - 0.5*dk);
+      result += f * grid(ii, jj, kk, Res);
     }
     return result;
   };
-
-  template<bool mask_filter>
-  KOKKOS_INLINE_FUNCTION
-  void prolongation_full_kernel(const UniformView_t grid_coarse, 
-    UniformView_t grid_fine, const int nbCells_1d_parent, 
-    const int has_ghosts_coarse, const int has_ghosts_fine,
-    const Kokkos::Array<int, 3>& boundary,
-    const Kokkos::Array<bool, 3>& periodic,
-    const size_t i, const size_t j, const size_t k, const int mpi_rank) const
-  {
-    if constexpr(mask_filter)
-    {
-      const real_u_t mask = grid_fine(i, j, k, Mask);
-      if (mask <= 0) return;
-    }
-    grid_fine(i, j, k, Sol) += prolongation_kernel<mask_filter>(grid_coarse, {i-has_ghosts_fine, j-has_ghosts_fine, k-has_ghosts_fine}, nbCells_1d_parent, has_ghosts_coarse, has_ghosts_fine, mpi_rank, boundary, periodic);
-  }
 
   template<bool mask_filter>
   void prolongation(const level_t level)
@@ -1378,15 +1398,27 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid_fine = this->uniform_grids[level];
     const auto grid_coarse = this->uniform_grids[level-1];
-    const int nbCells_1d_parent = 1 << (level-1);
-    const Kokkos::Array<int, 3> boundary = this->boundary[level];
-    const Kokkos::Array<bool, 3> periodic = this->periodic;
+    const int ncells_1d = 1 << level;
+    const int nbCells_1d_parent = ncells_1d / 2;
     const int has_ghosts_coarse = (this->ntasks_at_level(level-1) > 1);
     const int has_ghosts_fine = (this->ntasks_at_level(level) > 1);
-    foreach_cell("Prolongation", level,
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+    foreach_cell("Injection UniGrid", level,
+      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
-      prolongation_full_kernel<mask_filter>(grid_coarse, grid_fine, nbCells_1d_parent, has_ghosts_coarse, has_ghosts_fine, boundary, periodic, i, j, k, mpi_rank);
+      if (masked_cell<mask_filter>(grid_fine, i, j, k))
+        return;
+      const real_u_t result = injection_kernel<mask_filter>(grid_coarse, nbCells_1d_parent, has_ghosts_coarse, has_ghosts_fine, i, j, k, mpi_rank);
+      grid_fine(i, j, k, Res) = result;
+    });
+    exchange_faces<Res>(level);
+    exchange_edges_and_corners<Res>(level);
+    foreach_cell("Prolongation Unigrid", level,  
+      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+    { 
+      if (masked_cell<mask_filter>(grid_fine, i, j, k))
+        return;
+      const real_u_t result = prolongation_kernel<mask_filter>(grid_fine, ncells_1d, has_ghosts_fine, i, j, k);
+      grid_fine(i, j, k, Sol) += result;
     });
   }
 
@@ -1721,13 +1753,13 @@ public:
   template <KernelMode kernel_mode> void V_cycle_uniform(UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff = 0);
   void V_cycle_amr(UniformGrid& uniform_grid, const int level, const int coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<Target target, bool mask_filter> void Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  template<VarIndex var_index> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
+  template<VarIndex var_index, bool mask_filter = false> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   real_t truncation_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   bool check_parents();
   bool check_neighbors();
   template <Target target, bool mask_filter> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
-  template <Target target, bool mask_filter> void prolongation_from_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
-  template <Target target, bool mask_filter> void prolongation_from_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
+  template <Target target, bool mask_filter> void injection_from_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
+  template <Target target, bool mask_filter> void injection_from_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
   template <Target target, bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <Target target, bool mask_filter, size_t N> void restrict_to_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <Target target, bool mask_filter, size_t N> void restrict_to_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
@@ -1781,11 +1813,8 @@ KOKKOS_INLINE_FUNCTION
 void restriction_from_parents_kernel(Array& U, const CellIndex& iCell, const LightOctree& lmesh, const int ndim,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
-  if constexpr (mask_filter)
-  {
-    const real_t mask = U.at(iCell, Imask);
-    if (mask <= 0.) return;
-  }
+  if (masked_cell<mask_filter>(U, iCell))
+    return;
 
   Kokkos::Array<real_t, N> tmp;
   for (size_t i = 0; i < N; i++)
@@ -1794,11 +1823,7 @@ void restriction_from_parents_kernel(Array& U, const CellIndex& iCell, const Lig
   int ns = foreach_sibling_scattered( ndim, iCell_c0, lmesh,
     [&]( const ForeachCell::CellIndex& iCell_c )
   {
-    if constexpr (mask_filter)
-    {
-      const real_t mask_c = U.at(iCell_c, Imask);
-      if (mask_c <= 0.) return;
-    }
+    if (masked_cell<mask_filter>(U, iCell_c)) return;
     for (size_t i(0); i < N; i++)
       tmp[i] += U.at(iCell_c, iFields_children[i]);
   });
@@ -2029,11 +2054,8 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
 
     using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
-    if constexpr (mask_filter)
-    {
-      const real_t mask = U.at(iCell_n, Imask);
-      if (mask <= 0.) continue;
-    }
+    if (masked_cell<mask_filter>(U, iCell_n))
+      continue;
 
     for (size_t i = 0; i < N; i++)
     {
@@ -2105,11 +2127,8 @@ void injection_correction_from_children_kernel(Array_t& U,
   const CellIndex& iCell, const LightOctree& lmesh, 
   const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children)
 {
-  if constexpr(mask_filter)
-  {
-    const real_t mask = U.at(iCell, Imask);
-    if (mask <= 0.) return;
-  }
+  if (masked_cell<mask_filter>(U, iCell))
+    return;
 
   const CellIndex iCell_p = iCell.getParent(lmesh);
   for (size_t i = 0; i < N; i++)
@@ -2177,11 +2196,8 @@ template <bool mask_filter, typename Array_t, size_t N>
 KOKKOS_INLINE_FUNCTION
 void prolongation_correction_kernel(Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children)
 {
-  if constexpr(mask_filter)
-  {
-    const real_t mask = U.at(iCell, Imask);
-    if (mask <= 0.) return;
-  }
+  if (masked_cell<mask_filter>(U, iCell))
+    return;
 
   const auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents);
   for (size_t i = 0; i < N; i++)
@@ -2578,9 +2594,7 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
     {
       using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
       CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
-      real_t mask = U.at(iCell_n, Imask);
-      if constexpr (mask_filter)
-      if (mask < 0) continue;
+      if (masked_cell<mask_filter>(U, iCell_n)) continue;
       
       for (size_t n(0); n < N; n++)
         tmp[n] += U.at(iCell_n, iFields_children[n]);
@@ -2738,8 +2752,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     for (int16_t dx = 0; dx < 2; dx++)
     {
       CellIndex iCell_n = iCell.getNeighbor({dx,dy,dz}, search_local);
-      if constexpr (mask_filter)
-      if (U.at(iCell_n, Imask) < 0) continue;
+      if (masked_cell<mask_filter>(U, iCell_n)) continue;
 
       for (size_t n(0); n < N; n++)
         tmp[n] += U.at(iCell_n, iFields_children[n]);
@@ -2754,17 +2767,18 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
   });
 
-  using MPI_Request_t = MpiComm::MPI_Request_t;
-  std::vector<MPI_Request_t> mpi_requests;
+  MPI_exchange<real_u_t> exchange_real(mpi_comm);
+  MPI_exchange<int> exchange_int(mpi_comm);
   Kokkos::fence();
   for (size_t n = 0; n < N; n++)
   {
     auto send_data_tmp = Kokkos::subview(send_data, std::make_pair(n*total_send_count, (n+1)*total_send_count));
     auto recv_data_tmp = Kokkos::subview(recv_data, std::make_pair(n*total_recv_count, (n+1)*total_recv_count));
-    uniform_grids.MPI_begin_exchange(send_data_tmp, send_sizes_offsets, recv_data_tmp, recv_sizes_offsets, n, mpi_requests);
+    exchange_real.begin_exchange(send_data_tmp, send_sizes_offsets, recv_data_tmp, recv_sizes_offsets, n);
   }
-  uniform_grids.MPI_begin_exchange(send_indices, send_sizes_offsets, recv_indices, recv_sizes_offsets, N, mpi_requests);
-  uniform_grids.MPI_Waitall(mpi_requests);
+  exchange_int.begin_exchange(send_indices, send_sizes_offsets, recv_indices, recv_sizes_offsets, N);
+  exchange_real.waitall();
+  exchange_int.waitall();
 
   Kokkos::parallel_for("Copy back to grid", total_recv_count*N,
     KOKKOS_LAMBDA (const int index)
@@ -2784,28 +2798,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   uniform_grids.get_send_sizes() = send_sizes;
 }
 
-template<bool mask_filter, typename Array_t>
-KOKKOS_INLINE_FUNCTION
-void prolongation_from_uniform_grid_kernel(const UniformGrid& uniform_grids, const UniformView_t grid, 
-  Array_t& U, const CellIndex& iCell, const real_t ncells_1d,
-  const Kokkos::Array<real_t, 3>& size, const ForeachCell::CellMetaData& cells,
-  const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic)
-{
-  if constexpr (mask_filter)
-  {
-    const real_t mask = U.at(iCell, Imask);
-    if (mask <= 0) return;
-  }
-  const auto c = cells.getCellCenter( iCell );
-  const UniformIndices_t cell_lc = { 
-    static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])), 
-    static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])), 
-    static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) 
-  };
-  const auto result = uniform_grids.prolongation_kernel<mask_filter>(grid, cell_lc, ncells_1d, 0, 0, 0, boundary, periodic);
-  U.at( iCell, Isolution ) += result;
-}
-
 template<class Theory_impl>
 template<Target target, bool mask_filter>
 void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
@@ -2814,16 +2806,24 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   const GhostCommPair& ghost_comm, 
   Subset_levels& subset_levels)
 {
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const int level_coarse = foreach_cell.get_amr_mesh().get_level_min();
+  MpiComm mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+  auto Ufulltree = pdata->Ufulltree;
   const int ntasks = uniform_grids.ntasks_at_level(uniform_grids.get_level_max());
   if (ntasks == 1)
-    prolongation_from_single_rank_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels);
+    injection_from_single_rank_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels);
   else
-    prolongation_from_distributed_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
+    injection_from_distributed_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
+
+  multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comm, subset_levels, mpi_comm);
+  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
 template<class Theory_impl>
 template<Target target, bool mask_filter>
-void Multigrid<Theory_impl>::prolongation_from_single_rank_uniform_grid(
+void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels)
 {
@@ -2845,20 +2845,25 @@ void Multigrid<Theory_impl>::prolongation_from_single_rank_uniform_grid(
         (pdata->ymax-pdata->ymin)/(nocts1d * iter_space.by), 
         (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
   };
-  const Kokkos::Array<int, 3> boundary = uniform_grids.getBoundary(level_grid_max);
-  const Kokkos::Array<bool, 3> periodic = uniform_grids.getPeriodic();
-
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level_coarse, U.getShape());
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
-    prolongation_from_uniform_grid_kernel<mask_filter>(uniform_grids, grid, U, iCell, ncells_1d, size, cells, boundary, periodic);
+    if (masked_cell<mask_filter>(U, iCell))
+      return;
+    const auto c = cells.getCellCenter( iCell );
+    const int i = Kokkos::floor(c[IX] / size[IX]); 
+    const int j = Kokkos::floor(c[IY] / size[IY]); 
+    const int k = Kokkos::floor(c[IZ] / size[IZ]);
+    const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, ncells_1d, 0, 0, i, j, k, 0);
+    U.at(iCell, Iresidual) = result;
   });
+
 }
 
 template<class Theory_impl>
 template<Target target, bool mask_filter>
-void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
+void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels,
   const GhostCommPair& ghost_comms, 
@@ -2886,8 +2891,8 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
   // Pack and send coarse data to other ranks
-  std::vector<MPI_Request_t> mpi_requests;
-  uniform_grids.MPI_Irecv(recv_data, recv_sizes_offsets, 0, mpi_requests);
+  MPI_exchange<real_u_t> exchange(mpi_comm);
+  exchange.irecv(recv_data, recv_sizes_offsets, 0);
   if (mpi_rank < ntasks)
   {
     auto send_indices = uniform_grids.get_indices_recv_from_amr();
@@ -2899,11 +2904,14 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
       const int k = idx / (N*N);
       const int j = (idx - k*N*N)/N;
       const int i = idx - k*N*N - j*N;
-      send_data(index) = grid_coarse(i+1, j+1, k+1, Sol);
+      if (masked_cell<mask_filter>(grid_coarse, i+1, j+1, k+1))
+        send_data(index) = 0;
+      else
+        send_data(index) = grid_coarse(i+1, j+1, k+1, Sol);
     });
-    uniform_grids.MPI_Isend(send_data, send_sizes_offsets, 0, mpi_requests);
+    exchange.isend(send_data, send_sizes_offsets, 0);
   }
-  uniform_grids.MPI_Waitall(mpi_requests);
+  exchange.waitall();
 
   // Direct injection from coarse grid
   auto recv_indices = uniform_grids.get_indices_sent_from_amr();
@@ -2944,12 +2952,12 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
         const uint32_t dj = (ichild / 2) % 2;
         const uint32_t dk = ichild / 4; 
         const CellIndex iCell = {iOct, 2*i + di, 2*j + dj, 2*k + dk, b, b, b};
+        if (masked_cell<mask_filter>(Ufulltree, iCell)) 
+          return;
         Ufulltree.at(iCell, Iresidual) = recv_data_rank(index);
       });
     });
   }
-  multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
 /**
@@ -2965,11 +2973,11 @@ void Multigrid<Theory_impl>::prolongation_from_distributed_uniform_grid(
  * @return The L2 norm of the residual (i.e., sqrt(sum of squares)) at the given level.
  */
 template<class Theory_impl>
-template<VarIndex var_index>
+template<VarIndex var_index, bool mask_filter>
 real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels)
 {
   const auto& U = pdata->Ufulltree;
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   real_t tmp_sqr(0.);
 
@@ -2977,11 +2985,11 @@ real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_level
   constexpr bool with_intermediates_local = true;
   constexpr bool without_leaves_ghost = false;
   constexpr bool without_intermediates_ghost = false;
-
   const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.reduce_cell("Compute residual norm", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_tmp_sqr)
   {
+    if (masked_cell<mask_filter>(U, iCell)) return;
     const real_t tmp = U.at(iCell, var_index);
     update_tmp_sqr += tmp * tmp;
   }, Kokkos::Sum<real_t>(tmp_sqr));
@@ -3328,7 +3336,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
       KOKKOS_LAMBDA(const CellIndex & iCell)
     {
       const real_t mask = Ufulltree.at(iCell, Imask);
-      if (mask <= 0.0) return;
+      if (mask <= 0.) return;
       const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, size, lmesh, mask);
       Ufulltree.at(iCell, Iresidual) = Ufulltree.at(iCell, Irhs) - operator_value;
     });
