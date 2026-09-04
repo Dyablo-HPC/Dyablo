@@ -234,59 +234,12 @@ public:
     const uint32_t ncells_tot = 1 << (3*level_max);
     Kokkos::View<uint32_t*> tmp_indices("recv_indices", ncells_tot);
     Kokkos::View<real_u_t*> tmp_cells("recv_cells", ncells_tot*max_tmp_fields);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
 
     // MPI Ranks
-    constexpr int level_nompi = 3; // TODO: Should be given by parameter file. Set to level=5, meaning 32^3 for the moment
-    int mpi_size = mpi_comm.MPI_Comm_size();
-    int mpi_rank = mpi_comm.MPI_Comm_rank();
-    int logsize = std::log2(mpi_size) / 3.;
-    int nranks_level_max = 1 << (3*logsize);
-
-    /* if (mpi_rank >= nranks_level_max)
-      return; */
-
-    std::vector<int> ntasks_per_level(level_max + 1);
-    std::vector<std::array<int,27>> neighbouring_ranks_per_level(level_max + 1);
-    for (level_t level = 0; level <= level_max; level++)
-    {
-      if (mpi_strategy == CoarseGridMPI::Replicated)
-        ntasks_per_level[level] = 1;
-      else
-      {
-        if (level <= level_nompi)
-          ntasks_per_level[level] = 1;
-        else
-          ntasks_per_level[level] = nranks_level_max; // FIXME: Cannot change between two levels by a factor > 8
-      }
-    }
-    this->ntasks_per_level = ntasks_per_level;
-
-    // Neighbours
-    if (mpi_strategy != CoarseGridMPI::Replicated)
-    {
-      int dim = 3;
-      uint32_t ix = morton_extract_coord<IX>(dim, mpi_rank);
-      uint32_t iy = morton_extract_coord<IY>(dim, mpi_rank);
-      uint32_t iz = morton_extract_coord<IZ>(dim, mpi_rank);
-      if (mpi_rank < nranks_level_max)
-      {
-        for (level_t level = level_nompi + 1; level <= level_max; level++)
-        {
-          int nranks_1d = std::cbrt(ntasks_per_level[level]);
-          for (int dz = -1; dz <= 1; dz++)
-          for (int dy = -1; dy <= 1; dy++)
-          for (int dx = -1; dx <= 1; dx++)
-          {
-            int ix_n = (ix + dx ) % nranks_1d;
-            int iy_n = (iy + dy ) % nranks_1d;
-            int iz_n = (iz + dz ) % nranks_1d;
-            int rank_n = compute_morton_key(ix_n, iy_n, iz_n);
-            neighbouring_ranks_per_level[level][(dz+1)*9 + (dy+1)*3 + (dx+1)] = rank_n;
-          }
-        }
-      }
-      this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
-    }
+    constexpr int level_nompi = 3;
+    set_ntasks_per_level(level_nompi, level_max);
+    set_neighbouring_ranks_per_level(level_nompi, level_max);    
 
     // Unigrid
     std::vector<UniformView_t> uniform_grids(this->level_max + 1);
@@ -331,6 +284,82 @@ public:
 
   };
   ~UniformGrid() = default;
+
+  void set_ntasks_per_level(const int level_nompi, const int level_max)
+  {
+    switch (mpi_strategy)
+    {
+      case CoarseGridMPI::Replicated:
+        set_ntasks_replicated(level_nompi, level_max);
+        break;
+      case CoarseGridMPI::NodeAgglomerated:
+        set_ntasks_agglomerated(level_nompi, level_max);
+        break;
+      default:
+        throw std::runtime_error("Unsupported MPI strategy");
+    }
+  }
+
+  void set_ntasks_replicated(const int level_nompi, const int level_max)
+  {
+    std::vector<int> ntasks_per_level(level_max + 1, 1);
+    this->ntasks_per_level = ntasks_per_level;
+  }
+  void set_ntasks_agglomerated(const int level_nompi, const int level_max)
+  {
+    int mpi_size = mpi_comm.MPI_Comm_size();
+    int level_rank_max = std::log2(mpi_size) / 3.;
+
+    if (level_nompi >= level_max || level_rank_max == 0)
+    {
+      set_ntasks_replicated(level_nompi, level_max);
+      return;
+    }
+
+    int level_diff = level_max - level_nompi;
+    const int level_ntasks = std::min(level_rank_max, level_diff); // Ensure that ntasks cannot increase by more than 8 per level
+    std::vector<int> ntasks_per_level(level_max + 1, 1);
+    for (int level = level_nompi + 1; level <= level_max; level++)
+    {  
+      const int level_nrank = (level - level_nompi)*level_ntasks/(level_max - level_nompi + 1) + 1;
+      ntasks_per_level[level] = 1 << (3*level_nrank);
+    }
+    this->ntasks_per_level = ntasks_per_level;
+  }
+
+  void set_neighbouring_ranks_per_level(const int level_nompi, const int level_max)
+  {
+    if (mpi_strategy == CoarseGridMPI::Replicated)
+      return;
+    
+    std::vector<std::array<int,27>> neighbouring_ranks_per_level(level_max + 1);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    int mpi_size = mpi_comm.MPI_Comm_size();
+    int level_rank_max = std::log2(mpi_size) / 3.;
+    int nranks_level_max = 1 << (3*level_rank_max);
+    int dim = 3;
+    uint32_t ix = morton_extract_coord<IX>(dim, mpi_rank);
+    uint32_t iy = morton_extract_coord<IY>(dim, mpi_rank);
+    uint32_t iz = morton_extract_coord<IZ>(dim, mpi_rank);
+    if (mpi_rank < nranks_level_max)
+    {
+      for (level_t level = level_nompi + 1; level <= level_max; level++)
+      {
+        int nranks_1d = std::cbrt(ntasks_per_level[level]);
+        for (int dz = -1; dz <= 1; dz++)
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+          int ix_n = (ix + dx ) % nranks_1d;
+          int iy_n = (iy + dy ) % nranks_1d;
+          int iz_n = (iz + dz ) % nranks_1d;
+          int rank_n = compute_morton_key(ix_n, iy_n, iz_n);
+          neighbouring_ranks_per_level[level][(dz+1)*9 + (dy+1)*3 + (dx+1)] = rank_n;
+        }
+      }
+    }
+    this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
+  }
 
   template<int Index>
   void pack_faces(const int level)
