@@ -372,7 +372,7 @@ public:
       index = index % (N*N);
       const int j = index / N;
       const int i = index - j*N;
-      int x, y, z;
+      int x(0), y(0), z(0);
 
       switch (face) 
       {
@@ -399,7 +399,7 @@ public:
       index = index % (N*N);
       const int j = index / N;
       const int i = index - j*N;
-      int x, y, z;
+      int x(0), y(0), z(0);
       switch (face) 
       {
         // Case switched w.r.t packing, because send_left -> recv_right from a given neighbour
@@ -424,7 +424,7 @@ public:
     Kokkos::parallel_for("Residual", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
-      int x, y, z;
+      int x(0), y(0), z(0);
       if (index < 12*N) // Edges
       {
         const int edge = index / N;
@@ -473,7 +473,7 @@ public:
     Kokkos::parallel_for("Residual", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
-      int x, y, z;
+      int x(0), y(0), z(0);
       if (index < 12*N) // Edges
       {
         const int edge = index / N;
@@ -2553,6 +2553,30 @@ void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, Iterat
   multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
+template< bool mask_filter, typename Array_t, size_t N >
+KOKKOS_INLINE_FUNCTION
+void restrict_to_uniform_grid_kernel(
+  const UniformView_t grid, UniformView_t grid_tmp, const Array_t& U, 
+  const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size,
+  const ForeachCell::CellMetaData& cells,
+  const Kokkos::Array<int, N>& iFields_children)
+{
+  constexpr real_u_t zero = 0.;
+  constexpr real_t inv_ns = 1./8.;
+  if (masked_cell<mask_filter>(U, iCell))
+    return;
+  const auto c = cells.getCellCenter( iCell );
+  const size_t i = static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])) >> 1;
+  const size_t j = static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])) >> 1;
+  const size_t k = static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) >> 1;
+  if constexpr (mask_filter)
+  {
+    const real_u_t mask_p = grid(i, j, k, Mask);
+    if (mask_p <= zero) return;
+  }
+  for (size_t n(0); n < N; n++)
+    Kokkos::atomic_add(&grid_tmp(i, j, k, n), U.at(iCell, iFields_children[n]) * inv_ns); 
+}
 
 template<class Theory_impl> 
 template< Target target, bool mask_filter, size_t N >
@@ -2578,7 +2602,6 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const level_t level_grid_max = uniform_grids.get_level_max();
   auto grid = uniform_grids.at_level(level_grid_max);
@@ -2691,7 +2714,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const level_t level_grid_max = uniform_grids.get_level_max();
   auto grid = uniform_grids.at_level(level_grid_max);
@@ -2873,8 +2895,8 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   IterationSpace_levels& iterationspace_levels)
 {
   const auto& U = pdata->Ufulltree;
-  const ForeachCell& foreach_cell = pdata->foreach_cell;
-  const ForeachCell::CellMetaData& cells = pdata->foreach_cell.getCellMetaData();
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const level_t level_grid_max = uniform_grids.get_level_max();
   const auto grid = uniform_grids.at_level(level_grid_max);
@@ -2882,23 +2904,17 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
-  const uint32_t nocts1d = 1 << level_coarse;
-  const auto iter_space = pdata->U.getShape();
-  const Kokkos::Array<real_t, 3> size = {
-        (pdata->xmax-pdata->xmin)/(nocts1d * iter_space.bx), 
-        (pdata->ymax-pdata->ymin)/(nocts1d * iter_space.by), 
-        (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz)
-  };
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level_coarse, U.getShape());
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
     if (masked_cell<mask_filter>(U, iCell))
       return;
-    const auto c = cells.getCellCenter( iCell );
-    const int i = Kokkos::floor(c[IX] / size[IX]); // TODO: Change by integer computations
-    const int j = Kokkos::floor(c[IY] / size[IY]); 
-    const int k = Kokkos::floor(c[IZ] / size[IZ]);
+    const auto lc = lmesh.get_logical_coords(iCell.iOct);
+    const int b = iCell.bx;
+    const int i = b*lc[IX] + iCell.i;
+    const int j = b*lc[IY] + iCell.j; 
+    const int k = b*lc[IZ] + iCell.k;
     const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, 0, 0, i, j, k);
     U.at(iCell, Iresidual) = result;
   });
