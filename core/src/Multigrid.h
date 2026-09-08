@@ -193,7 +193,7 @@ private:
 };
 
 
-enum VarIndex_uniform{Sol,Res,Rhs,Mask,COUNT_uniform};
+enum VarIndex_uniform{Sol,Res,Rhs,Mask,Mask_coarse,COUNT_uniform};
 enum class CoarseGridMPI {Replicated, NodeAgglomerated, SpatiallyAgglomerated };
 
 template<bool mask_filter, typename Array_t>
@@ -206,12 +206,17 @@ bool masked_cell(const Array_t& U, const CellIndex& iCell)
     return false;
 }
 
-template<bool mask_filter, typename Array_t>
+template<bool mask_filter, bool mask_coarse = false, typename Array_t>
 KOKKOS_INLINE_FUNCTION
 bool masked_cell(const Array_t& grid, const int i, const int j, const int k)
 {
   if constexpr (mask_filter)
-    return grid(i, j, k, Mask) <= 0;
+  {
+    if constexpr (mask_coarse)
+      return grid(i, j, k, Mask_coarse) <= 0;
+    else
+      return grid(i, j, k, Mask) <= 0;
+  }
   else
     return false;
 }
@@ -252,7 +257,7 @@ public:
         nCells_1d = nCells_1d/std::cbrt(ntasks_per_level[level]) + 2;
 
       uniform_grids[level] = UniformView_t("cell_fields", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
-      auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask+1)));
+      auto mask_view = Kokkos::subview(uniform_grids[level], Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), std::make_pair(uint8_t(Mask), uint8_t(Mask_coarse+1)));
       Kokkos::deep_copy(mask_view, minus_one);
       if (mpi_rank == 0) printf("UniformGrid: Level %d ncells_1d %d ntasks %d\n", level, nCells_1d, ntasks_per_level[level]);
     }
@@ -636,7 +641,7 @@ public:
 
   // Gather data by agglomerating ranks by a factor 8.
   // Examples: 512 -> 64, 64 -> 8, 8 -> 1
-  template<int Index>
+  template<int Index_src, int Index_dst>
   void gather(const int level)
   {
     const int ntasks_fine = this->ntasks_at_level(level+1);
@@ -668,7 +673,7 @@ public:
                         std::make_pair(has_ghost + N*cube_x, has_ghost + N*(cube_x+1)), 
                         std::make_pair(has_ghost + N*cube_y, has_ghost + N*(cube_y+1)), 
                         std::make_pair(has_ghost + N*cube_z, has_ghost + N*(cube_z+1)), 
-                        Index);
+                        Index_src);
     Kokkos::parallel_for("Pack send", N*N*N,
       KOKKOS_LAMBDA (const int index)
     {
@@ -683,6 +688,11 @@ public:
 
     if (mpi_rank < ntasks)
     {
+      auto recv_grid = Kokkos::subview(grid, 
+                        std::make_pair(has_ghost, has_ghost + N), 
+                        std::make_pair(has_ghost, has_ghost + N), 
+                        std::make_pair(has_ghost, has_ghost + N), 
+                        Index_dst);
       Kokkos::parallel_for("Gather recv data", 8*N*N*N,
         KOKKOS_LAMBDA(const int index)
       {
@@ -694,9 +704,7 @@ public:
         const int k = idx / (N*N);
         const int j = (idx - k*N*N)/N;
         const int i = idx - k*N*N - j*N;
-        grid( has_ghost + cube_x * N + i, 
-              has_ghost + cube_y * N + j, 
-              has_ghost + cube_z * N + k, Index) = recv_data(index);
+        recv_grid( cube_x * N + i, cube_y * N + j, cube_z * N + k) = recv_data(index);
       });
     }
   }
@@ -814,15 +822,6 @@ public:
   };
 
   template<KernelMode kernel_mode>
-  void V_cycle(const uint32_t Npre, const uint32_t Npost, const int level_diff = -1)
-  {
-    static_assert((kernel_mode == KernelMode::UNIFORM) || (kernel_mode == KernelMode::MASKED_UNIFORM), "UniformGrid V cycles should be used with 'UNIFORM' or 'MASKED_UNIFORM' modes");
-    const level_t level_min = (kernel_mode == KernelMode::UNIFORM) ? this->level_min :
-                              std::max(this->level_min, this->level_max - level_diff + 1);
-    V_cycle_flat<kernel_mode>(Npre, Npost, this->level_max, level_min);
-  };
-
-  template<KernelMode kernel_mode>
   void V_cycle_flat(const uint32_t Npre, const uint32_t Npost, const level_t level_max, const level_t level_min)
   {
     DYABLO_ASSERT_HOST_RELEASE( level_max >= this->level_min, "Cell level must be at least level_min to enter a V cycle" );
@@ -837,10 +836,14 @@ public:
       smoothing<kernel_mode, zero_initialise>(level, Npre);
       exchange_faces<Sol>(level);
       residual<kernel_mode>(level);
-      restriction<mask_filter, Rhs, Res>(level - 1);
 
-      if (ntasks[level] != ntasks[level - 1])
-        gather<Rhs>(level - 1);
+      if (ntasks[level] > ntasks[level - 1])
+      {
+        restriction<mask_filter, Rhs, Res, true>(level - 1);
+        gather<Rhs, Rhs>(level - 1);
+      }
+      else
+        restriction<mask_filter, Rhs, Res, false>(level - 1);
     } 
 
     // Compute coarsest solve
@@ -851,10 +854,14 @@ public:
     // Coarse to fine sweep
     for (level_t level = level_min + 1; level <= level_max; level++)
     {
-      if (ntasks[level] != ntasks[level - 1])
+      if (ntasks[level] > ntasks[level - 1])
+      {
         scatter<Sol>(level-1);
+        prolongation<mask_filter, true>(level);
+      }
+      else
+        prolongation<mask_filter, false>(level);
 
-      prolongation<mask_filter>(level);
       exchange_faces<Sol>(level);
       smoothing<kernel_mode>(level, Npost);
       exchange_faces<Sol>(level);
@@ -1297,12 +1304,12 @@ public:
     return Kokkos::sqrt(tmp_sqr);
   }
 
-  template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren, typename ViewCoarse, typename ViewFine>
+  template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren, bool parent_gather = false, typename ViewCoarse, typename ViewFine>
   KOKKOS_INLINE_FUNCTION
   void restriction_kernel(ViewCoarse grid_coarse, 
     const ViewFine grid_fine, const int i, const int j, const int k) const
   {
-    if (masked_cell<mask_filter>(grid_coarse, i, j, k))
+    if (masked_cell<mask_filter, parent_gather>(grid_coarse, i, j, k))
       return;
     
     constexpr real_u_t inv_ns = 1./8.;
@@ -1329,7 +1336,7 @@ public:
     grid_coarse(i, j, k, Iparent) = result * inv_ns;
   }
 
-  template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren>
+  template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren, bool parent_gather = false>
   void restriction(const level_t level)
   {
     const int ntasks = this->ntasks_at_level(level+1);
@@ -1358,18 +1365,18 @@ public:
                 std::make_pair(has_ghosts_coarse + Nc*cube_z, has_ghosts_coarse + Nc*(cube_z+1)), 
                 Kokkos::ALL()); 
     auto grid_fine = Kokkos::subview(this->uniform_grids[level+1], 
-                std::make_pair(has_ghosts_fine, Nc + has_ghosts_fine), 
-                std::make_pair(has_ghosts_fine, Nc + has_ghosts_fine), 
-                std::make_pair(has_ghosts_fine, Nc + has_ghosts_fine), 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
     Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nc, Nc, Nc}),
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
-      restriction_kernel<mask_filter, Iparent, Ichildren>(grid_coarse, grid_fine, i, j, k);
+      restriction_kernel<mask_filter, Iparent, Ichildren, parent_gather>(grid_coarse, grid_fine, i, j, k);
     });
   }
 
-  template<bool mask_filter>
+  template<bool mask_filter, bool parent_gather = false>
   KOKKOS_INLINE_FUNCTION
   real_u_t injection_kernel(const UniformView_t grid_coarse, 
     const int has_ghosts_coarse, const int has_ghosts_fine,
@@ -1378,7 +1385,7 @@ public:
     int ip = (i-has_ghosts_fine) / 2 + has_ghosts_coarse;
     int jp = (j-has_ghosts_fine) / 2 + has_ghosts_coarse;
     int kp = (k-has_ghosts_fine) / 2 + has_ghosts_coarse;
-    if (masked_cell<mask_filter>(grid_coarse, ip, jp, kp))
+    if (masked_cell<mask_filter, parent_gather>(grid_coarse, ip, jp, kp))
       return 0;
     else
       return grid_coarse(ip, jp, kp, Sol);
@@ -1388,8 +1395,6 @@ public:
   KOKKOS_INLINE_FUNCTION
   real_u_t prolongation_kernel(const UniformView_t grid, const int ncells_1d, const int has_ghosts, const int i, const int j, const int k) const
   {
-    /* if (masked_cell<mask_filter>(grid, i, j, k))
-        return; */
     const int shift_x = 2 * ((i-has_ghosts) % 2) - 1;
     const int shift_y = 2 * ((j-has_ghosts) % 2) - 1;
     const int shift_z = 2 * ((k-has_ghosts) % 2) - 1;
@@ -1421,7 +1426,7 @@ public:
     return result;
   };
 
-  template<bool mask_filter>
+  template<bool mask_filter, bool parent_gather = false>
   void prolongation(const level_t level)
   {
     const int ntasks = this->ntasks_at_level(level);
@@ -1452,7 +1457,7 @@ public:
     { 
       if (masked_cell<mask_filter>(grid_fine, i, j, k))
         return;
-      const real_u_t result = injection_kernel<mask_filter>(grid_coarse, has_ghosts_coarse, has_ghosts_fine, i+cube_x, j+cube_y, k+cube_z);
+      const real_u_t result = injection_kernel<mask_filter, parent_gather>(grid_coarse, has_ghosts_coarse, has_ghosts_fine, i+cube_x, j+cube_y, k+cube_z);
       grid_fine(i, j, k, Res) = result;
     });
     exchange_faces<Res>(level);
@@ -3229,12 +3234,14 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
       const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
       const int ntasks_coarse = uniform_grids.ntasks_at_level(level);
       uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
-      if (ntasks_coarse != ntasks_fine)
+      if (ntasks_fine > ntasks_coarse)
       {
-        uniform_grids.gather<Mask>(level);
-        uniform_grids.scatter<Mask>(level);
-        // TODO: Actually need some kind of pre-gather exchange instead of scatter here
+        uniform_grids.restriction<without_mask_filter, Mask_coarse, Mask>(level);
+        uniform_grids.gather<Mask_coarse, Mask>(level);
       }
+      else
+        uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
+
       uniform_grids.exchange_faces<Mask>(level);
       uniform_grids.exchange_edges_and_corners<Mask>(level);
     }
