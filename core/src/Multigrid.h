@@ -1353,7 +1353,7 @@ public:
     const int Nf = this->uniform_grids[level+1].extent(0) - 2*has_ghosts_fine;
     const int Nc = Nf/2;
     int cube_x(0), cube_y(0), cube_z(0);
-    if (ntasks_coarse < ntasks_fine)
+    if (ntasks_fine > ntasks_coarse)
     {
       cube_x = mpi_rank % 2;
       cube_y = (mpi_rank / 2) % 2;
@@ -1376,15 +1376,14 @@ public:
     });
   }
 
-  template<bool mask_filter, bool parent_gather = false>
+  template<bool mask_filter, bool parent_gather = false, typename Array_t>
   KOKKOS_INLINE_FUNCTION
-  real_u_t injection_kernel(const UniformView_t grid_coarse, 
-    const int has_ghosts_coarse, const int has_ghosts_fine,
+  real_u_t injection_kernel(const Array_t grid_coarse, 
     const int i, const int j, const int k) const
   {    
-    int ip = (i-has_ghosts_fine) / 2 + has_ghosts_coarse;
-    int jp = (j-has_ghosts_fine) / 2 + has_ghosts_coarse;
-    int kp = (k-has_ghosts_fine) / 2 + has_ghosts_coarse;
+    const int ip = i / 2;
+    const int jp = j / 2;
+    const int kp = k / 2;
     if (masked_cell<mask_filter, parent_gather>(grid_coarse, ip, jp, kp))
       return 0;
     else
@@ -1402,7 +1401,7 @@ public:
     int in = i + shift_x;
     int jn = j + shift_y;
     int kn = k + shift_z;
-    if (!has_ghosts)
+    if (!has_ghosts) // is periodic
     {
       in = (in == -1) ? ncells_1d - 1 : (in == ncells_1d) ? 0 : in;
       jn = (jn == -1) ? ncells_1d - 1 : (jn == ncells_1d) ? 0 : jn;
@@ -1429,36 +1428,43 @@ public:
   template<bool mask_filter, bool parent_gather = false>
   void prolongation(const level_t level)
   {
-    const int ntasks = this->ntasks_at_level(level);
+    const int ntasks_fine = this->ntasks_at_level(level);
     const int ntasks_finest = this->ntasks_at_level(this->level_max);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
+    if (ntasks_finest > 1 && mpi_rank >= ntasks_fine) return;
 
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid_fine = this->uniform_grids[level];
-    const auto grid_coarse = this->uniform_grids[level-1];
-    const int has_ghosts_coarse = (this->ntasks_at_level(level-1) > 1);
-    const int has_ghosts_fine = (this->ntasks_at_level(level) > 1);
-    const int ncells_1d = grid_fine.extent(0) - 2*has_ghosts_fine;
-    const int ncells_1d_parent = grid_coarse.extent(0) - 2*has_ghosts_coarse;
+    const int ntasks_coarse = this->ntasks_at_level(level-1);
+    const int has_ghosts_coarse = (ntasks_coarse > 1);
+    const int has_ghosts_fine = (ntasks_fine > 1);
+    const int Nf = grid_fine.extent(0) - 2*has_ghosts_fine;
+    const int Nc = Nf/2;
     int cube_x(0), cube_y(0), cube_z(0);
-    if (has_ghosts_fine && (ncells_1d == ncells_1d_parent))
+    if (ntasks_fine > ntasks_coarse)
     {
       cube_x = mpi_rank % 2;
       cube_y = (mpi_rank / 2) % 2;
       cube_z = (mpi_rank / 4) % 2;
-      cube_x *= ncells_1d;
-      cube_y *= ncells_1d;
-      cube_z *= ncells_1d;
     }
-    foreach_cell("Injection UniGrid", level,
+    auto sub_grid_coarse = Kokkos::subview(this->uniform_grids[level-1], 
+                std::make_pair(has_ghosts_coarse + Nc*cube_x, has_ghosts_coarse + Nc*(cube_x+1)), 
+                std::make_pair(has_ghosts_coarse + Nc*cube_y, has_ghosts_coarse + Nc*(cube_y+1)), 
+                std::make_pair(has_ghosts_coarse + Nc*cube_z, has_ghosts_coarse + Nc*(cube_z+1)), 
+                Kokkos::ALL()); 
+    auto sub_grid_fine = Kokkos::subview(grid_fine, 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
+                std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
+                Kokkos::ALL()); 
+    Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nf, Nf, Nf}),
       KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
-      if (masked_cell<mask_filter>(grid_fine, i, j, k))
+      if (masked_cell<mask_filter>(sub_grid_fine, i, j, k))
         return;
-      const real_u_t result = injection_kernel<mask_filter, parent_gather>(grid_coarse, has_ghosts_coarse, has_ghosts_fine, i+cube_x, j+cube_y, k+cube_z);
-      grid_fine(i, j, k, Res) = result;
+      const real_u_t result = injection_kernel<mask_filter, parent_gather>(sub_grid_coarse, i, j, k);
+      sub_grid_fine(i, j, k, Res) = result;
     });
     exchange_faces<Res>(level);
     exchange_edges_and_corners<Res>(level);
@@ -1467,7 +1473,7 @@ public:
     { 
       if (masked_cell<mask_filter>(grid_fine, i, j, k))
         return;
-      const real_u_t result = prolongation_kernel<mask_filter>(grid_fine, ncells_1d, has_ghosts_fine, i, j, k);
+      const real_u_t result = prolongation_kernel<mask_filter>(grid_fine, Nf, has_ghosts_fine, i, j, k);
       grid_fine(i, j, k, Sol) += result;
     });
   }
@@ -2920,7 +2926,7 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
     const int i = b*lc[IX] + iCell.i;
     const int j = b*lc[IY] + iCell.j; 
     const int k = b*lc[IZ] + iCell.k;
-    const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, 0, 0, i, j, k);
+    const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, i, j, k);
     U.at(iCell, Iresidual) = result;
   });
 
