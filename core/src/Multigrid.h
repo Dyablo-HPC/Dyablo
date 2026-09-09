@@ -885,8 +885,8 @@ public:
 
   UniformView_t at_level(level_t level) const
   {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     return this->uniform_grids[level];
   }
 
@@ -1134,8 +1134,8 @@ public:
   template <typename Integer_t, size_t N>
   void fill_fields(const level_t level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<real_u_t, N>& values)
   {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Cannot fill fields at levels lower than level_min" );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Cannot fill fields at levels higher than level_max" );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     auto grid = this->uniform_grids[level];
     foreach_cell("Fill field", level,
       KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
@@ -1158,6 +1158,8 @@ public:
   template <KernelMode kernel_mode, bool zero_initialise = false>
   void smoothing(const level_t level, const uint32_t Niter)
   {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const int ntasks = this->ntasks_at_level(level);
     const int ntasks_finest = this->ntasks_at_level(this->level_max);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
@@ -1176,8 +1178,8 @@ public:
   template <KernelMode kernel_mode>
   void operator_stencil(const level_t level)
   {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     auto grid = this->uniform_grids[level];
     const size_t N = 1 << level;
     const Kokkos::Array<real_u_t, 3> size = {
@@ -1198,13 +1200,13 @@ public:
   template <KernelMode kernel_mode>
   void residual(const level_t level)
   {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const int ntasks = this->ntasks_at_level(level);
     const int ntasks_finest = this->ntasks_at_level(this->level_max);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
 
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t N = 1 << level;
     const Kokkos::Array<real_u_t, 3> size = {
@@ -1241,13 +1243,13 @@ public:
 
   void initialise_lhs_from_rhs(const level_t level)
   {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const int ntasks = this->ntasks_at_level(level);
     const int ntasks_finest = this->ntasks_at_level(this->level_max);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
 
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     auto grid = this->uniform_grids[level];
     const size_t N = 1 << level;
     const Kokkos::Array<real_u_t, 3> size = {
@@ -1266,8 +1268,8 @@ public:
   real_u_t truncation_norm(const level_t level)
   {
     real_u_t truncation_sqr(0.);
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const auto grid = this->uniform_grids[level];
     reduce_cell("Compute truncation norm", level,
       KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k, real_u_t & update_truncation_sqr)
@@ -1286,9 +1288,9 @@ public:
   template<VarIndex_uniform var_index>
   real_u_t L2_norm(const level_t level)
   {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     real_u_t tmp_sqr(0.);
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
     const auto grid = this->uniform_grids[level];
     reduce_cell("Compute Residual norm", level,
       KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k, real_u_t & update_tmp_sqr)
@@ -1344,8 +1346,8 @@ public:
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
 
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( (level+1) <= level_max, "Requesting uniform grid fields at level "+std::to_string(level+1)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( (level+1) <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const int ntasks_fine = this->ntasks_at_level(level+1);
     const int ntasks_coarse = this->ntasks_at_level(level);
     const int has_ghosts_coarse = (ntasks_coarse > 1);
@@ -1433,8 +1435,8 @@ public:
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     if (ntasks_finest > 1 && mpi_rank >= ntasks_fine) return;
 
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");    
     auto grid_fine = this->uniform_grids[level];
     const int ntasks_coarse = this->ntasks_at_level(level-1);
     const int has_ghosts_coarse = (ntasks_coarse > 1);
@@ -1481,8 +1483,8 @@ public:
   template<KernelMode kernel_mode, bool zero_initialise, bool is_red>
   void gauss_seidel_colour(const level_t level)
   {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level "+std::to_string(level)+" but max level is "+std::to_string(level_max) );
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     auto grid = this->uniform_grids[level];
     const size_t N = 1 << level;
     const Kokkos::Array<real_u_t, 3> size = {
@@ -2623,7 +2625,6 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
-  // TODO: Iterate over parents? If so, take care of not counting ghosts
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
@@ -2735,7 +2736,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
-  // TODO: Iterate over parents? If so, take care of not counting ghosts
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   // Count number of cells to send
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
