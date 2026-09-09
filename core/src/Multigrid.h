@@ -116,9 +116,7 @@ public:
     const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, 
     int tag)
   {
-    // TODO: avoid self-rank communication
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    // Post MPI_Irecv   
     for(int rank = 0; rank < mpi_size; rank++)
     {
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
@@ -146,7 +144,6 @@ public:
   void irecv(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    // Post MPI_Irecv   
     for(int rank = 0; rank < mpi_size; rank++)
     {
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
@@ -228,7 +225,7 @@ public:
   static constexpr uint8_t max_tmp_fields = 2; // Maximum number of fields which can be transfered at once to the Uniform grid
   UniformGrid() = default;
   UniformGrid(const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<bool, 3> periodic, const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, const MpiComm& mpi_comm)
-   : periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), mpi_comm(mpi_comm)
+   : periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), mpi_comm(mpi_comm), exchange(mpi_comm)
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -538,7 +535,7 @@ public:
     pack_faces<Index>(level);
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N, 12*N*N));
-    MPI_exchange<real_u_t> exchange(mpi_comm);
+    auto exchange = this->get_exchange();
     Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
@@ -596,7 +593,7 @@ public:
     const int offset_faces = 12*N*N;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces, offset_faces + 12*N + 8));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces + 12*N + 8, offset_faces + 24*N + 16));
-    MPI_exchange<real_u_t> exchange(mpi_comm);
+    auto exchange = this->get_exchange();
     Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
     {
@@ -651,7 +648,7 @@ public:
     auto grid = this->uniform_grids[level];
     const int has_ghost = (ntasks > 1);
     int N = grid.extent(0) / 2 - has_ghost;  
-    MPI_exchange<real_u_t> exchange(mpi_comm);
+    auto exchange = this->get_exchange();
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
 
@@ -723,7 +720,7 @@ public:
     const int N = grid_coarse.extent(0) - 2*has_ghosts;
     const int M = N/2 + 2; // Size to send to each rank
     auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(8*M*M*M, 9*M*M*M));
-    MPI_exchange<real_u_t> exchange(mpi_comm);
+    auto exchange = this->get_exchange();
     exchange.irecv(recv_buffer, mpi_rank/8, mpi_rank);
 
     if (mpi_rank < ntasks)
@@ -907,7 +904,7 @@ public:
   template <typename Function, typename... Reducer_t>
   void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
   {
-    const int ntasks = this->ntasks_per_level[level];
+    const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
       reduce_cell<false>(kernel_name, level, f, reducer...);
     else
@@ -917,7 +914,7 @@ public:
   template <typename Function>
   void foreach_cell(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const int ntasks = this->ntasks_per_level[level];
+    const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
       foreach_cell<false>(kernel_name, level, f);
     else
@@ -927,7 +924,7 @@ public:
   template <typename Function>
   void foreach_cell_interior(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const int ntasks = this->ntasks_per_level[level];
+    const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
       foreach_cell_interior<false>(kernel_name, level, f);
     else
@@ -937,17 +934,28 @@ public:
   template <typename Function>
   void foreach_cell_exterior(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const int ntasks = this->ntasks_per_level[level];
+    const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
       foreach_cell_exterior<false>(kernel_name, level, f);
     else
       foreach_cell_exterior<true>(kernel_name, level, f);
   }
 
+  /* template <int Index, bool faces_only, typename Function>
+  void foreach_cell_exchange(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    exchange_faces<Index>(level);
+    if constexpr (!faces_only)
+      exchange_edges_and_corners<Index>(level);
+    foreach_cell_interior(kernel_name, level, f);
+    waitall();
+    foreach_cell_exterior(kernel_name, level, f);
+  } */
+
   template <bool is_red, typename Function>
   void foreach_gauss_seidel(const std::string& kernel_name, const int level, const Function& f) const
   {
-    const int ntasks = this->ntasks_per_level[level];
+    const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
       foreach_gauss_seidel<is_red, false>(kernel_name, level, f);
     else
@@ -958,8 +966,7 @@ public:
   void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
   {
     const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
-    Kokkos::parallel_reduce( kernel_name, 
-      Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
+    Kokkos::parallel_reduce( kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
       KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, typename Reducer_t::value_type&... update )
     {
       f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update... );
@@ -1518,6 +1525,7 @@ public:
   Kokkos::View<int*>& get_indices_sent_from_amr() {return this->indices_sent_from_amr;};
   std::vector<int>& get_send_sizes() {return this->send_sizes;};
   std::vector<int>& get_recv_sizes() {return this->recv_sizes;};
+  MPI_exchange<real_u_t> get_exchange(){return this->exchange;};
 private:
   std::vector<UniformView_t> uniform_grids;
   Kokkos::View<uint32_t*> tmp_indices;
@@ -1529,6 +1537,7 @@ private:
   MpiComm mpi_comm;
   level_t level_max; // Max cell level
   // MPI
+  MPI_exchange<real_u_t> exchange;
   std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
   std::vector<Kokkos::View<uint32_t*>> tmp_indices_faces, tmp_indices_edges, tmp_indices_corners;
   Kokkos::View<int*> indices_recv_from_amr; // List of indices RECEIVED from many AMR ranks to build local Unigrid (rank ordered)
@@ -2845,7 +2854,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
   });
 
-  MPI_exchange<real_u_t> exchange_real(mpi_comm);
+  auto exchange_real = uniform_grids.get_exchange();
   MPI_exchange<int> exchange_int(mpi_comm);
   Kokkos::fence();
   for (size_t n = 0; n < N; n++)
@@ -2962,7 +2971,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
   // Pack and send coarse data to other ranks
-  MPI_exchange<real_u_t> exchange(mpi_comm);
+  auto exchange = uniform_grids.get_exchange();
   exchange.irecv(recv_data, recv_sizes_offsets, 0);
   if (mpi_rank < ntasks)
   {
