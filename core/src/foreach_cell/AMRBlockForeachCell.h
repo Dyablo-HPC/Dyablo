@@ -364,7 +364,12 @@ public:
     KOKKOS_INLINE_FUNCTION
     CellIndex getCellIndex(uint32_t iOct_in, uint32_t iCell, uint32_t i, uint32_t j, uint32_t k) const
     {
-      DYABLO_ASSERT_KOKKOS_DEBUG( iCell == i + j*bx() + k*bx()*by(), "getCellIndex : iCell <-> i,j,k mismatch" );
+      return getCellIndex(iOct_in, iCell, i, j, k, bx(), by(), bz());
+    }
+    KOKKOS_INLINE_FUNCTION
+    CellIndex getCellIndex(uint32_t iOct_in, uint32_t iCell, uint32_t i, uint32_t j, uint32_t k, uint32_t bx, uint32_t by, uint32_t bz) const
+    {
+      DYABLO_ASSERT_KOKKOS_DEBUG( iCell == i + j*bx + k*bx*by, "getCellIndex : iCell <-> i,j,k mismatch" );
 
       using OctantIndex = LightOctree::OctantIndex;
       DYABLO_ASSERT_KOKKOS_DEBUG( iOct_in < iOct_count(), "iOct_in out of range" );
@@ -379,7 +384,7 @@ public:
               .isGhost=false,
               .isIntermediate=false,
             }, 
-            iCell, i, j, k, bx(), by(), bz()};
+            iCell, i, j, k, bx, by, bz};
         }
       }
       if constexpr (_leaves_ghost)
@@ -393,7 +398,7 @@ public:
               .isGhost=true,
               .isIntermediate=false,
             }, 
-            iCell, i, j, k, bx(), by(), bz()};
+            iCell, i, j, k, bx, by, bz};
         }
       }
       if constexpr (_intermediates_local)
@@ -407,7 +412,7 @@ public:
               .isGhost=false,
               .isIntermediate=true,
             }, 
-            iCell, i, j, k, bx(), by(), bz()};
+            iCell, i, j, k, bx, by, bz};
         }
       }
       if constexpr (_intermediates_ghost)
@@ -421,7 +426,7 @@ public:
               .isGhost=true,
               .isIntermediate=true,
             }, 
-            iCell, i, j, k, bx(), by(), bz()};
+            iCell, i, j, k, bx, by, bz};
         }
       }
 

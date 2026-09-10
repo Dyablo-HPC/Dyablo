@@ -44,7 +44,12 @@ public:
   KOKKOS_INLINE_FUNCTION
   ForeachCell::CellIndex getCellIndex(uint32_t iOct_in, uint32_t iCell_ijk, uint32_t i, uint32_t j, uint32_t k) const
   {
-    ForeachCell::CellIndex iCell = full_array.getCellIndex(iOct_in, iCell_ijk, i, j, k);
+    return getCellIndex(iOct_in, iCell_ijk, i, j, k, bx(), by(), bz());
+  }
+  KOKKOS_INLINE_FUNCTION
+  ForeachCell::CellIndex getCellIndex(uint32_t iOct_in, uint32_t iCell_ijk, uint32_t i, uint32_t j, uint32_t k, uint32_t bx, uint32_t by, uint32_t bz) const
+  {
+    ForeachCell::CellIndex iCell = full_array.getCellIndex(iOct_in, iCell_ijk, i, j, k, bx, by, bz);
     LightOctree::OctantIndex iOct_raw = iCell.iOct();
 
     uint32_t iOct_filtered = 0;
