@@ -96,7 +96,7 @@ void GravitySolver_multigrid::gradient_3pt()
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct);
+    const level_t level = lmesh.getLevel(iCell.iOct());
     const uint32_t nocts1d = 1u << level;
     const Kokkos::Array<real_t, 3> inv_size = {
           (nocts1d * iter_space.bx)/(xmax-xmin), 
@@ -112,7 +112,7 @@ void GravitySolver_multigrid::gradient_3pt()
       offset[dir] = 1;
       const CellIndex iCell_R = iCell.getNeighbor(offset, search_neighbor);
 
-      if (BIGGER_CELL == iCell_L.status || iCell_L.is_boundary() )
+      if (BIGGER_CELL == iCell_L.status() || iCell_L.is_boundary() )
       {
         phi_L = iCell_L.is_boundary() ? 0. : U.at(iCell, IP[dir]);
         phi_R = U.at(iCell_R, Iphi);
@@ -121,7 +121,7 @@ void GravitySolver_multigrid::gradient_3pt()
         constexpr real_t f_R = -1./3.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
-      else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
+      else if (BIGGER_CELL == iCell_R.status() || iCell_R.is_boundary())
       {
         phi_L = U.at(iCell_L, Iphi);
         phi_R = iCell_R.is_boundary() ? 0. : U.at(iCell, IP[dir]);
@@ -163,7 +163,7 @@ void GravitySolver_multigrid::gradient_5pt()
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct);
+    const level_t level = lmesh.getLevel(iCell.iOct());
     const uint32_t nocts1d = 1u << level;
     const Kokkos::Array<real_t, 3> inv_size = {
           (nocts1d * iter_space.bx)/(xmax-xmin), 
@@ -184,7 +184,7 @@ void GravitySolver_multigrid::gradient_5pt()
       offset[dir] = 2;
       const CellIndex iCell_2R = iCell.getNeighbor(offset, search_neighbor);
 
-      if (BIGGER_CELL == iCell_L.status || iCell_L.is_boundary() )
+      if (BIGGER_CELL == iCell_L.status() || iCell_L.is_boundary() )
       {
         phi_L = iCell_L.is_boundary() ? 0. : U.at(iCell, IP[dir]);
         phi_R = U.at(iCell_R, Iphi);
@@ -195,7 +195,7 @@ void GravitySolver_multigrid::gradient_5pt()
         constexpr real_t f_2R = 1./10.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
-      else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
+      else if (BIGGER_CELL == iCell_R.status() || iCell_R.is_boundary())
       {
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
         phi_L = U.at(iCell_L, Iphi);
@@ -206,7 +206,7 @@ void GravitySolver_multigrid::gradient_5pt()
         constexpr real_t f_R = -16./15.;
         stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
-      else if (BIGGER_CELL == iCell_2L.status || iCell_2L.is_boundary())
+      else if (BIGGER_CELL == iCell_2L.status() || iCell_2L.is_boundary())
       {
         phi_2L = iCell_2L.is_boundary() ? 0. : U.at(iCell_L, IP[dir]);
         phi_L = U.at(iCell_L, Iphi);
@@ -219,7 +219,7 @@ void GravitySolver_multigrid::gradient_5pt()
         constexpr real_t f_2R = 15./210.;
         stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
-      else if (BIGGER_CELL == iCell_2R.status || iCell_2R.is_boundary())
+      else if (BIGGER_CELL == iCell_2R.status() || iCell_2R.is_boundary())
       {
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
         phi_L = Ufulltree.at(iCell_L, Iphi);
@@ -269,7 +269,7 @@ void GravitySolver_multigrid::gradient_7pt()
     KOKKOS_LAMBDA(const CellIndex& iCell)
   { 
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct);
+    const level_t level = lmesh.getLevel(iCell.iOct());
     const uint32_t nocts1d = 1u << level;
     const Kokkos::Array<real_t, 3> inv_size = {
           (nocts1d * iter_space.bx)/(xmax-xmin), 
@@ -294,7 +294,7 @@ void GravitySolver_multigrid::gradient_7pt()
       offset[dir] = 3;
       const CellIndex iCell_3R = iCell.getNeighbor(offset, search_neighbor);
 
-      if (BIGGER_CELL == iCell_L.status || iCell_L.is_boundary() )
+      if (BIGGER_CELL == iCell_L.status() || iCell_L.is_boundary() )
       {
         phi_L = iCell_L.is_boundary() ? 0. : U.at(iCell, IP[dir]);
         phi_R = U.at(iCell_R, Iphi);
@@ -307,7 +307,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_3R = -10./210.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
-      else if (BIGGER_CELL == iCell_R.status || iCell_R.is_boundary())
+      else if (BIGGER_CELL == iCell_R.status() || iCell_R.is_boundary())
       {
         phi_3L = Ufulltree.at(iCell_3L, Iphi);
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
@@ -320,7 +320,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_R = -192./210.;
         stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
-      else if (BIGGER_CELL == iCell_2L.status || iCell_2L.is_boundary())
+      else if (BIGGER_CELL == iCell_2L.status() || iCell_2L.is_boundary())
       {
         phi_2L = iCell_2L.is_boundary() ? 0. : U.at(iCell_L, IP[dir]);
         phi_L = U.at(iCell_L, Iphi);
@@ -335,7 +335,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_3R = -35./1260.;
         stencil_num = f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
-      else if (BIGGER_CELL == iCell_2R.status || iCell_2R.is_boundary())
+      else if (BIGGER_CELL == iCell_2R.status() || iCell_2R.is_boundary())
       {
         phi_3L = Ufulltree.at(iCell_3L, Iphi);
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
@@ -350,7 +350,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_2R = 256./1260.;
         stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
-      else if (BIGGER_CELL == iCell_3L.status || iCell_3L.is_boundary())
+      else if (BIGGER_CELL == iCell_3L.status() || iCell_3L.is_boundary())
       {
         phi_3L = iCell_3L.is_boundary() ? 0. : U.at(iCell_2L, IP[dir]);
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
@@ -367,7 +367,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_3R = -210./13860.;
         stencil_num = f_3L * phi_3L + f_2L * phi_2L + f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
-      else if (BIGGER_CELL == iCell_3R.status || iCell_3R.is_boundary())
+      else if (BIGGER_CELL == iCell_3R.status() || iCell_3R.is_boundary())
       {
         phi_3L = Ufulltree.at(iCell_3L, Iphi);
         phi_2L = Ufulltree.at(iCell_2L, Iphi);
@@ -436,7 +436,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   foreach_cell.reduce_cell("Compute rho_mean", iter_space,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_rhomean)
   {
-    const level_t level = lmesh.getLevel(iCell.iOct);
+    const level_t level = lmesh.getLevel(iCell.iOct());
     const uint32_t nocts1d = 1u << level;
     const Kokkos::Array<real_t, 3> size = {
           (xmax-xmin)/(nocts1d * iter_space.bx), 

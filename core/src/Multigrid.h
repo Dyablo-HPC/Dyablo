@@ -2,13 +2,15 @@
 
 #include <memory>
 
-#include "kokkos_shared.h"
+#include <Kokkos_Core.hpp>
 #include "amr/LightOctree.h"
 #include "mpi/GhostCommunicator.h"
 #include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator_Subset_levels.hpp"
 #include "foreach_cell/IterationSpace_levels.hpp"
 #include "foreach_cell/ForeachCell_utils.h"
+#include "user_data/FieldAccessor.h"
+
 
 /*
   Within Multigrid, boundary conditions are either periodic or Dirichlet with value 0.
@@ -918,9 +920,9 @@ template< typename Array_t, size_t N >
 KOKKOS_INLINE_FUNCTION
 Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
-  const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
-  const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
-  const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
+  const int8_t shift_x = 2u * (iCell.i() % 2u) - 1u;
+  const int8_t shift_y = 2u * (iCell.j() % 2u) - 1u;
+  const int8_t shift_z = 2u * (iCell.k() % 2u) - 1u;
 
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
 
@@ -936,8 +938,9 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
     const int8_t offset_x = di * shift_x;
     const int8_t offset_y = dj * shift_y;
     const int8_t offset_z = dk * shift_z;
-    CellIndex iCell_n = iCell.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor_intermediate );
-    const auto Ifield_neighbour = (iCell_n.status == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
+    auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
+    const auto Ifield_neighbour = (iCell_n_status == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
+    const CellIndex iCell_n = iCell.getNeighbor<CellIndex::BIGGER, CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
 
     for (size_t i = 0; i < N; i++)
     {
@@ -972,9 +975,9 @@ template< bool mask_filter, typename Array_t, size_t N >
 KOKKOS_INLINE_FUNCTION
 Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents) 
 {
-  const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
-  const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
-  const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
+  const int8_t shift_x = 2u * (iCell.i() % 2u) - 1u;
+  const int8_t shift_y = 2u * (iCell.j() % 2u) - 1u;
+  const int8_t shift_z = 2u * (iCell.k() % 2u) - 1u;
 
   constexpr int BIGGER_CELL = CellIndex::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
@@ -991,17 +994,22 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
     const int8_t offset_x = di * shift_x;
     const int8_t offset_y = dj * shift_y;
     const int8_t offset_z = dk * shift_z;
-    CellIndex iCell_n = iCell.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor_intermediate );
+    auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
 
     if constexpr (mask_filter)
     {
-      DYABLO_ASSERT_KOKKOS_DEBUG(iCell_n.status != BIGGER_CELL, "Prolongation on mask_filtered levels cannot have bigger neighbors because it cannot be a leaf")
-      const real_t mask = U.at(iCell_n, Imask);
-      if (mask <= 0.) continue;
+      DYABLO_ASSERT_KOKKOS_DEBUG(iCell_n_status != BIGGER_CELL, "Prolongation on mask_filtered levels cannot have bigger neighbors because it cannot be a leaf")
     }
     else
     {
-      if (iCell_n.status == BIGGER_CELL) continue;
+      if (iCell_n_status == BIGGER_CELL) continue;
+    }
+
+    const CellIndex iCell_n = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
+    if constexpr (mask_filter)
+    {
+      const real_t mask = U.at(iCell_n, Imask);
+      if (mask <= 0.) continue;
     }
 
     for (size_t i = 0; i < N; i++)
@@ -1544,7 +1552,8 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     uint32_t k = idx/(b*b);
     uint32_t j = (idx - k*b*b)/b;
     uint32_t i = idx - j*b - k*b*b;
-    CellIndex iCell = iter_space_level.getCellIndex(iOct, 2*i, 2*j, 2*k);
+    uint32_t idx_c = 2*(i + 2*b*(j + 2*k*b));
+    CellIndex iCell = iter_space_level.getCellIndex(iOct, idx_c, 2*i, 2*j, 2*k);
 
     Kokkos::Array<real_u_t,N> tmp;
     for (size_t n(0); n < N; n++)
@@ -1564,7 +1573,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     for (size_t n(0); n < N; n++)
       tmp_cells(index_offset + index + recv_sizes*n) = tmp[n]*inv_eight;
 
-    auto lc = lmesh.get_logical_coords(iCell.iOct);
+    auto lc = lmesh.get_logical_coords(iCell.iOct());
     tmp_indices(index_offset + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
   });
 
@@ -1759,11 +1768,11 @@ bool Multigrid<Theory_impl>::check_parents()
   foreach_cell.foreach_cell("Set solution to zero", iter_space_with_intermediates,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    const auto level = lmesh.getLevel(iCell.iOct);
+    const auto level = lmesh.getLevel(iCell.iOct());
     if (level == level_coarse) return; // Coarsest level has no parent
-    const auto lc = lmesh.get_logical_coords(iCell.iOct);
+    const auto lc = lmesh.get_logical_coords(iCell.iOct());
     const auto iCell_p = iCell.getParent(lmesh);
-    const auto lcp = lmesh.get_logical_coords(iCell_p.iOct);
+    const auto lcp = lmesh.get_logical_coords(iCell_p.iOct());
     [[maybe_unused]] const bool cond = ( (lc[IX] >> 1u) == lcp[IX] && (lc[IY] >> 1u) == lcp[IY] && (lc[IZ] >> 1u) == lcp[IZ] );
     DYABLO_ASSERT_KOKKOS_DEBUG( cond, "Inconsistency in Child/Parent logical coords" );
   });
@@ -1881,9 +1890,9 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
   {
     ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
 
-    const int shift_x = (iCell.i & 1u) ? 1 : -1;
-    const int shift_y = (iCell.j & 1u) ? 1 : -1;
-    const int shift_z = (iCell.k & 1u) ? 1 : -1;
+    const int shift_x = (iCell.i() & 1u) ? 1 : -1;
+    const int shift_y = (iCell.j() & 1u) ? 1 : -1;
+    const int shift_z = (iCell.k() & 1u) ? 1 : -1;
 
     Kokkos::Array<real_t, 8> neighbour_values;
     // Get neighbour values
@@ -1892,15 +1901,14 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
     for (int dy(0); dy <= 1; dy++)
     for (int dx(0); dx <= 1; dx++)
     {
-      const uint32_t idx = dx + 2 * (dy + 2* dz);
-      const CellIndex iCell_n = iCell.getNeighbor( {
-        static_cast<int16_t>(dx*shift_x), 
-        static_cast<int16_t>(dy*shift_y), 
-        static_cast<int16_t>(dz*shift_z)}, 
-        search_neighbor_intermediate 
-      );
-      bool is_bigger = (iCell_n.status == CellIndex::BIGGER);
+      const int idx = dx + 2 * (dy + 2* dz);
+      const int offset_x = dx*shift_x;
+      const int offset_y = dy*shift_y;
+      const int offset_z = dz*shift_z;
+      auto iCell_n_status = iCell.getNeighborStatus( offset_x, offset_y, offset_z, search_neighbor_intermediate);
+      bool is_bigger = (iCell_n_status == CellIndex::BIGGER);
       auto Ifield_neighbour = is_bigger ? Ifields_children : Ifields_parents;
+      const CellIndex iCell_n = iCell.getNeighbor<CellIndex::BIGGER, CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status);
       neighbour_values[idx] = Ufulltree.at( iCell_n, Ifield_neighbour );
       if (idx == 1)
         bigger_x = is_bigger;
@@ -1946,7 +1954,6 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
               + f3*(neighbour_values[3] + neighbour_values[7]);
     }
   });
-
   multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Ifields_parents), kokkos_array<int>(Ifields_children));
 }
 
@@ -2210,11 +2217,13 @@ public:
   using Base::bz;
 
   KOKKOS_INLINE_FUNCTION
-  CellIndex getCellIndex(uint32_t iOct_in, uint32_t i, uint32_t j, uint32_t k) const
+  CellIndex getCellIndex(uint32_t iOct_in, uint32_t index, uint32_t i, uint32_t j, uint32_t k) const
   {
-    CellIndex res = Base::getCellIndex(iOct_in, i, j, k);
-    res.i = 2 * res.i + (((res.j+res.k)%2) != is_red);
-    res.bx *= 2;
+    const int offset = (((j + k)%2) != is_red); 
+    const int b = 2*bx();
+    i = 2 * i + offset;
+    index = i + b * (j + k*by());
+    CellIndex res = Base::getCellIndex(iOct_in, index, i, j, k, b, by(), bz());
     return res;
   }
 };
@@ -2434,14 +2443,14 @@ void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_
   constexpr bool CoarserOnLeft = true;
   constexpr bool CoarserOnRight = false;
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-  if (BIGGER_CELL == iCell_L.status)
+  if (BIGGER_CELL == iCell_L.status())
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = U.at(iCell, IP[dir]);
     phi_R = Ufulltree.at(iCell_R, Isolution);
   }
-  else if (BIGGER_CELL == iCell_R.status)
+  else if (BIGGER_CELL == iCell_R.status())
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
@@ -2462,14 +2471,14 @@ void Multigrid<Theory_impl>::stencil_kernel_masked_uniform(const Array_t& Ufullt
   constexpr bool CoarserOnLeft = true;
   constexpr bool CoarserOnRight = false;
   real_t a(1.), b(1.);
-  if (!iCell_L.iOct.isIntermediate) // TODO: Really useful? Would give same result as computing mask values
+  if (!iCell_L.iOct().isIntermediate) // TODO: Really useful? Would give same result as computing mask values
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = 0.0;
     phi_R = Ufulltree.at(iCell_R, Isolution);
   }
-  else if (!iCell_R.iOct.isIntermediate)
+  else if (!iCell_R.iOct().isIntermediate)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];

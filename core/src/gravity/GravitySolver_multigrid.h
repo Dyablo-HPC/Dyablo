@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "kokkos_shared.h"
+#include <Kokkos_Core.hpp>
 #include "amr/LightOctree.h"
 #include "gravity/GravitySolver_base.h"
 #include "mpi/GhostCommunicator.h"

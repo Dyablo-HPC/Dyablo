@@ -17,10 +17,10 @@
 #include "foreach_cell/ForeachCell_utils.h"
 
 #include "mpi/GhostCommunicator.h"
-#include "UserData.h"
 #include "utils/config/ConfigMap.h"
 #include "mpi/GhostCommunicator_Subset_levels.hpp"
 #include "foreach_cell/IterationSpace_levels.hpp"
+#include "user_data/FieldAccessor.h"
 
 namespace dyablo {
 namespace {
@@ -244,9 +244,9 @@ template< typename Array_t, size_t N >
 KOKKOS_INLINE_FUNCTION
 Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const ForeachCell::CellMetaData& cells, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
-  const int8_t shift_x = 2u * (iCell.i % 2u) - 1u;
-  const int8_t shift_y = 2u * (iCell.j % 2u) - 1u;
-  const int8_t shift_z = 2u * (iCell.k % 2u) - 1u;
+  const int8_t shift_x = 2u * (iCell.i() % 2u) - 1u;
+  const int8_t shift_y = 2u * (iCell.j() % 2u) - 1u;
+  const int8_t shift_z = 2u * (iCell.k() % 2u) - 1u;
 
   // If intermediate, neighbour is at same level. If leaf, neighbour is same level or bigger.
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
@@ -264,7 +264,7 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
     const int8_t offset_y = dj * shift_y;
     const int8_t offset_z = dk * shift_z;
     CellIndex iCell_n = iCell.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor_intermediate );
-    auto Ifield_neighbour = (iCell_n.status == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
+    auto Ifield_neighbour = (iCell_n.status() == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
 
     for (size_t i = 0; i < N; i++)
     {
@@ -586,7 +586,7 @@ void test_Prolongation_AMR()
       if( a != b )
       {
         error_count++;
-        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct), iCell.iOct.iOct, iCell.i, iCell.j, iCell.k);
+        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct()), iCell.iOct().iOct, iCell.i(), iCell.j(), iCell.k());
       }
     };
 
@@ -687,7 +687,7 @@ void test_Restriction_AMR()
       if( a != b )
       {
         error_count++;
-        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct), iCell.iOct.iOct, iCell.i, iCell.j, iCell.k);
+        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct()), iCell.iOct().iOct, iCell.i(), iCell.j(), iCell.k());
       }
     };
 
@@ -1053,7 +1053,7 @@ void test_Prolongation_fixed_grid_to_coarse()
       if( a != b )
       {
         error_count++;
-        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct), iCell.iOct.iOct, iCell.i, iCell.j, iCell.k);
+        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct()), iCell.iOct().iOct, iCell.i(), iCell.j(), iCell.k());
       }
     };
 
@@ -1326,12 +1326,12 @@ void test_Multigrid_utils()
       if( a != b )
       {
         error_count++;
-        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct), iCell.iOct.iOct, iCell.i, iCell.j, iCell.k);
+        printf("%f != %f (level %d, iOct %d ijk %d %d %d)\n", a, b, lmesh.getLevel(iCell.iOct()), iCell.iOct().iOct, iCell.i(), iCell.j(), iCell.k());
       }
     };
 
     auto pos = cells.getCellCenter(iCell);
-    auto level = lmesh.getLevel(iCell.iOct);
+    auto level = lmesh.getLevel(iCell.iOct());
     test_equal( pos[IX], Ua.at(iCell, Px) );
     test_equal( pos[IY], Ua.at(iCell, Py) );
     test_equal( pos[IZ], Ua.at(iCell, Pz) );
