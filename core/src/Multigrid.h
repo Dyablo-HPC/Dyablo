@@ -736,7 +736,7 @@ public:
   template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& size, const LightOctree& lmesh, const real_t mask = 0.); 
   template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const ComponentIndex3D dir, const real_t mask = 0.); 
   template <typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
-  template <typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir); 
+  template <typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir); 
   template <typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
 
 
@@ -1563,7 +1563,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     for (int16_t dy = 0; dy < 2; dy++)
     for (int16_t dx = 0; dx < 2; dx++)
     {
-      CellIndex iCell_n = iCell.getNeighbor({dx,dy,dz}, search_local);
+      CellIndex iCell_n = iCell.getNeighbor<CellIndex::LOCAL_TO_BLOCK, CellIndex::SAME_SIZE>(dx,dy,dz, search_local);
       if constexpr (mask_filter)
       if (U.at(iCell_n, Imask) < 0) continue;
       
@@ -1800,12 +1800,11 @@ bool Multigrid<Theory_impl>::check_neighbors()
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
     ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    for (int8_t ix(-1); ix <= 1; ++ix)
-    for (int8_t iy(-1); iy <= 1; ++iy)
-    for (int8_t iz(-1); iz <= 1; ++iz)
+    for (int ix(-1); ix <= 1; ++ix)
+    for (int iy(-1); iy <= 1; ++iy)
+    for (int iz(-1); iz <= 1; ++iz)
     {
-      CellIndex::offset_t offset = {ix, iy, iz};
-      [[maybe_unused]] CellIndex iCell_n = iCell.getNeighbor(offset, search_neighbor);
+      [[maybe_unused]] CellIndex iCell_n = iCell.getNeighbor(ix, iy, iz, search_neighbor);
     }
   });
   return true;
@@ -2382,15 +2381,22 @@ template <KernelMode kernel_mode, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const ComponentIndex3D dir, const real_t mask) 
 {
+  constexpr int BIGGER_CELL = CellIndex::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-  CellIndex::offset_t offset = {}; offset[dir] = -1;
-  const CellIndex iCell_L = iCell.getNeighbor(offset, search_neighbor);
-  offset[dir] = 1;
-  const CellIndex iCell_R = iCell.getNeighbor(offset, search_neighbor);
-  DYABLO_ASSERT_KOKKOS_DEBUG( iCell_L.level_diff() >= 0, "Cannot have smaller neighbor" );
-  DYABLO_ASSERT_KOKKOS_DEBUG( iCell_R.level_diff() >= 0, "Cannot have smaller neighbor" );
+  const auto iCell_L_status = iCell.getNeighborStatus(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor);
+  const auto iCell_R_status = iCell.getNeighborStatus((dir==IX), (dir==IY), (dir==IZ), search_neighbor);
+  DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_L_status) >= 0, "Cannot have smaller neighbor" );
+  DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_R_status) >= 0, "Cannot have smaller neighbor" );
+  const bool compute_L = (BIGGER_CELL != iCell_L_status && !CellIndex::is_boundary(iCell_L_status));
+  const bool compute_R = (BIGGER_CELL != iCell_R_status && !CellIndex::is_boundary(iCell_R_status));
+  CellIndex iCell_L, iCell_R;
+  
+  if (compute_L)
+    iCell_L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
+  if (compute_R)
+    iCell_R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
 
-  if (iCell_L.is_boundary())
+  if (CellIndex::is_boundary(iCell_L_status))
   {
     constexpr bool nonPeriodicLeft = true;
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<nonPeriodicLeft>();
@@ -2398,7 +2404,7 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     phi_L = 0.;
     phi_R = U.at(iCell_R, Isolution); 
   }
-  else if (iCell_R.is_boundary())
+  else if (CellIndex::is_boundary(iCell_R_status))
   {
     constexpr bool nonPeriodicRight = false;
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<nonPeriodicRight>();
@@ -2414,7 +2420,7 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     }
     if constexpr (kernel_mode == KernelMode::AMR)
     {
-      stencil_kernel_amr(U, Ufulltree, iCell, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R, dir);
+      stencil_kernel_amr(U, Ufulltree, iCell, iCell_L, iCell_R, iCell_L_status, iCell_R_status, phi_L, phi_R, f_L, f_C, f_R, dir);
     }
     else if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
     {
@@ -2437,20 +2443,20 @@ void Multigrid<Theory_impl>::stencil_kernel_uniform(const Array_t& Ufulltree, co
 template<class Theory_impl>
 template <typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
-void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir) 
+void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir) 
 {
   constexpr int BIGGER_CELL = CellIndex::INVALID;
   constexpr bool CoarserOnLeft = true;
   constexpr bool CoarserOnRight = false;
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-  if (BIGGER_CELL == iCell_L.status())
+  if (BIGGER_CELL == status_L)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     phi_L = U.at(iCell, IP[dir]);
     phi_R = Ufulltree.at(iCell_R, Isolution);
   }
-  else if (BIGGER_CELL == iCell_R.status())
+  else if (BIGGER_CELL == status_R)
   {
     const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
     f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
