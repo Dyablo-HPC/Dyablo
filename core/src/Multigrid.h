@@ -1564,8 +1564,9 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     for (int16_t dx = 0; dx < 2; dx++)
     {
       CellIndex iCell_n = iCell.getNeighbor<CellIndex::LOCAL_TO_BLOCK, CellIndex::SAME_SIZE>(dx,dy,dz, search_local);
+      real_t mask = U.at(iCell_n, Imask);
       if constexpr (mask_filter)
-      if (U.at(iCell_n, Imask) < 0) continue;
+      if (mask < 0) continue;
       
       for (size_t n(0); n < N; n++)
         tmp[n] += U.at(iCell_n, iFields_children[n]);
