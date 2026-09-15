@@ -725,7 +725,7 @@ public:
   bool check_parents();
   bool check_neighbors();
   template <Target target, bool mask_filter> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
-  template <bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
+  template <Target target, bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <KernelMode kernel_mode> void smoothing(const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);                 
   template <KernelMode kernel_mode> void operator_stencil(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode> void residual(const level_t level, IterationSpace_levels& iterationspace_levels); 
@@ -1326,7 +1326,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
-  restrict_to_uniform_grid<without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
+  restrict_to_uniform_grid<Target::LOCALS, without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
   uniform_grid.operator_stencil<KernelMode::UNIFORM>(uniform_grid.get_level_max());
   real_t truncation = uniform_grid.truncation_norm(uniform_grid.get_level_max());
   const real_t threshold = epsilon * truncation;
@@ -1387,7 +1387,7 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UniformGrid& uniform_grid, Iteratio
   multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level_coarse, ghost_comms, subset_levels, mpi_comm);
   residual<kernel_mode>(level_coarse, iterationspace_levels);
   
-  restrict_to_uniform_grid<mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
+  restrict_to_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
   uniform_grid.V_cycle<kernel_mode>(pdata->Npre, pdata->Npost, level_diff);
   prolongation_from_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels);
 
@@ -1469,36 +1469,8 @@ void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, Iterat
   multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
-template< bool mask_filter, typename Array_t, size_t N >
-KOKKOS_INLINE_FUNCTION
-void restrict_to_uniform_grid_kernel(
-  const UniformView_t grid, UniformView_t grid_tmp, const Array_t& U, 
-  const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size,
-  const ForeachCell::CellMetaData& cells,
-  const Kokkos::Array<int, N>& iFields_children)
-{
-  constexpr real_u_t zero = 0.;
-  constexpr real_t inv_ns = 1./8.;
-  if constexpr (mask_filter) 
-  {
-    const real_t mask = U.at(iCell, Imask);
-    if (mask <= 0.) return;
-  }
-  const auto c = cells.getCellCenter( iCell );
-  const size_t i = static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])) >> 1;
-  const size_t j = static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])) >> 1;
-  const size_t k = static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) >> 1;
-  if constexpr (mask_filter)
-  {
-    const real_u_t mask_p = grid(i, j, k, Mask);
-    if (mask_p <= zero) return;
-  }
-  for (size_t n(0); n < N; n++)
-    Kokkos::atomic_add(&grid_tmp(i, j, k, n), U.at(iCell, iFields_children[n]) * inv_ns); 
-}
-
 template<class Theory_impl> 
-template< bool mask_filter, size_t N >
+template< Target target, bool mask_filter, size_t N >
 void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   UniformGrid& uniform_grids, 
   IterationSpace_levels& iterationspace_levels,
@@ -1513,7 +1485,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   auto grid = uniform_grids.at_level(level_grid_max);
   const size_t ncells_1d = grid.extent(0);
 
-  constexpr bool leaves_local = !mask_filter;
+  constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool without_leaves_ghost = false;
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
@@ -1835,8 +1807,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
   const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_min_amrgrid = (level_min < level_coarse) ? level_coarse : level_min;
   const MpiComm& mpi_comm = amr_mesh.getMpiComm();
-  constexpr bool without_mask_filter = false; // No mask yet. 
-  constexpr bool with_mask_filter = true; 
+  constexpr bool without_mask_filter = false; 
 
   // Initialise mask for leaves to -1
   constexpr bool with_leaves_local = true;
@@ -1866,7 +1837,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const leve
   if (level_min < level_coarse)
   {
     const level_t level_diff = level_coarse - level_min;
-    restrict_to_uniform_grid<with_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
+    restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
       uniform_grids.restriction<without_mask_filter, Mask, Mask>(uniform_grids.get_level_max() - ilevel_diff);
   }
