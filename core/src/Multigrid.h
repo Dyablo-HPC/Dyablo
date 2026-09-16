@@ -2740,7 +2740,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   auto grid = uniform_grids.at_level(level_grid_max);
   const int ncells_1d_tot = 1 << level_grid_max;
 
-  constexpr bool leaves_local = !mask_filter;
+  constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool without_leaves_ghost = false;
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
@@ -2828,7 +2828,8 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     uint32_t k = idx/(b*b);
     uint32_t j = (idx - k*b*b)/b;
     uint32_t i = idx - j*b - k*b*b;
-    CellIndex iCell = iter_space_level.getCellIndex(iOct, 2*i, 2*j, 2*k);
+    uint32_t idx_c = 2*(i + 2*b*(j + 2*k*b));
+    CellIndex iCell = iter_space_level.getCellIndex(iOct, idx_c, 2*i, 2*j, 2*k);
 
     Kokkos::Array<real_u_t,N> tmp;
     for (size_t n(0); n < N; n++)
@@ -2838,7 +2839,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     for (int16_t dy = 0; dy < 2; dy++)
     for (int16_t dx = 0; dx < 2; dx++)
     {
-      CellIndex iCell_n = iCell.getNeighbor({dx,dy,dz}, search_local);
+      CellIndex iCell_n = iCell.getNeighbor<CellIndex::LOCAL_TO_BLOCK, CellIndex::SAME_SIZE>(dx,dy,dz, search_local);
       if (masked_cell<mask_filter>(U, iCell_n)) continue;
 
       for (size_t n(0); n < N; n++)
@@ -2847,7 +2848,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     for (size_t n(0); n < N; n++)
       send_data(index + total_send_count*n) = tmp[n]*inv_eight;
 
-    auto lc = lmesh.get_logical_coords(iCell.iOct);
+    auto lc = lmesh.get_logical_coords(iCell.iOct());
     const int ix = (b*lc[IX] + i) % ncells_1d;
     const int iy = (b*lc[IY] + j) % ncells_1d;  
     const int iz = (b*lc[IZ] + k) % ncells_1d;
@@ -2930,11 +2931,11 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   {
     if (masked_cell<mask_filter>(U, iCell))
       return;
-    const auto lc = lmesh.get_logical_coords(iCell.iOct);
-    const int b = iCell.bx;
-    const int i = b*lc[IX] + iCell.i;
-    const int j = b*lc[IY] + iCell.j; 
-    const int k = b*lc[IZ] + iCell.k;
+    const auto lc = lmesh.get_logical_coords(iCell.iOct());
+    const int b = iCell.bx();
+    const int i = b*lc[IX] + iCell.i();
+    const int j = b*lc[IY] + iCell.j(); 
+    const int k = b*lc[IZ] + iCell.k();
     const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, i, j, k);
     U.at(iCell, Iresidual) = result;
   });
