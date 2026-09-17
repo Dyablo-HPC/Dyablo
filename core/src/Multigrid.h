@@ -376,11 +376,11 @@ public:
     Kokkos::parallel_for("Pack faces", ncells,
       KOKKOS_LAMBDA(const int index)
     { 
-      const int face = index / (N*N);
-      int idx(0);
+      int idx = index;
       if constexpr (colour >= 0)
         idx *= 2;
-      idx = index % (N*N);
+      const int face = idx / (N*N);
+      idx = idx % (N*N);
       const int j = idx / N;
       int i = idx - j*N;
       if constexpr (colour >= 0)
@@ -395,8 +395,6 @@ public:
         case 4: x = i + 1; y = j + 1; z = 1; break;
         case 5: x = i + 1; y = j + 1; z = N; break;
       }
-      if (colour == 1 && index == 0)
-        printf("Rank %d Pack xyz %d %d %d value %.8e\n", mpi_rank, x, y, z, send_data[index]);
       send_data[index] = grid(x, y, z, Index);
     });
   }
@@ -414,11 +412,11 @@ public:
     Kokkos::parallel_for("Unpack faces", ncells,
       KOKKOS_LAMBDA(const int index)
     { 
-      const int face = index / (N*N);
-      int idx(0);
+      int idx = index;
       if constexpr (colour >= 0)
         idx *= 2;
-      idx = index % (N*N);
+      const int face = idx / (N*N);
+      idx = idx % (N*N);
       const int j = idx / N;
       int i = idx - j*N;
       if constexpr (colour >= 0)
@@ -435,8 +433,6 @@ public:
         case 5: x = i + 1; y = j + 1; z = 0;     break;
         case 4: x = i + 1; y = j + 1; z = N + 1; break;
       }
-      if (colour == 1 && index == 0)
-        printf("Rank %d Unpack xyz %d %d %d value %.8e\n", mpi_rank, x, y, z, recv_data[index]);
       grid(x, y, z, Index) = recv_data[index];
     });
   }
@@ -955,8 +951,6 @@ public:
 
     // Compute coarsest solve
     smoothing<kernel_mode, zero_initialise>(level_min, Npre);
-    real_u_t norm = L2_norm<Sol>(level_min);
-    if (mpi_rank == 0) printf("Rank %d level_coarsest %d ntasks %d Sol %.8e\n", mpi_rank, level_min, ntasks[level_min], norm);
 
     // Coarse to fine sweep
     for (level_t level = level_min + 1; level <= level_max; level++)
@@ -969,7 +963,7 @@ public:
       else
         prolongation<mask_filter, false>(level);
 
-      exchange_faces<Sol>(level);
+      exchange_faces<Sol, is_black>(level);
       smoothing<kernel_mode>(level, Npost);
       exchange_faces<Sol>(level);
       exchange_edges_and_corners<Sol>(level);
@@ -1282,13 +1276,14 @@ public:
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     if (ntasks_finest > 1 && mpi_rank >= ntasks) return;
     DYABLO_ASSERT_HOST_DEBUG( Niter != 0, "Niter should not be equal to zero" );  
+    constexpr bool is_black = false;
     for (uint32_t iter = 0; iter < Niter; iter++)
     {
       if (zero_initialise && iter == 0)
         gauss_seidel<kernel_mode, true>(level);
       else
         gauss_seidel<kernel_mode>(level);
-      if (iter < (Niter - 1)) exchange_faces<Sol>(level);
+      if (iter < (Niter - 1)) exchange_faces<Sol, is_black>(level);
     }
   }
 
@@ -1907,9 +1902,8 @@ private:
   {
     constexpr bool is_red = true;
     constexpr bool is_black = false;
-    constexpr int red = 1;
     gauss_seidel_colour<kernel_mode, zero_initialise, is_red>(level);
-    exchange_faces<Sol, red>(level);
+    exchange_faces<Sol, is_red>(level);
     gauss_seidel_colour<kernel_mode, zero_initialise, is_black>(level);
   }
 };
