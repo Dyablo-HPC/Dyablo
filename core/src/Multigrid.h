@@ -361,7 +361,8 @@ public:
     this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
   }
 
-  template<int Index>
+  // Colours: -1 (none), 0 (red), 1 (black)
+  template<int Index, int colour = -1>
   void pack_faces(const int level)
   {
     const int ntasks = this->ntasks_at_level(level);
@@ -370,16 +371,21 @@ public:
 
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N));
-    Kokkos::parallel_for("Pack faces", 6*N*N,
-      KOKKOS_LAMBDA(int index)
+    const int ncells = (colour == -1) ? 6*N*N : 3*N*N;
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, ncells));
+    Kokkos::parallel_for("Pack faces", ncells,
+      KOKKOS_LAMBDA(const int index)
     { 
       const int face = index / (N*N);
-      index = index % (N*N);
-      const int j = index / N;
-      const int i = index - j*N;
+      int idx(0);
+      if constexpr (colour >= 0)
+        idx *= 2;
+      idx = index % (N*N);
+      const int j = idx / N;
+      int i = idx - j*N;
+      if constexpr (colour >= 0)
+        i += (j + colour + face) % 2;
       int x(0), y(0), z(0);
-
       switch (face) 
       {
         case 0: x = 1; y = i + 1; z = j + 1; break;
@@ -389,10 +395,12 @@ public:
         case 4: x = i + 1; y = j + 1; z = 1; break;
         case 5: x = i + 1; y = j + 1; z = N; break;
       }
-      send_data[face * N * N + i + j * N] = grid(x, y, z, Index);
+      if (colour == 1 && index == 0)
+        printf("Rank %d Pack xyz %d %d %d value %.8e\n", mpi_rank, x, y, z, send_data[index]);
+      send_data[index] = grid(x, y, z, Index);
     });
   }
-  template<int Index>
+  template<int Index, int colour = -1>
   void unpack_faces(const int level)
   {
     const int ntasks = this->ntasks_at_level(level);
@@ -401,14 +409,20 @@ public:
 
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N, 12*N*N));
-    Kokkos::parallel_for("Unpack faces", 6*N*N,
-      KOKKOS_LAMBDA(int index)
+    const int ncells = (colour == -1) ? 6*N*N : 3*N*N;
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(ncells, 2*ncells));
+    Kokkos::parallel_for("Unpack faces", ncells,
+      KOKKOS_LAMBDA(const int index)
     { 
       const int face = index / (N*N);
-      index = index % (N*N);
-      const int j = index / N;
-      const int i = index - j*N;
+      int idx(0);
+      if constexpr (colour >= 0)
+        idx *= 2;
+      idx = index % (N*N);
+      const int j = idx / N;
+      int i = idx - j*N;
+      if constexpr (colour >= 0)
+        i += (j + colour + face) % 2;
       int x(0), y(0), z(0);
       switch (face) 
       {
@@ -421,7 +435,9 @@ public:
         case 5: x = i + 1; y = j + 1; z = 0;     break;
         case 4: x = i + 1; y = j + 1; z = N + 1; break;
       }
-      grid(x, y, z, Index) = recv_data[face * N * N + i + j * N];
+      if (colour == 1 && index == 0)
+        printf("Rank %d Unpack xyz %d %d %d value %.8e\n", mpi_rank, x, y, z, recv_data[index]);
+      grid(x, y, z, Index) = recv_data[index];
     });
   }
   template<int Index>
@@ -531,15 +547,16 @@ public:
     });
   }
 
-  template<int Index>
+  template<int Index, int colour = -1>
   void exchange_faces(const int level)
   {
-    pack_faces<Index>(level);
-    send_faces(level);
+    pack_faces<Index, colour>(level);
+    send_faces<colour>(level);
     this->exchange.waitall();
-    unpack_faces<Index>(level);
+    unpack_faces<Index, colour>(level);
   }
   
+  template<int colour = -1>
   void send_faces(const int level)
   {
     const int ntasks = this->ntasks_at_level(level);
@@ -551,22 +568,23 @@ public:
     const auto neighbouring_ranks_per_level = this->neighbouring_ranks_per_level[level];
     constexpr Kokkos::Array<int,6> rank_neighbour = {12, 14, 10, 16, 4, 22};
     std::vector<int> send_to_rank(6);
+    constexpr int is_coloured = (colour >= 0);
     for (int face = 0; face < 6; face++)
     {
       const int rank_face = neighbouring_ranks_per_level[rank_neighbour[face]];
       send_to_rank[face] = rank_face;
     }
     
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N, 12*N*N));
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N/(1+is_coloured)));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N/(1+is_coloured), 12*N*N/(1+is_coloured)));
     Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
       if (ntasks == 8) // Left and right ranks are the same
       {
         const int rank_send = send_to_rank[2*faces];
-        auto send_buffer = Kokkos::subview(send_data, std::make_pair(2*faces*N*N, 2*(faces+1)*N*N));
-        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(2*faces*N*N, 2*(faces+1)*N*N));
+        auto send_buffer = Kokkos::subview(send_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
+        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
         this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
       else
@@ -574,8 +592,8 @@ public:
         for (int side = 0; side < 2; side ++)
         {
           const int rank_send = send_to_rank[2*faces+side];
-          auto send_buffer = Kokkos::subview(send_data, std::make_pair((2*faces+side)*N*N, (2*faces+side+1)*N*N));
-          auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((2*faces+1-side)*N*N, (2*faces+2-side)*N*N));
+          auto send_buffer = Kokkos::subview(send_data, std::make_pair((2*faces+side)*N*N/(1+is_coloured), (2*faces+side+1)*N*N/(1+is_coloured)));
+          auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((2*faces+1-side)*N*N/(1+is_coloured), (2*faces+2-side)*N*N/(1+is_coloured)));
           this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
         }
       }
@@ -1889,7 +1907,9 @@ private:
   {
     constexpr bool is_red = true;
     constexpr bool is_black = false;
+    constexpr int red = 1;
     gauss_seidel_colour<kernel_mode, zero_initialise, is_red>(level);
+    exchange_faces<Sol, red>(level);
     gauss_seidel_colour<kernel_mode, zero_initialise, is_black>(level);
   }
 };
