@@ -90,7 +90,7 @@ void GravitySolver_multigrid::gradient_3pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr int BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -113,15 +113,16 @@ void GravitySolver_multigrid::gradient_3pt()
 
       const bool compute_L = (BIGGER_CELL != iCell_L_status && !CellIndex::is_boundary(iCell_L_status) );
       const bool compute_R = (BIGGER_CELL != iCell_R_status && !CellIndex::is_boundary(iCell_R_status) );
-      
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+
       if (compute_L)
       {
-        iCell_L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
+        iCell_L = iCell.getNeighbor<StatusFilter_t>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
         phi_L = Ufulltree.at(iCell_L, Iphi);
       }
       if (compute_R)
       {
-        iCell_R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
+        iCell_R = iCell.getNeighbor<StatusFilter_t>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
         phi_R = Ufulltree.at(iCell_R, Iphi);
       }
 
@@ -166,7 +167,7 @@ void GravitySolver_multigrid::gradient_5pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr int BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -192,28 +193,29 @@ void GravitySolver_multigrid::gradient_5pt()
       CellIndex iCell_2L, iCell_L, iCell_R, iCell_2R;
       CellIndex::Status iCell_2L_status, iCell_2R_status;
       bool compute_2L(0), compute_2R(0);
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
 
       if (compute_L)
       {
-        iCell_L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
+        iCell_L = iCell.getNeighbor<StatusFilter_t>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
         phi_L = Ufulltree.at(iCell_L, Iphi);
         iCell_2L_status = iCell.getNeighborStatus(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor);
         compute_2L = (BIGGER_CELL != iCell_2L_status && !CellIndex::is_boundary(iCell_2L_status));
         if (compute_2L)
         {
-          iCell_2L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor, iCell_2L_status);
+          iCell_2L = iCell.getNeighbor<StatusFilter_t>(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor, iCell_2L_status);
           phi_2L = Ufulltree.at(iCell_2L, Iphi);
         }
       }
       if (compute_R)
       {
-        iCell_R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
+        iCell_R = iCell.getNeighbor<StatusFilter_t>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
         phi_R = Ufulltree.at(iCell_R, Iphi);
         iCell_2R_status = iCell.getNeighborStatus(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor);
         compute_2R = (BIGGER_CELL != iCell_2R_status && !CellIndex::is_boundary(iCell_2R_status));
         if (compute_2R)
         {
-          iCell_2R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor, iCell_2R_status);
+          iCell_2R = iCell.getNeighbor<StatusFilter_t>(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor, iCell_2R_status);
           phi_2R = Ufulltree.at(iCell_2R, Iphi);
         }
       }
@@ -283,7 +285,7 @@ void GravitySolver_multigrid::gradient_7pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr int BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -309,22 +311,23 @@ void GravitySolver_multigrid::gradient_7pt()
       CellIndex iCell_3L, iCell_2L, iCell_L, iCell_R, iCell_2R, iCell_3R;
       CellIndex::Status iCell_3L_status, iCell_2L_status, iCell_2R_status, iCell_3R_status;
       bool compute_3L(0), compute_2L(0), compute_2R(0), compute_3R(0);
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
 
       if (compute_L)
       {
-        iCell_L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
+        iCell_L = iCell.getNeighbor<StatusFilter_t>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
         phi_L = Ufulltree.at(iCell_L, Iphi);
         iCell_2L_status = iCell.getNeighborStatus(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor);
         compute_2L = (BIGGER_CELL != iCell_2L_status && !CellIndex::is_boundary(iCell_2L_status));
         if (compute_2L)
         {
-          iCell_2L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor, iCell_2L_status);
+          iCell_2L = iCell.getNeighbor<StatusFilter_t>(-2*(dir==IX), -2*(dir==IY), -2*(dir==IZ), search_neighbor, iCell_2L_status);
           phi_2L = Ufulltree.at(iCell_2L, Iphi);
           iCell_3L_status = iCell.getNeighborStatus(-3*(dir==IX), -3*(dir==IY), -3*(dir==IZ), search_neighbor);
           compute_3L = (BIGGER_CELL != iCell_3L_status && !CellIndex::is_boundary(iCell_3L_status));
           if (compute_3L)
           {
-            iCell_3L = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(-3*(dir==IX), -3*(dir==IY), -3*(dir==IZ), search_neighbor, iCell_3L_status);
+            iCell_3L = iCell.getNeighbor<StatusFilter_t>(-3*(dir==IX), -3*(dir==IY), -3*(dir==IZ), search_neighbor, iCell_3L_status);
             phi_3L = Ufulltree.at(iCell_3L, Iphi);
           }
         }
@@ -332,19 +335,19 @@ void GravitySolver_multigrid::gradient_7pt()
       }
       if (compute_R)
       {
-        iCell_R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
+        iCell_R = iCell.getNeighbor<StatusFilter_t>((dir==IX), (dir==IY), (dir==IZ), search_neighbor, iCell_R_status);
         phi_R = Ufulltree.at(iCell_R, Iphi);
         iCell_2R_status = iCell.getNeighborStatus(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor);
         compute_2R = (BIGGER_CELL != iCell_2R_status && !CellIndex::is_boundary(iCell_2R_status));
         if (compute_2R)
         {
-          iCell_2R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor, iCell_2R_status);
+          iCell_2R = iCell.getNeighbor<StatusFilter_t>(2*(dir==IX), 2*(dir==IY), 2*(dir==IZ), search_neighbor, iCell_2R_status);
           phi_2R = Ufulltree.at(iCell_2R, Iphi);
           iCell_3R_status = iCell.getNeighborStatus(3*(dir==IX), 3*(dir==IY), 3*(dir==IZ), search_neighbor);
           compute_3R = (BIGGER_CELL != iCell_3R_status && !CellIndex::is_boundary(iCell_3R_status));
           if (compute_3R)
           {
-            iCell_3R = iCell.getNeighbor<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>(3*(dir==IX), 3*(dir==IY), 3*(dir==IZ), search_neighbor, iCell_3R_status);
+            iCell_3R = iCell.getNeighbor<StatusFilter_t>(3*(dir==IX), 3*(dir==IY), 3*(dir==IZ), search_neighbor, iCell_3R_status);
             phi_3R = Ufulltree.at(iCell_3R, Iphi);
           }
         }

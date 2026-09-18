@@ -132,9 +132,8 @@ void restriction_from_parent(const ForeachCell& foreach_cell, Array& U,
     for (size_t i = 0; i < N; i++)
       tmp[i] = 0;
 
-    ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::ASSERT);
     ForeachCell::CellIndex iCell_c0 = iCell.getChildren(lmesh);
-    int ns = foreach_sibling( ndim, iCell_c0, search_neighbor_intermediate,
+    int ns = foreach_sibling_scattered( ndim, iCell_c0, lmesh,
       [&]( const ForeachCell::CellIndex& iCell_c )
     {
       for (size_t i(0); i < N; i++)
