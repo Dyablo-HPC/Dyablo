@@ -2945,7 +2945,8 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     for (int16_t dy = 0; dy < 2; dy++)
     for (int16_t dx = 0; dx < 2; dx++)
     {
-      CellIndex iCell_n = iCell.getNeighbor<CellIndex::LOCAL_TO_BLOCK, CellIndex::SAME_SIZE>(dx,dy,dz, search_local);
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
       if (masked_cell<mask_filter>(U, iCell_n)) continue;
 
       for (size_t n(0); n < N; n++)
