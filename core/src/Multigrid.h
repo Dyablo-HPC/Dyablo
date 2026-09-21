@@ -548,8 +548,6 @@ public:
   {
     pack_faces<Index, colour>(level);
     send_faces<colour>(level);
-    this->exchange.waitall();
-    unpack_faces<Index, colour>(level);
   }
   
   template<int colour = -1>
@@ -967,6 +965,7 @@ public:
       smoothing<kernel_mode>(level, Npost);
       exchange_faces<Sol>(level);
       exchange_edges_and_corners<Sol>(level);
+      unpack_faces<Sol>(level);
     }
   };
 
@@ -1045,16 +1044,25 @@ public:
       foreach_cell_exterior<true>(kernel_name, level, f);
   }
 
-  /* template <int Index, bool faces_only, typename Function>
-  void foreach_cell_exchange(const std::string& kernel_name, const int level, const Function& f) const
+  template <int Index, bool faces_only, typename Function>
+  void foreach_cell_exchange(const std::string& kernel_name, const int level, const Function& f)
   {
-    exchange_faces<Index>(level);
-    if constexpr (!faces_only)
-      exchange_edges_and_corners<Index>(level);
     foreach_cell_interior(kernel_name, level, f);
-    waitall();
+    this->exchange.waitall();
+    unpack_faces<Index>(level);
+    if constexpr (!faces_only)
+      unpack_edges_and_corners<Index>(level);
     foreach_cell_exterior(kernel_name, level, f);
-  } */
+  }
+
+  template <bool is_red, int Index, typename Function>
+  void foreach_gauss_seidel_exchange(const std::string& kernel_name, const int level, const Function& f)
+  {
+    foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
+    this->exchange.waitall();
+    unpack_faces<Index, !is_red>(level);
+    foreach_gauss_seidel_exterior<is_red>(kernel_name, level, f);
+  }
 
   template <bool is_red, typename Function>
   void foreach_gauss_seidel(const std::string& kernel_name, const int level, const Function& f) const
@@ -1064,6 +1072,26 @@ public:
       foreach_gauss_seidel<is_red, false>(kernel_name, level, f);
     else
       foreach_gauss_seidel<is_red, true>(kernel_name, level, f);
+  }
+
+  template <bool is_red, typename Function>
+  void foreach_gauss_seidel_interior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1)
+      foreach_gauss_seidel_interior<is_red, false>(kernel_name, level, f);
+    else
+      foreach_gauss_seidel_interior<is_red, true>(kernel_name, level, f);
+  }
+
+  template <bool is_red, typename Function>
+  void foreach_gauss_seidel_exterior(const std::string& kernel_name, const int level, const Function& f) const
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1)
+      foreach_gauss_seidel_exterior<is_red, false>(kernel_name, level, f);
+    else
+      foreach_gauss_seidel_exterior<is_red, true>(kernel_name, level, f);
   }
 
   template <bool has_ghosts, typename Function, typename... Reducer_t>
@@ -1302,7 +1330,8 @@ public:
     const Kokkos::Array<int, 3> boundary = this->getBoundary(level);
     const Kokkos::Array<bool, 3> periodic = this->getPeriodic();
     const int ncells_1d = grid.extent(0);
-    foreach_cell("Operator stencil", level,
+    constexpr bool communicate_faces = true;
+    foreach_cell_exchange<Sol, communicate_faces>("Operator stencil", level,
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       grid(i, j, k, Res) = operator_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, size, boundary, periodic);
@@ -1329,7 +1358,8 @@ public:
     const Kokkos::Array<int, 3> boundary = this->boundary[level];
     const Kokkos::Array<bool, 3> periodic = this->periodic;
     const int ncells_1d = grid.extent(0);
-    foreach_cell("Residual", level,
+    constexpr bool communicate_faces = true;
+    foreach_cell_exchange<Sol, communicate_faces>("Residual", level,
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, size, boundary, periodic);
@@ -1582,6 +1612,7 @@ public:
     });
     exchange_faces<Res>(level);
     exchange_edges_and_corners<Res>(level);
+    unpack_faces<Res>(level);
     foreach_cell("Prolongation Unigrid", level,  
       KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
@@ -1611,7 +1642,7 @@ public:
                                 : (zero_initialise && !is_red) ? 0
                                 : -1;
 
-    foreach_gauss_seidel<is_red>("Gauss-Seidel", level,
+    foreach_gauss_seidel_exchange<is_red, Sol>("Gauss-Seidel", level,
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       i *= 2;
@@ -3351,6 +3382,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     uniform_grids.exchange_faces<Mask>(level_grid_max);
     uniform_grids.exchange_edges_and_corners<Mask>(level_grid_max);
+    uniform_grids.unpack_faces<Mask>(level_grid_max);
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
     {
       const int level = level_grid_max - ilevel_diff;
@@ -3367,6 +3399,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
 
       uniform_grids.exchange_faces<Mask>(level);
       uniform_grids.exchange_edges_and_corners<Mask>(level);
+      uniform_grids.unpack_faces<Mask>(level);
     }
   }
 }
