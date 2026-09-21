@@ -963,9 +963,6 @@ public:
 
       exchange_faces<Sol, is_black>(level);
       smoothing<kernel_mode>(level, Npost);
-      exchange_faces<Sol>(level);
-      exchange_edges_and_corners<Sol>(level);
-      unpack_faces<Sol>(level);
     }
   };
 
