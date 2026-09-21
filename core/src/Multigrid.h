@@ -938,8 +938,8 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
     const int8_t offset_y = dj * shift_y;
     const int8_t offset_z = dk * shift_z;
     auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
-    const auto Ifield_neighbour = (iCell_n_status == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
-    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::BIGGER, CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+    const auto Ifield_neighbour = (iCell_n_status == CellIndex::Status::BIGGER) ? Ifields_children : Ifields_parents;
+    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
 
     for (size_t i = 0; i < N; i++)
@@ -979,7 +979,7 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
   const int8_t shift_y = 2u * (iCell.j() % 2u) - 1u;
   const int8_t shift_z = 2u * (iCell.k() % 2u) - 1u;
 
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
   Kokkos::Array<real_t, N> result;
@@ -1005,7 +1005,7 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
       if (iCell_n_status == BIGGER_CELL) continue;
     }
 
-    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
     if constexpr (mask_filter)
     {
@@ -1536,7 +1536,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     for (int16_t dy = 0; dy < 2; dy++)
     for (int16_t dx = 0; dx < 2; dx++)
     {
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
       CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
       real_t mask = U.at(iCell_n, Imask);
       if constexpr (mask_filter)
@@ -1879,9 +1879,9 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
       const int offset_y = dy*shift_y;
       const int offset_z = dz*shift_z;
       auto iCell_n_status = iCell.getNeighborStatus( offset_x, offset_y, offset_z, search_neighbor_intermediate);
-      bool is_bigger = (iCell_n_status == CellIndex::BIGGER);
+      bool is_bigger = (iCell_n_status == CellIndex::Status::BIGGER);
       auto Ifield_neighbour = is_bigger ? Ifields_children : Ifields_parents;
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::BIGGER, CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
       const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status);
       neighbour_values[idx] = Ufulltree.at( iCell_n, Ifield_neighbour );
       if (idx == 1)
@@ -2356,7 +2356,7 @@ template <KernelMode kernel_mode, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const ComponentIndex3D dir, const real_t mask) 
 {
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
   const auto iCell_L_status = iCell.getNeighborStatus(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor);
   const auto iCell_R_status = iCell.getNeighborStatus((dir==IX), (dir==IY), (dir==IZ), search_neighbor);
@@ -2366,7 +2366,7 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   const bool compute_R = (BIGGER_CELL != iCell_R_status && !CellIndex::is_boundary(iCell_R_status));
   CellIndex iCell_L, iCell_R;
   
-  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
   if (compute_L)
     iCell_L = iCell.getNeighbor<StatusFilter_t>(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor, iCell_L_status);
   if (compute_R)
@@ -2421,7 +2421,7 @@ template <typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir) 
 {
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   constexpr bool CoarserOnLeft = true;
   constexpr bool CoarserOnRight = false;
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};

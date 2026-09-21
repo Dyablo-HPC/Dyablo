@@ -90,7 +90,7 @@ void GravitySolver_multigrid::gradient_3pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -113,7 +113,7 @@ void GravitySolver_multigrid::gradient_3pt()
 
       const bool compute_L = (BIGGER_CELL != iCell_L_status && !CellIndex::is_boundary(iCell_L_status) );
       const bool compute_R = (BIGGER_CELL != iCell_R_status && !CellIndex::is_boundary(iCell_R_status) );
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
 
       if (compute_L)
       {
@@ -167,7 +167,7 @@ void GravitySolver_multigrid::gradient_5pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -193,7 +193,7 @@ void GravitySolver_multigrid::gradient_5pt()
       CellIndex iCell_2L, iCell_L, iCell_R, iCell_2R;
       CellIndex::Status iCell_2L_status, iCell_2R_status;
       bool compute_2L(0), compute_2R(0);
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
 
       if (compute_L)
       {
@@ -285,7 +285,7 @@ void GravitySolver_multigrid::gradient_7pt()
   constexpr Kokkos::Array< VarIndex, 3 > IG = {Igx, Igy, Igz};
   constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  constexpr auto BIGGER_CELL = CellIndex::INVALID;
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
 
   foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
     KOKKOS_LAMBDA(const CellIndex& iCell)
@@ -311,7 +311,7 @@ void GravitySolver_multigrid::gradient_7pt()
       CellIndex iCell_3L, iCell_2L, iCell_L, iCell_R, iCell_2R, iCell_3R;
       CellIndex::Status iCell_3L_status, iCell_2L_status, iCell_2R_status, iCell_3R_status;
       bool compute_3L(0), compute_2L(0), compute_2R(0), compute_3R(0);
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::SAME_SIZE, CellIndex::LOCAL_TO_BLOCK>;
+      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
 
       if (compute_L)
       {

@@ -263,7 +263,7 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
     const int8_t offset_y = dj * shift_y;
     const int8_t offset_z = dk * shift_z;
     CellIndex iCell_n = iCell.getNeighbor( {offset_x, offset_y, offset_z}, search_neighbor_intermediate );
-    auto Ifield_neighbour = (iCell_n.status() == CellIndex::BIGGER) ? Ifields_children : Ifields_parents;
+    auto Ifield_neighbour = (iCell_n.status() == CellIndex::Status::BIGGER) ? Ifields_children : Ifields_parents;
 
     for (size_t i = 0; i < N; i++)
     {
