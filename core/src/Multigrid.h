@@ -2717,6 +2717,8 @@ void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int le
   }
 
   // Coarse solve
+  m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_min, iterationspace_levels);
+  multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level_min, ghost_comms, subset_levels, mpi_comm);
   if (level_coarse > coarsest_level)
   {
     const level_t level_diff = level_coarse - coarsest_level;
