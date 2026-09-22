@@ -3417,13 +3417,12 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
   // Compute mask on uniform grids
   if (level_min < level_coarse)
   {
-    const level_t level_diff = level_coarse - level_min;
+    const level_t level_grid_min = level_grid_max - (level_coarse - level_min);
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     uniform_grids.exchange_faces<Mask>(level_grid_max);
     uniform_grids.exchange_edges_and_corners<Mask>(level_grid_max);
-    for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
+    for (int level = level_grid_max - 1; level > level_grid_min; level--)
     {
-      const int level = level_grid_max - ilevel_diff;
       const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
       const int ntasks_coarse = uniform_grids.ntasks_at_level(level);
       if (ntasks_fine > ntasks_coarse)
@@ -3438,9 +3437,8 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
       uniform_grids.exchange_edges_and_corners<Mask>(level);
     }
     uniform_grids.get_exchange().waitall();
-    for (level_t ilevel_diff = 0; ilevel_diff < level_diff; ilevel_diff++)
+    for (int level = level_grid_max; level > level_grid_min; level--)
     {
-      const int level = level_grid_max - ilevel_diff;
       uniform_grids.unpack_faces<Mask>(level);
       uniform_grids.unpack_edges_and_corners<Mask>(level);
     }
