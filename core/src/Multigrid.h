@@ -232,16 +232,16 @@ public:
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.by, "bx should be equal to by" );
     DYABLO_ASSERT_HOST_DEBUG( bx == iter_space.bz, "bx should be equal to bz" );
     this->level_max = level_coarse + Kokkos::log2( bx ) - 1;
-    DYABLO_ASSERT_HOST_DEBUG( level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
-    const uint32_t ncells_tot = 1 << (3*level_max);
+    DYABLO_ASSERT_HOST_DEBUG( this->level_max >= 2, "Max level of Uniform grid cannot be smaller than 2." );
+    const uint32_t ncells_tot = 1 << (3*this->level_max);
     Kokkos::View<uint32_t*> tmp_indices("recv_indices", ncells_tot);
     Kokkos::View<real_u_t*> tmp_cells("recv_cells", ncells_tot*max_tmp_fields);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
 
     // MPI Ranks
     constexpr int level_nompi = 3;
-    set_ntasks_per_level(level_nompi, level_max);
-    set_neighbouring_ranks_per_level(level_nompi, level_max);    
+    set_ntasks_per_level(level_nompi);
+    set_neighbouring_ranks_per_level(level_nompi);    
 
     // Unigrid
     std::vector<UniformView_t> uniform_grids(this->level_max + 1);
@@ -262,6 +262,7 @@ public:
     this->tmp_indices = tmp_indices;
     this->tmp_cells = tmp_cells;
 
+    set_offsets_exchanges();
     // Fill ghost views
     // Create vector of view/array to keep data
     if (mpi_strategy == CoarseGridMPI::Replicated)
@@ -287,34 +288,58 @@ public:
   };
   ~UniformGrid() = default;
 
-  void set_ntasks_per_level(const int level_nompi, const int level_max)
+  void set_offsets_exchanges()
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1)
+      return;
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    std::vector<int> offset_level_exchange(this->level_max + 2);
+    int offset(0);
+    for (int level = level_min; level < this->level_max + 1; level++)
+    {
+      const int ntasks = this->ntasks_at_level(level);
+      if (mpi_rank >= ntasks) continue;
+      const bool has_ghosts = (ntasks > 1);
+      const int N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
+      offset += 2*(6*N*N + 12*N + 8); // x2 because send and recv buffers
+      offset_level_exchange[level+1] = offset;
+    }
+    this->offset_level_exchange = offset_level_exchange;
+  }
+
+  void set_ntasks_per_level(const int level_nompi)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1)
+      return;
+
     switch (mpi_strategy)
     {
       case CoarseGridMPI::Replicated:
-        set_ntasks_replicated(level_nompi, level_max);
+        set_ntasks_replicated(level_nompi);
         break;
       case CoarseGridMPI::NodeAgglomerated:
-        set_ntasks_agglomerated(level_nompi, level_max);
+        set_ntasks_agglomerated(level_nompi);
         break;
       default:
         throw std::runtime_error("Unsupported MPI strategy");
     }
   }
 
-  void set_ntasks_replicated(const int level_nompi, const int level_max)
+  void set_ntasks_replicated(const int level_nompi)
   {
-    std::vector<int> ntasks_per_level(level_max + 1, 1);
+    std::vector<int> ntasks_per_level(this->level_max + 1, 1);
     this->ntasks_per_level = ntasks_per_level;
   }
-  void set_ntasks_agglomerated(const int level_nompi, const int level_max)
+  void set_ntasks_agglomerated(const int level_nompi)
   {
     int mpi_size = mpi_comm.MPI_Comm_size();
     int level_rank_max = std::log2(mpi_size) / 3.;
 
-    if (level_nompi >= level_max || level_rank_max == 0)
+    if (level_nompi >= this->level_max || level_rank_max == 0)
     {
-      set_ntasks_replicated(level_nompi, level_max);
+      set_ntasks_replicated(level_nompi);
       return;
     }
 
@@ -329,21 +354,22 @@ public:
     this->ntasks_per_level = ntasks_per_level;
   }
 
-  void set_neighbouring_ranks_per_level(const int level_nompi, const int level_max)
+  void set_neighbouring_ranks_per_level(const int level_nompi)
   {
-    if (mpi_strategy == CoarseGridMPI::Replicated)
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1 || mpi_strategy == CoarseGridMPI::Replicated)
       return;
     
-    std::vector<std::array<int,27>> neighbouring_ranks_per_level(level_max + 1);
+    std::vector<std::array<int,27>> neighbouring_ranks_per_level(this->level_max + 1);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    const int ntasks = this->ntasks_at_level(level_max);
+    const int ntasks = this->ntasks_at_level(this->level_max);
     int dim = 3;
     uint32_t ix = morton_extract_coord<IX>(dim, mpi_rank);
     uint32_t iy = morton_extract_coord<IY>(dim, mpi_rank);
     uint32_t iz = morton_extract_coord<IZ>(dim, mpi_rank);
     if (mpi_rank < ntasks)
     {
-      for (level_t level = level_nompi + 1; level <= level_max; level++)
+      for (level_t level = level_nompi + 1; level <= this->level_max; level++)
       {
         int nranks_1d = std::cbrt(ntasks_per_level[level]);
         for (int dz = -1; dz <= 1; dz++)
@@ -372,7 +398,8 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     const int ncells = (colour == -1) ? 6*N*N : 3*N*N;
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, ncells));
+    const int offset_level = this->get_offset_exchange(level);
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level, offset_level + ncells));
     Kokkos::parallel_for("Pack faces", ncells,
       KOKKOS_LAMBDA(const int index)
     { 
@@ -408,7 +435,8 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     const int ncells = (colour == -1) ? 6*N*N : 3*N*N;
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(ncells, 2*ncells));
+    const int offset_level = this->get_offset_exchange(level);
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + ncells, offset_level + 2*ncells));
     Kokkos::parallel_for("Unpack faces", ncells,
       KOKKOS_LAMBDA(const int index)
     { 
@@ -445,8 +473,9 @@ public:
 
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
+    const int offset_level = this->get_offset_exchange(level);
     const int offset_faces = 12*N*N;
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces, offset_faces + 12*N + 8));
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces, offset_level + offset_faces + 12*N + 8));
     Kokkos::parallel_for("Pack edges/corners", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
@@ -498,8 +527,9 @@ public:
 
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
+    const int offset_level = this->get_offset_exchange(level);
     const int offset_faces = 12*N*N;
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces + 12*N + 8, offset_faces + 24*N + 16));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces + 12*N + 8, offset_level + offset_faces + 24*N + 16));
     Kokkos::parallel_for("Unpack edges/corners", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
@@ -569,8 +599,9 @@ public:
       send_to_rank[face] = rank_face;
     }
     
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 6*N*N/(1+is_coloured)));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(6*N*N/(1+is_coloured), 12*N*N/(1+is_coloured)));
+    const int offset_level = this->get_offset_exchange(level);
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level, offset_level + 6*N*N/(1+is_coloured)));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + 6*N*N/(1+is_coloured), offset_level + 12*N*N/(1+is_coloured)));
     Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
@@ -629,9 +660,10 @@ public:
       send_corners_to_rank[corner] = rank_corner;
     }
   
+    const int offset_level = this->get_offset_exchange(level);
     const int offset_faces = 12*N*N;
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces, offset_faces + 12*N + 8));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_faces + 12*N + 8, offset_faces + 24*N + 16));
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces, offset_level + offset_faces + 12*N + 8));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces + 12*N + 8, offset_level + offset_faces + 24*N + 16));
     Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
     {
@@ -691,7 +723,8 @@ public:
                         std::make_pair(has_ghost + N*cube_y, has_ghost + N*(cube_y+1)), 
                         std::make_pair(has_ghost + N*cube_z, has_ghost + N*(cube_z+1)), 
                         Index_src);
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max + 8*N*N*N, offset_max + 9*N*N*N));
     Kokkos::parallel_for("Pack send", N*N*N,
       KOKKOS_LAMBDA (const int index)
     {
@@ -717,7 +750,8 @@ public:
                       std::make_pair(has_ghost, has_ghost + N), 
                       std::make_pair(has_ghost, has_ghost + N), 
                       Index_dst);
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));                      
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*N*N*N));                      
     Kokkos::parallel_for("Gather recv data", 8*N*N*N,
       KOKKOS_LAMBDA(const int index)
     {
@@ -733,18 +767,20 @@ public:
     });
   }
 
+  // Gather exchanges are done synchronously
   template<int Index_src, int Index_dst>
   void gather(const int level)
   {
     pack_gather<Index_src, Index_dst>(level);
-    send_gather(level);
-    this->exchange.waitall();
+    MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    send_gather(level, exchange_local);
+    exchange_local.waitall();
     unpack_gather<Index_src, Index_dst>(level);
   }
 
   // Gather data by agglomerating ranks by a factor 8.
   // Examples: 512 -> 64, 64 -> 8, 8 -> 1
-  void send_gather(const int level)
+  void send_gather(const int level, MPI_exchange<real_u_t>& exchange )
   {
     const int ntasks_fine = this->ntasks_at_level(level+1);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
@@ -754,8 +790,9 @@ public:
     auto grid = this->uniform_grids[level];
     const int has_ghost = (ntasks > 1);
     int N = grid.extent(0) / 2 - has_ghost;  
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*N*N*N));
-    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(8*N*N*N, 9*N*N*N));
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*N*N*N));
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max + 8*N*N*N, offset_max + 9*N*N*N));
 
     // Prepare recv buffers
     if (mpi_rank < ntasks)
@@ -764,11 +801,11 @@ public:
       {
         const int rank = 8*mpi_rank + irank;
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(irank*N*N*N, (irank+1)*N*N*N));
-        this->exchange.irecv(recv_buffer, rank, rank);
+        exchange.irecv(recv_buffer, rank, rank);
       }
     }
     Kokkos::fence();
-    this->exchange.isend(send_data, mpi_rank/8, mpi_rank);
+    exchange.isend(send_data, mpi_rank/8, mpi_rank);
   }
 
   template<int Index>
@@ -783,7 +820,8 @@ public:
     const int N = grid_coarse.extent(0) - 2*has_ghosts;
     const int M = N/2 + 2; // Size to send to each rank
 
-    auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*M*M*M));
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*M*M*M));
     Kokkos::parallel_for("Pack scatter", 8*M*M*M,
       KOKKOS_LAMBDA(int index) 
     {
@@ -836,7 +874,8 @@ public:
     const auto grid_coarse = this->uniform_grids[level];
     const int N = grid_coarse.extent(0) - 2*has_ghosts;
     const int M = N/2 + 2; // Size to send to each rank
-    auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(8*M*M*M, 9*M*M*M));
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max + 8*M*M*M, offset_max + 9*M*M*M));
 
     Kokkos::parallel_for("Unpack scatter", M*M*M,
       KOKKOS_LAMBDA(int index) 
@@ -875,16 +914,18 @@ public:
     });
   }
   
+  // Scatter exchanges are done synchronously
   template<int Index>
   void scatter(const int level)
   {
     pack_scatter<Index>(level);
-    send_scatter(level);
-    this->exchange.waitall();
+    MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    send_scatter(level, exchange_local);
+    exchange_local.waitall();
     unpack_scatter<Index>(level);
   }
   
-  void send_scatter(const int level)
+  void send_scatter(const int level, MPI_exchange<real_u_t>& exchange)
   {
     const int ntasks_fine = this->ntasks_at_level(level+1);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
@@ -896,18 +937,19 @@ public:
     const auto grid_coarse = this->uniform_grids[level];
     const int N = grid_coarse.extent(0) - 2*has_ghosts;
     const int M = N/2 + 2; // Size to send to each rank
-    auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(8*M*M*M, 9*M*M*M));
-    this->exchange.irecv(recv_buffer, mpi_rank/8, mpi_rank);
+    const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
+    auto recv_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max + 8*M*M*M, offset_max + 9*M*M*M));
+    exchange.irecv(recv_buffer, mpi_rank/8, mpi_rank);
 
     if (mpi_rank >= ntasks) return;
 
-    auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(0, 8*M*M*M));
+    auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*M*M*M));
     Kokkos::fence();
     for (int irank = 0; irank < 8; irank++)
     {
       const int rank = 8*mpi_rank+ irank;
       auto send_data = Kokkos::subview(send_buffer, std::make_pair(irank*M*M*M, (irank+1)*M*M*M));
-      this->exchange.isend(send_data, rank, rank);
+      exchange.isend(send_data, rank, rank);
     }
   }
 
@@ -1651,6 +1693,7 @@ public:
     });
   };
 
+  int get_offset_exchange(const int level) const { return this->offset_level_exchange[level]; };
   level_t get_level_max() const { return this->level_max; };
   Kokkos::View<int*>& get_indices_recv_from_amr() {return this->indices_recv_from_amr;};
   Kokkos::View<int*>& get_indices_sent_from_amr() {return this->indices_sent_from_amr;};
@@ -1669,6 +1712,7 @@ private:
   level_t level_max; // Max cell level
   // MPI
   MPI_exchange<real_u_t> exchange;
+  std::vector<int> offset_level_exchange;
   std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
   std::vector<Kokkos::View<uint32_t*>> tmp_indices_faces, tmp_indices_edges, tmp_indices_corners;
   Kokkos::View<int*> indices_recv_from_amr; // List of indices RECEIVED from many AMR ranks to build local Unigrid (rank ordered)
@@ -3377,9 +3421,6 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
     uniform_grids.exchange_faces<Mask>(level_grid_max);
     uniform_grids.exchange_edges_and_corners<Mask>(level_grid_max);
-    uniform_grids.get_exchange().waitall();
-    uniform_grids.unpack_faces<Mask>(level_grid_max);
-    uniform_grids.unpack_edges_and_corners<Mask>(level_grid_max);
     for (level_t ilevel_diff = 1; ilevel_diff < level_diff; ilevel_diff++)
     {
       const int level = level_grid_max - ilevel_diff;
@@ -3395,7 +3436,11 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
 
       uniform_grids.exchange_faces<Mask>(level);
       uniform_grids.exchange_edges_and_corners<Mask>(level);
-      uniform_grids.get_exchange().waitall();
+    }
+    uniform_grids.get_exchange().waitall();
+    for (level_t ilevel_diff = 0; ilevel_diff < level_diff; ilevel_diff++)
+    {
+      const int level = level_grid_max - ilevel_diff;
       uniform_grids.unpack_faces<Mask>(level);
       uniform_grids.unpack_edges_and_corners<Mask>(level);
     }
