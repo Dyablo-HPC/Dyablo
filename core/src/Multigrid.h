@@ -312,12 +312,15 @@ public:
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     if (mpi_size == 1)
+    {
+      set_ntasks_to_one();
       return;
+    }
 
     switch (mpi_strategy)
     {
       case CoarseGridMPI::Replicated:
-        set_ntasks_replicated(level_nompi);
+        set_ntasks_to_one();
         break;
       case CoarseGridMPI::NodeAgglomerated:
         set_ntasks_agglomerated(level_nompi);
@@ -327,7 +330,7 @@ public:
     }
   }
 
-  void set_ntasks_replicated(const int level_nompi)
+  void set_ntasks_to_one()
   {
     std::vector<int> ntasks_per_level(this->level_max + 1, 1);
     this->ntasks_per_level = ntasks_per_level;
@@ -339,7 +342,7 @@ public:
 
     if (level_nompi >= this->level_max || level_rank_max == 0)
     {
-      set_ntasks_replicated(level_nompi);
+      set_ntasks_to_one();
       return;
     }
 
@@ -576,6 +579,8 @@ public:
   template<int Index, int colour = -1>
   void exchange_faces(const int level)
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1) return;
     pack_faces<Index, colour>(level);
     send_faces<colour>(level);
   }
@@ -628,6 +633,8 @@ public:
   template<int Index>
   void exchange_edges_and_corners(const int level)
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1) return;
     pack_edges_and_corners<Index>(level);
     send_edges_and_corners(level);
   }
