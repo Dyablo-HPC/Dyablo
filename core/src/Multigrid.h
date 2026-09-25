@@ -1646,7 +1646,7 @@ public:
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
-    Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nf, Nf, Nf}),
+    Kokkos::parallel_for("Injection", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nf, Nf, Nf}),
       KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
       if (masked_cell<mask_filter>(sub_grid_fine, i, j, k))
