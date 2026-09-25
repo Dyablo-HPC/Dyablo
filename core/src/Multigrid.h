@@ -3158,7 +3158,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
   // Pack and send coarse data to other ranks
-  auto exchange = uniform_grids.get_exchange();
+  MPI_exchange<real_u_t> exchange(mpi_comm);
   exchange.irecv(recv_data, recv_sizes_offsets, 0);
   if (mpi_rank < ntasks)
   {
@@ -3176,6 +3176,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
       else
         send_data(index) = grid_coarse(i+1, j+1, k+1, Sol);
     });
+    Kokkos::fence();
     exchange.isend(send_data, send_sizes_offsets, 0);
   }
   exchange.waitall();
