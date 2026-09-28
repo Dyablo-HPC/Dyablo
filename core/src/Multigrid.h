@@ -121,29 +121,6 @@ public:
   };
 
   template<KernelMode kernel_mode>
-  void V_cycle_impl(const uint32_t Npre, const uint32_t Npost, const level_t level, const level_t level_min)
-  {
-    DYABLO_ASSERT_HOST_RELEASE( level >= this->level_min, "Cell level must be at least "+std::to_string(level_min)+" to enter a V cycle" );
-    constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
-
-    if (level == level_min)
-    {
-      initialise_lhs_from_rhs(level);
-      smoothing<kernel_mode>(level, Npre);
-    }
-    else
-    {
-      initialise_lhs_from_rhs(level);
-      smoothing<kernel_mode>(level, Npre);
-      residual<kernel_mode>(level);
-      restriction<mask_filter, Rhs, Res>(level - 1);
-      V_cycle_impl<kernel_mode>(Npre, Npost, level - 1, level_min);
-      prolongation<mask_filter>(level);
-      smoothing<kernel_mode>(level, Npost);
-    }
-  };
-
-  template<KernelMode kernel_mode>
   void V_cycle_flat(const uint32_t Npre, const uint32_t Npost, const level_t level_max, const level_t level_min)
   {
     DYABLO_ASSERT_HOST_RELEASE( level_max >= this->level_min, "Cell level must be at least "+std::to_string(level_min)+" to enter a V cycle" );
@@ -152,14 +129,14 @@ public:
     // Fine to coarse sweep
     for (level_t level = level_max; level > level_min; level--)
     {
-      initialise_lhs_from_rhs(level);
+      zero_initialise<Sol>(level);
       smoothing<kernel_mode>(level, Npre);
       residual<kernel_mode>(level);
       restriction<mask_filter, Rhs, Res>(level - 1);
     } 
 
     // Compute coarsest solve
-    initialise_lhs_from_rhs(level_min);
+    zero_initialise<Sol>(level_min);
     smoothing<kernel_mode>(level_min, Npre);
 
     // Coarse to fine sweep
@@ -210,6 +187,16 @@ public:
       for (size_t n(0); n < N; n++)
         grid(i, j, k, iFields[n]) = values[n];
     });
+  }
+
+  template <int Index>
+  void zero_initialise(const level_t level)
+  {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Cannot fill fields at levels lower than level_min" );
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Cannot fill fields at levels higher than level_max" );
+    auto grid = this->uniform_grids[level];
+    constexpr real_u_t zero = 0;
+    Kokkos::deep_copy(Kokkos::subview(grid, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), Index), zero);
   }
 
   template <KernelMode kernel_mode>
@@ -895,6 +882,23 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   });
 }
 
+template <Target target, int Index, typename Array>
+void zero_initialise(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels)
+{
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool leaves_ghost = has_leaves_ghost<target>();
+  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  constexpr real_t zero = 0;
+
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
+  foreach_cell.foreach_cell("Zero initialise", iter_space_level,
+    KOKKOS_LAMBDA(const CellIndex & iCell)
+  {
+    U.at(iCell, Index) = zero;
+  });
+}
+
 /**
   * @brief Compute interpolated fine-level value from coarse parent cells.
   * 
@@ -1400,6 +1404,7 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UniformGrid& uniform_grid, Iteratio
 template<class Theory_impl> 
 void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const level_t level_max, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
+  auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -1413,22 +1418,20 @@ void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const level_
   residual<KernelMode::AMR>(level_max, iterationspace_levels);
   multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, level_max, ghost_comms, subset_levels, mpi_comm);
   multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, with_mask_filter>(foreach_cell, pdata->Ufulltree, level_max - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
-  m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_max - 1, iterationspace_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level_max - 1, ghost_comms, subset_levels, mpi_comm);
 
   // Fine to coarse sweep
   for (level_t level = level_max - 1; level > level_min; level--)
   {
+    multigrid_utils::zero_initialise<Target::INTERMEDIATES, Isolution>(foreach_cell, U, level, iterationspace_levels);
     smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npre, level, iterationspace_levels, ghost_comms, subset_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
     residual<KernelMode::MASKED_UNIFORM>(level, iterationspace_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, with_mask_filter>(foreach_cell, pdata->Ufulltree, level - 1, iterationspace_levels, kokkos_array<int>(Irhs), kokkos_array<int>(Iresidual));
-    m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level - 1, iterationspace_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level - 1, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Coarse solve
+  multigrid_utils::zero_initialise<Target::INTERMEDIATES, Isolution>(foreach_cell, U, level_min, iterationspace_levels);
   if (level_coarse > coarsest_level)
   {
     const level_t level_diff = level_coarse - coarsest_level;
@@ -1436,8 +1439,8 @@ void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const level_
   }
   else
   {
-    smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npre, coarsest_level, iterationspace_levels, ghost_comms, subset_levels);
-    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, coarsest_level, ghost_comms, subset_levels, mpi_comm);
+    smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npre, level_min, iterationspace_levels, ghost_comms, subset_levels);
+    multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level_min, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Coarse to fine sweep
