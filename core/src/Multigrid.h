@@ -1091,21 +1091,33 @@ public:
   template <int Index, bool faces_only, typename Function>
   void foreach_cell_exchange(const std::string& kernel_name, const int level, const Function& f)
   {
-    foreach_cell_interior(kernel_name, level, f);
-    this->exchange.waitall();
-    unpack_faces<Index>(level);
-    if constexpr (!faces_only)
-      unpack_edges_and_corners<Index>(level);
-    foreach_cell_exterior(kernel_name, level, f);
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1) 
+      foreach_cell(kernel_name, level, f);
+    else
+    {
+      foreach_cell_interior(kernel_name, level, f);
+      this->exchange.waitall();
+      unpack_faces<Index>(level);
+      if constexpr (!faces_only)
+        unpack_edges_and_corners<Index>(level);
+      foreach_cell_exterior(kernel_name, level, f);
+    }
   }
 
   template <bool is_red, int Index, typename Function>
   void foreach_gauss_seidel_exchange(const std::string& kernel_name, const int level, const Function& f)
   {
-    foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
-    this->exchange.waitall();
-    unpack_faces<Index, !is_red>(level);
-    foreach_gauss_seidel_exterior<is_red>(kernel_name, level, f);
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1) 
+      foreach_gauss_seidel<is_red>(kernel_name, level, f);
+    else
+    {
+      foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
+      this->exchange.waitall();
+      unpack_faces<Index, !is_red>(level);
+      foreach_gauss_seidel_exterior<is_red>(kernel_name, level, f);
+    }
   }
 
   template <bool is_red, typename Function>
