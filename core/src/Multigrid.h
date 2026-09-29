@@ -975,8 +975,8 @@ public:
     DYABLO_ASSERT_HOST_RELEASE( level_max >= this->level_min, "Cell level must be at least level_min to enter a V cycle" );
     constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
     const auto ntasks = this->ntasks_per_level;
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     constexpr bool zero_initialise = true;
+    constexpr bool is_black = false;
 
     // Fine to coarse sweep
     for (level_t level = level_max; level > level_min; level--)
@@ -1105,11 +1105,11 @@ public:
     }
   }
 
-  template <bool is_red, int Index, typename Function>
+  template <bool is_red, bool zero_initialise = false, int Index, typename Function>
   void foreach_gauss_seidel_exchange(const std::string& kernel_name, const int level, const Function& f)
   {
     const int ntasks = this->ntasks_at_level(level);
-    if (ntasks == 1) 
+    if (ntasks == 1 || (zero_initialise && is_red)) 
       foreach_gauss_seidel<is_red>(kernel_name, level, f);
     else
     {
@@ -1679,7 +1679,7 @@ public:
     });
   }
 
-  template<KernelMode kernel_mode, bool zero_initialise, bool is_red>
+  template<KernelMode kernel_mode, bool zero_initialise = false, bool is_red>
   void gauss_seidel_colour(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
@@ -1698,16 +1698,9 @@ public:
                                 : (zero_initialise && !is_red) ? 0
                                 : -1;
 
-    foreach_gauss_seidel_exchange<is_red, Sol>("Gauss-Seidel", level,
+    foreach_gauss_seidel_exchange<is_red, zero_initialise, Sol>("Gauss-Seidel", level,
       KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
-      i *= 2;
-      const int parity = ((j + k) % 2);
-      if constexpr (is_red)
-        i += !parity;
-      else
-        i += parity;
-
       relax_kernel<kernel_mode, initialiser>(grid, {i,j,k}, ncells_1d, size, boundary, periodic);
     });
   };
@@ -1974,12 +1967,12 @@ private:
     real_u_t solution_update(0), solution_diff(0);
     if constexpr (initialiser >= 0)
     {
-      solution_update = update_kernel<kernel_mode, initialiser>(grid, indices, ncells_1d, size, periodic, mask);
+      solution_update = update_kernel<kernel_mode, initialiser>(grid, indices, ncells_1d, size, boundary, periodic, mask);
       solution = w_relax * solution_update;
     }
     else 
     {
-      solution_update = update_kernel<kernel_mode>(grid, indices, ncells_1d, size, periodic, mask);
+      solution_update = update_kernel<kernel_mode>(grid, indices, ncells_1d, size, boundary, periodic, mask);
       solution_diff = solution_update - solution;
       solution += w_relax * solution_diff;
     }
@@ -2729,8 +2722,6 @@ void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int le
   }
 
   // Coarse solve
-  m_theory.template initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_min, iterationspace_levels);
-  multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level_min, ghost_comms, subset_levels, mpi_comm);
   if (level_coarse > coarsest_level)
   {
     const level_t level_diff = level_coarse - coarsest_level;
