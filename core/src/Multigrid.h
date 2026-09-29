@@ -125,19 +125,18 @@ public:
   {
     DYABLO_ASSERT_HOST_RELEASE( level_max >= this->level_min, "Cell level must be at least "+std::to_string(level_min)+" to enter a V cycle" );
     constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
+    constexpr bool zero_initialise = true;
 
     // Fine to coarse sweep
     for (level_t level = level_max; level > level_min; level--)
     {
-      zero_initialise<Sol>(level);
-      smoothing<kernel_mode>(level, Npre);
+      smoothing<kernel_mode, zero_initialise>(level, Npre);
       residual<kernel_mode>(level);
       restriction<mask_filter, Rhs, Res>(level - 1);
     } 
 
     // Compute coarsest solve
-    zero_initialise<Sol>(level_min);
-    smoothing<kernel_mode>(level_min, Npre);
+    smoothing<kernel_mode, zero_initialise>(level_min, Npre);
 
     // Coarse to fine sweep
     for (level_t level = level_min + 1; level <= level_max; level++)
@@ -199,12 +198,17 @@ public:
     Kokkos::deep_copy(Kokkos::subview(grid, Kokkos::ALL(), Kokkos::ALL(), Kokkos::ALL(), Index), zero);
   }
 
-  template <KernelMode kernel_mode>
+  template <KernelMode kernel_mode, bool zero_initialise = false>
   void smoothing(const level_t level, const uint32_t Niter)
   {
     DYABLO_ASSERT_HOST_DEBUG( Niter != 0, "Niter should not be equal to zero" );  
     for (uint32_t iter = 0; iter < Niter; iter++)
-      gauss_seidel<kernel_mode>(level);
+    {
+      if (zero_initialise && iter == 0)
+        gauss_seidel<kernel_mode, true>(level);
+      else
+        gauss_seidel<kernel_mode>(level);
+    }
   }
 
   template <KernelMode kernel_mode>
@@ -460,7 +464,7 @@ public:
     });
   }
 
-  template<KernelMode kernel_mode, bool is_red>
+  template<KernelMode kernel_mode, bool zero_initialise, bool is_red>
   void gauss_seidel_colour(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level "+std::to_string(level)+" but min level is "+std::to_string(level_min) );
@@ -473,19 +477,21 @@ public:
         (this->zmax-this->zmin)/N
     };
     const Kokkos::Array<bool, 3> periodic = this->periodic;
+    constexpr int initialiser =   (zero_initialise && is_red) ? 1 
+                                : (zero_initialise && !is_red) ? 0
+                                : -1;
+
     Kokkos::parallel_for("Gauss-Seidel", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N/2, N, N}),
       KOKKOS_CLASS_LAMBDA(size_t i, const size_t j, const size_t k)
     { 
       i *= 2;
+      const int parity = ((j + k) % 2);
       if constexpr (is_red)
-      {
-        i += ((i + j + k) % 2) == 0;
-      }
+        i += !parity;
       else
-      {
-        i += (i + j + k) % 2;
-      }
-      relax_kernel<kernel_mode>(grid, {i,j,k}, N, size, periodic);
+        i += parity;
+
+      relax_kernel<kernel_mode, initialiser>(grid, {i,j,k}, N, size, periodic);
     });
   };
 
@@ -521,7 +527,7 @@ private:
                                     two / (b * (a + b))};
   };
 
-
+  template<bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
   void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t&  indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic) const
   {
@@ -536,6 +542,7 @@ private:
       constexpr bool nonPeriodicLeft = true;
       const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if constexpr (zero_neighbors) return;
       phi_L = 0.;
       phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
     }
@@ -544,6 +551,7 @@ private:
       constexpr bool nonPeriodicRight = false;
       const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if constexpr (zero_neighbors) return;
       phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
       phi_R = 0.;  
     }
@@ -551,10 +559,12 @@ private:
     {
       const auto coeff = uniform_stencil_coeff();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if constexpr (zero_neighbors) return;
       phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
       phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
     }
   }
+  template<bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
   void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const bool is_periodic) const
   {
@@ -571,6 +581,7 @@ private:
       constexpr bool nonPeriodicLeft = true;
       const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if constexpr (zero_neighbors) return;
       phi_L = 0.;
       phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);  
     }     
@@ -579,6 +590,7 @@ private:
       constexpr bool nonPeriodicRight = false;
       const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if constexpr (zero_neighbors) return;
       phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
       phi_R = 0.;  
     } 
@@ -587,29 +599,33 @@ private:
       if (neighbor_mask_L <= 0.) 
       {
         a = mask / (mask - neighbor_mask_L);  
-        phi_L = 0.0;
+        if constexpr (!zero_neighbors)
+          phi_L = 0.0;
       } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
       else 
       {
         a = 1.0;
-        phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
+        if constexpr (!zero_neighbors)
+          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
       }
       if (neighbor_mask_R <= 0.) 
       {
         b = mask / (mask - neighbor_mask_R);
-        phi_R = 0.0;
+        if constexpr (!zero_neighbors)
+          phi_R = 0.0;
       } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
       else 
       {
         b = 1.0;
-        phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
+        if constexpr (!zero_neighbors)
+          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
       }
       const auto coeff = asymmetric_stencil_coeff(a, b);
       f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     }
   }
 
-  template <KernelMode kernel_mode>
+  template <KernelMode kernel_mode, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
   void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const bool is_periodic, const real_u_t mask) const
   {
@@ -618,11 +634,11 @@ private:
 
     if constexpr (kernel_mode == KernelMode::UNIFORM)
     { 
-      stencil_kernel_uniform(grid, indices, dir, phi_L, phi_R, f_L, f_C, f_R, is_periodic);
+      stencil_kernel_uniform<zero_neighbors>(grid, indices, dir, phi_L, phi_R, f_L, f_C, f_R, is_periodic);
     }
     else if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
     {
-      stencil_kernel_masked_uniform(grid, indices, dir, phi_L, phi_R, f_L, f_C, f_R, mask, is_periodic);
+      stencil_kernel_masked_uniform<zero_neighbors>(grid, indices, dir, phi_L, phi_R, f_L, f_C, f_R, mask, is_periodic);
     }
   }
 
@@ -642,7 +658,7 @@ private:
     return result;
   }
 
-  template <KernelMode kernel_mode>
+  template <KernelMode kernel_mode, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
   real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
   {
@@ -650,16 +666,20 @@ private:
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       real_u_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
-      stencil_kernel<kernel_mode>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, periodic[dir], mask);
+      stencil_kernel<kernel_mode, zero_neighbors>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, periodic[dir], mask);
       const real_u_t invh2 = 1.0 / (size[dir] * size[dir]);
-      neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
+      if constexpr (!zero_neighbors)
+        neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
       stencil_diag_coeff += f_C * invh2;
     }
     const real_u_t rhs = grid(indices[IX], indices[IY], indices[IZ], Rhs);
-    return (rhs - neighbors) / stencil_diag_coeff;
+    if constexpr (zero_neighbors)
+      return rhs / stencil_diag_coeff;
+    else
+      return (rhs - neighbors) / stencil_diag_coeff;
   }
 
-  template <KernelMode kernel_mode>
+  template <KernelMode kernel_mode, int initialiser = -1>
   KOKKOS_INLINE_FUNCTION
   void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& size, const Kokkos::Array<bool, 3>& periodic) const
   {
@@ -672,20 +692,29 @@ private:
       if (mask <= 0.) return;
     }
     
-    const real_u_t solution_update = update_kernel<kernel_mode>(grid, indices, ncells_1d, size, periodic, mask);
     real_u_t& solution = grid(indices[IX], indices[IY], indices[IZ], Sol);
-    const real_u_t solution_diff = solution_update - solution;
-    solution += w_relax * solution_diff;
+    real_u_t solution_update(0), solution_diff(0);
+    if constexpr (initialiser >= 0)
+    {
+      solution_update = update_kernel<kernel_mode, initialiser>(grid, indices, ncells_1d, size, periodic, mask);
+      solution = w_relax * solution_update;
+    }
+    else 
+    {
+      solution_update = update_kernel<kernel_mode>(grid, indices, ncells_1d, size, periodic, mask);
+      solution_diff = solution_update - solution;
+      solution += w_relax * solution_diff;
+    }
   }
 
 
-  template <KernelMode kernel_mode>
+  template <KernelMode kernel_mode, bool zero_initialise = false>
   void gauss_seidel(const level_t level)
   {
     constexpr bool is_red = true;
     constexpr bool is_black = false;
-    gauss_seidel_colour<kernel_mode, is_red>(level);
-    gauss_seidel_colour<kernel_mode, is_black>(level);
+    gauss_seidel_colour<kernel_mode, zero_initialise, is_red>(level);
+    gauss_seidel_colour<kernel_mode, zero_initialise, is_black>(level);
   }
 };
 
