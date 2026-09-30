@@ -2206,6 +2206,7 @@ private:
   Theory_impl& m_theory;
   std::shared_ptr<Data> pdata;
   UserData::FieldAccessor_fulltree Usolution, Uresidual, Umask;
+  Kokkos::View<int*> send_buffer_octs; // Used for coarse to distributed Unigrid to keep track of which octs are sent
 };
 
 namespace multigrid_utils {
@@ -3154,6 +3155,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     });
     offset += send_sizes_h[itask];
   }
+  this->send_buffer_octs = send_buffer_octs;
   mpi_comm.MPI_Alltoall(  send_sizes.data(), 1, 
                           recv_sizes.data(), 1);  
     
@@ -3354,48 +3356,41 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   // Direct injection from coarse grid
   auto recv_indices = uniform_grids.get_indices_sent_from_amr();
   const int level_coarse = foreach_cell.get_amr_mesh().get_level_min();
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   auto Ufulltree = pdata->Ufulltree;
   auto iter_space = Ufulltree.getShape();
+  constexpr bool leaves_local = has_leaves_local<target>();
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_intermediates_ghost = false;
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, iter_space);
   const uint32_t b = iter_space.bx;
   const uint32_t b_coarse = b / 2;
-  for (int irank = 0; irank < mpi_size; irank++)
+  const int nbCellsPerBlock = b * b * b;
+  const int nbCoarseCellsPerBlock = b_coarse * b_coarse * b_coarse;
+  const int nbOcts = iter_space_level.iOct_count();
+  auto send_buffer_octs = this->send_buffer_octs;
+  Kokkos::parallel_for("Injection", nbOcts*nbCellsPerBlock,
+    KOKKOS_LAMBDA (int index)
   {
-    if (recv_sizes_offsets[irank] == recv_sizes_offsets[irank+1])
-      continue;
+    const int iOct_raw = index / nbCellsPerBlock;
+    index  = index % nbCellsPerBlock;
+    const uint32_t k = index / (b*b);
+    const uint32_t j = (index - k*b*b) / b;
+    const uint32_t i = index - k*b*b - j*b;
+    const auto iOct = iter_space_level.getOct(send_buffer_octs(iOct_raw));  
+    const CellIndex iCell = {iOct, i, j, k, b, b, b};
+    if (masked_cell<mask_filter>(Ufulltree, iCell)) // TODO: should not be possible with filtering
+      return;
 
-    constexpr int dim = 3;
-    const uint32_t ix = N*morton_extract_coord<IX>(dim, irank);
-    const uint32_t iy = N*morton_extract_coord<IY>(dim, irank);
-    const uint32_t iz = N*morton_extract_coord<IZ>(dim, irank);
-    auto recv_data_rank = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[irank], recv_sizes_offsets[irank+1]));
-    auto recv_indices_rank = Kokkos::subview(recv_indices, std::make_pair(recv_sizes_offsets[irank], recv_sizes_offsets[irank+1]));
-    Kokkos::parallel_for("Injection", Kokkos::TeamPolicy<>(recv_indices_rank.size(), Kokkos::AUTO),
-      KOKKOS_LAMBDA( const Kokkos::TeamPolicy<>::member_type& team )
-    {
-      const uint32_t index = team.league_rank();
-      const uint32_t idx = recv_indices_rank(index);
-      uint32_t k = idx / (N*N);
-      uint32_t j = (idx - k*N*N) / N;
-      uint32_t i = idx - k*N*N - j*N;
-      i += ix; j += iy; k += iz;
-      const auto iOct = lmesh.getiOctFromCoordinates(i / b_coarse, j / b_coarse, k / b_coarse, level_coarse);
-      i = i % b_coarse;
-      j = j % b_coarse;
-      k = k % b_coarse;
-      Kokkos::parallel_for( Kokkos::TeamVectorRange(team, 8),
-        [&]( const uint32_t ichild )
-      { 
-        const uint32_t di = ichild % 2;
-        const uint32_t dj = (ichild / 2) % 2;
-        const uint32_t dk = ichild / 4; 
-        const CellIndex iCell = {iOct, 2*i + di, 2*j + dj, 2*k + dk, b, b, b};
-        if (masked_cell<mask_filter>(Ufulltree, iCell)) 
-          return;
-        Ufulltree.at(iCell, Iresidual) = recv_data_rank(index);
-      });
-    });
-  }
+    const uint32_t ic = i / 2;
+    const uint32_t jc = j / 2;
+    const uint32_t kc = k / 2;
+
+    const int idx_coarse_local = ic + b_coarse * (jc + b_coarse * kc);
+    const int index_coarse = iOct_raw * nbCoarseCellsPerBlock + idx_coarse_local;
+
+    Ufulltree.at(iCell, Iresidual) = recv_data(index_coarse); 
+  });
 }
 
 /**
