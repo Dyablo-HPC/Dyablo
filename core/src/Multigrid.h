@@ -390,6 +390,26 @@ public:
     this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
   }
 
+  template<int Index>
+  void exchange_all(const int level)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    if (mpi_size == 1) return;
+    pack_all<Index>(level);
+    send_all(level);
+  }
+
+  template<int Index>
+  void pack_all(const int level)
+  {
+  }
+  void unpack_all(const int level)
+  {
+  }
+  void send_all(const int level)
+  {
+  }
+
   // Colours: -1 (none), 0 (red), 1 (black)
   template<int Index, int colour = -1>
   void pack_faces(const int level)
@@ -438,8 +458,9 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     const int ncells = (colour == -1) ? 6*N*N : 3*N*N;
+    const int offset_send = 6*N*N + 12*N + 8;
     const int offset_level = this->get_offset_exchange(level);
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + ncells, offset_level + 2*ncells));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send, offset_level + offset_send + ncells));
     Kokkos::parallel_for("Unpack faces", ncells,
       KOKKOS_LAMBDA(const int index)
     { 
@@ -477,7 +498,7 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     const int offset_level = this->get_offset_exchange(level);
-    const int offset_faces = 12*N*N;
+    const int offset_faces = 6*N*N;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces, offset_level + offset_faces + 12*N + 8));
     Kokkos::parallel_for("Pack edges/corners", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
@@ -531,8 +552,9 @@ public:
     auto grid = this->uniform_grids[level];
     const int N = grid.extent(0) - 2;
     const int offset_level = this->get_offset_exchange(level);
-    const int offset_faces = 12*N*N;
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces + 12*N + 8, offset_level + offset_faces + 24*N + 16));
+    const int offset_faces = 6*N*N;
+    const int offset_send = 6*N*N + 12*N + 8;
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send + offset_faces, offset_level + offset_send + offset_faces + 12*N + 18));
     Kokkos::parallel_for("Unpack edges/corners", 12*N + 8,
       KOKKOS_LAMBDA(const int index)
     {
@@ -605,8 +627,9 @@ public:
     }
     
     const int offset_level = this->get_offset_exchange(level);
+    const int offset_send = 6*N*N + 12*N + 8;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level, offset_level + 6*N*N/(1+is_coloured)));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + 6*N*N/(1+is_coloured), offset_level + 12*N*N/(1+is_coloured)));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send, offset_level + offset_send + 6*N*N/(1+is_coloured)));
     Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
@@ -668,9 +691,10 @@ public:
     }
   
     const int offset_level = this->get_offset_exchange(level);
-    const int offset_faces = 12*N*N;
+    const int offset_faces = 6*N*N;
+    const int offset_send = 6*N*N + 12*N + 8;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces, offset_level + offset_faces + 12*N + 8));
-    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces + 12*N + 8, offset_level + offset_faces + 24*N + 16));
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send + offset_faces, offset_level + offset_send + offset_faces + 12*N + 8));
     Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
     {
