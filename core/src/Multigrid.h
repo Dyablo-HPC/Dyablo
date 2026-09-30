@@ -396,18 +396,161 @@ public:
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     if (mpi_size == 1) return;
     pack_all<Index>(level);
-    send_all(level);
+    Kokkos::fence();
+    send_faces(level);
+    send_edges_and_corners(level);
   }
 
   template<int Index>
   void pack_all(const int level)
   {
+    const int ntasks = this->ntasks_at_level(level);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
+
+    auto grid = this->uniform_grids[level];
+    const int N = grid.extent(0) - 2;
+    const int offset_level = this->get_offset_exchange(level);
+    const int ncells_faces = 6*N*N;
+    const int ncells_edges = 12*N;
+    auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level, offset_level + 6*N*N + 12*N + 8));
+    Kokkos::parallel_for("Pack all", 6*N*N + 12*N + 8,
+      KOKKOS_LAMBDA(const int index)
+    { 
+      int x(0), y(0), z(0);
+      if (index < ncells_faces) // Faces
+      {
+        const int face = index / (N*N);
+        const int idx = index % (N*N);
+        const int j = idx / N;
+        int i = idx - j*N;
+        switch (face) 
+        {
+          case 0: x = 1; y = i + 1; z = j + 1; break;
+          case 1: x = N; y = i + 1; z = j + 1; break;
+          case 2: x = i + 1; y = 1; z = j + 1; break;
+          case 3: x = i + 1; y = N; z = j + 1; break;
+          case 4: x = i + 1; y = j + 1; z = 1; break;
+          case 5: x = i + 1; y = j + 1; z = N; break;
+        }
+      }
+      else
+      {
+        int idx = index - ncells_faces;
+        if (idx < ncells_edges) // Edges
+        {
+          const int i = idx % N;
+          idx /= N;
+          switch (idx) 
+          {
+            case 0 : x = 1; y = 1; z = i + 1; break;
+            case 1 : x = N; y = 1; z = i + 1; break;
+            case 2 : x = 1; y = N; z = i + 1; break;
+            case 3 : x = N; y = N; z = i + 1; break;
+            case 4 : x = 1; y = i + 1; z = 1; break;
+            case 5 : x = N; y = i + 1; z = 1; break;
+            case 6 : x = 1; y = i + 1; z = N; break;
+            case 7 : x = N; y = i + 1; z = N; break;
+            case 8 : x = i + 1; y = 1; z = 1; break;
+            case 9 : x = i + 1; y = N; z = 1; break;
+            case 10: x = i + 1; y = 1; z = N; break;
+            case 11: x = i + 1; y = N; z = N; break;
+          }
+        }
+        else // Corners
+        {
+          idx -= ncells_edges;
+          switch (idx) 
+          {
+            case 0: x = 1; y = 1; z = 1; break;
+            case 1: x = N; y = 1; z = 1; break;
+            case 2: x = 1; y = N; z = 1; break;
+            case 3: x = N; y = N; z = 1; break;
+            case 4: x = 1; y = 1; z = N; break;
+            case 5: x = N; y = 1; z = N; break;
+            case 6: x = 1; y = N; z = N; break;
+            case 7: x = N; y = N; z = N; break;
+          }
+        } 
+      }
+      send_data[index] = grid(x, y, z, Index);
+    });
   }
+  template<int Index>
   void unpack_all(const int level)
   {
-  }
-  void send_all(const int level)
-  {
+    const int ntasks = this->ntasks_at_level(level);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
+
+    auto grid = this->uniform_grids[level];
+    const int N = grid.extent(0) - 2;
+    const int offset_level = this->get_offset_exchange(level);
+    const int offset_send = 6*N*N + 12*N + 8;
+    const int ncells_faces = 6*N*N;
+    const int ncells_edges = 12*N;
+    auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send, offset_level + 2*offset_send));
+    Kokkos::parallel_for("Unpack all", 6*N*N + 12*N + 8,
+      KOKKOS_LAMBDA(const int index)
+    { 
+      int x(0), y(0), z(0);
+      if (index < ncells_faces) // Faces
+      {
+        const int face = index / (N*N);
+        const int idx = index % (N*N);
+        const int j = idx / N;
+        int i = idx - j*N;
+        switch (face) 
+        {
+          case 1: x = 0;     y = i + 1; z = j + 1; break;
+          case 0: x = N + 1; y = i + 1; z = j + 1; break;
+          case 3: x = i + 1; y = 0;     z = j + 1; break;
+          case 2: x = i + 1; y = N + 1; z = j + 1; break;
+          case 5: x = i + 1; y = j + 1; z = 0;     break;
+          case 4: x = i + 1; y = j + 1; z = N + 1; break;
+        }
+      }
+      else
+      {
+        int idx = index - ncells_faces;
+        if (idx < ncells_edges) // Edges
+        {
+          const int i = idx % N;
+          idx /= N;
+          switch (idx) 
+          {
+            case 3 : x = 0;     y = 0;     z = i + 1; break;
+            case 2 : x = N + 1; y = 0;     z = i + 1; break;
+            case 1 : x = 0;     y = N + 1; z = i + 1; break;
+            case 0 : x = N + 1; y = N + 1; z = i + 1; break;
+            case 7 : x = 0;     y = i + 1; z = 0;     break;
+            case 6 : x = N + 1; y = i + 1; z = 0;     break;
+            case 5 : x = 0;     y = i + 1; z = N + 1; break;
+            case 4 : x = N + 1; y = i + 1; z = N + 1; break;
+            case 11: x = i + 1; y = 0;     z = 0;     break;
+            case 10: x = i + 1; y = N + 1; z = 0;     break;
+            case 9 : x = i + 1; y = 0;     z = N + 1; break;
+            case 8 : x = i + 1; y = N + 1; z = N + 1; break;
+          }
+        }
+        else // Corners
+        {
+          idx -= ncells_edges;
+          switch (idx) 
+          {
+            case 7: x = 0;     y = 0;     z = 0;     break;
+            case 6: x = N + 1; y = 0;     z = 0;     break;
+            case 5: x = 0;     y = N + 1; z = 0;     break;
+            case 4: x = N + 1; y = N + 1; z = 0;     break;
+            case 3: x = 0;     y = 0;     z = N + 1; break;
+            case 2: x = N + 1; y = 0;     z = N + 1; break;
+            case 1: x = 0;     y = N + 1; z = N + 1; break;
+            case 0: x = N + 1; y = N + 1; z = N + 1; break;
+          }
+        } 
+      }
+      grid(x, y, z, Index) = recv_data[index];
+    });
   }
 
   // Colours: -1 (none), 0 (red), 1 (black)
@@ -604,6 +747,7 @@ public:
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     if (mpi_size == 1) return;
     pack_faces<Index, colour>(level);
+    Kokkos::fence();
     send_faces<colour>(level);
   }
   
@@ -630,7 +774,6 @@ public:
     const int offset_send = 6*N*N + 12*N + 8;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level, offset_level + 6*N*N/(1+is_coloured)));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send, offset_level + offset_send + 6*N*N/(1+is_coloured)));
-    Kokkos::fence();
     for (int faces = 0; faces < 3; faces++)
     {
       if (ntasks == 8) // Left and right ranks are the same
@@ -659,6 +802,7 @@ public:
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     if (mpi_size == 1) return;
     pack_edges_and_corners<Index>(level);
+    Kokkos::fence();
     send_edges_and_corners(level);
   }
   
@@ -695,7 +839,6 @@ public:
     const int offset_send = 6*N*N + 12*N + 8;
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_faces, offset_level + offset_faces + 12*N + 8));
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_level + offset_send + offset_faces, offset_level + offset_send + offset_faces + 12*N + 8));
-    Kokkos::fence();
     for (int edge = 0; edge < 3; edge++)
     {
       if (ntasks == 8)
@@ -756,7 +899,7 @@ public:
                         Index_src);
     const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
     auto send_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max + 8*N*N*N, offset_max + 9*N*N*N));
-    Kokkos::parallel_for("Pack send", N*N*N,
+    Kokkos::parallel_for("Pack gather", N*N*N,
       KOKKOS_LAMBDA (const int index)
     {
       const int k = index / (N*N);
@@ -783,7 +926,7 @@ public:
                       Index_dst);
     const int offset_max = this->get_offset_exchange(this->get_level_max()+1);
     auto recv_data = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*N*N*N));                      
-    Kokkos::parallel_for("Gather recv data", 8*N*N*N,
+    Kokkos::parallel_for("Unpack gather", 8*N*N*N,
       KOKKOS_LAMBDA(const int index)
     {
       const int cube = index / (N*N*N);
@@ -1122,9 +1265,10 @@ public:
     {
       foreach_cell_interior(kernel_name, level, f);
       this->exchange.waitall();
-      unpack_faces<Index>(level);
-      if constexpr (!faces_only)
-        unpack_edges_and_corners<Index>(level);
+      if constexpr (faces_only)
+        unpack_faces<Index>(level);
+      else
+        unpack_all<Index>(level);
       foreach_cell_exterior(kernel_name, level, f);
     }
   }
@@ -1690,8 +1834,7 @@ public:
       const real_u_t result = injection_kernel<mask_filter, parent_gather>(sub_grid_coarse, i, j, k);
       sub_grid_fine(i, j, k, Res) = result;
     });
-    exchange_faces<Res>(level);
-    exchange_edges_and_corners<Res>(level);
+    exchange_all<Res>(level);
     constexpr bool communicate_all = false;
     foreach_cell_exchange<Res, communicate_all>("Prolongation Unigrid", level,  
       KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
@@ -3456,8 +3599,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
   {
     const level_t level_grid_min = level_grid_max - (level_coarse - level_min);
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
-    uniform_grids.exchange_faces<Mask>(level_grid_max);
-    uniform_grids.exchange_edges_and_corners<Mask>(level_grid_max);
+    uniform_grids.exchange_all<Mask>(level_grid_max);
     for (int level = level_grid_max - 1; level > level_grid_min; level--)
     {
       const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
@@ -3470,15 +3612,11 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
       else
         uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
 
-      uniform_grids.exchange_faces<Mask>(level);
-      uniform_grids.exchange_edges_and_corners<Mask>(level);
+      uniform_grids.exchange_all<Mask>(level);
     }
     uniform_grids.get_exchange().waitall();
     for (int level = level_grid_max; level > level_grid_min; level--)
-    {
-      uniform_grids.unpack_faces<Mask>(level);
-      uniform_grids.unpack_edges_and_corners<Mask>(level);
-    }
+      uniform_grids.unpack_all<Mask>(level);
   }
 }
 
