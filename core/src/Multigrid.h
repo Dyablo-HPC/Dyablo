@@ -1527,20 +1527,24 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   // Count number of cells to send
   // TODO: Better selection for masked data. SHould already be ni the iterationspace
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
-  auto mpi_size = mpi_comm.MPI_Comm_size();
-  auto mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_size = mpi_comm.MPI_Comm_size();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const bool has_MPI = mpi_size > 1;
   const uint32_t b = iter_space_level.bx() / 2;
   const uint32_t nbCellsPerBlock = b*b*b;
   const int size_to_send = iter_space_level.iOct_count() * nbCellsPerBlock;
-  std::vector<int> cells_sizes( mpi_size ), cells_sizes_begin( mpi_size );
+  std::vector<int> cells_sizes( mpi_size ), cells_data_sizes( mpi_size ), cells_sizes_begin( mpi_size ), cells_data_sizes_begin( mpi_size );
   if (has_MPI)
     mpi_comm.MPI_Allgather(&size_to_send, cells_sizes.data(), 1);
   else
     cells_sizes[0] = size_to_send;
   const uint32_t recv_sizes = std::accumulate(cells_sizes.begin(), cells_sizes.end(), 0);
+  for (int i = 0; i < mpi_size; i++)
+    cells_data_sizes[i] = cells_sizes[i]*N;
   std::exclusive_scan(cells_sizes.begin(), cells_sizes.end(), cells_sizes_begin.begin(), 0);
-  const uint32_t index_offset = cells_sizes_begin[mpi_rank];
+  std::exclusive_scan(cells_data_sizes.begin(), cells_data_sizes.end(), cells_data_sizes_begin.begin(), 0);
+  const uint32_t offset_index = cells_sizes_begin[mpi_rank];
+  const uint32_t offset_data = cells_data_sizes_begin[mpi_rank];
 
   auto tmp_cells = uniform_grids.get_tmp_cells<N>(recv_sizes);
   auto tmp_indices = uniform_grids.get_tmp_indices(recv_sizes);
@@ -1577,28 +1581,25 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
         tmp[n] += U.at(iCell_n, iFields_children[n]);
     }
     for (size_t n(0); n < N; n++)
-      tmp_cells(index_offset + index + recv_sizes*n) = tmp[n]*inv_eight;
+      tmp_cells(offset_data + N*index + n) = tmp[n]*inv_eight;
 
     auto lc = lmesh.get_logical_coords(iCell.iOct());
-    tmp_indices(index_offset + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
+    tmp_indices(offset_index + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
   });
 
-  // First_mpi_level reduction, common to all tasks
   if (has_MPI)
   {
     #ifdef MPI_IS_CUDA_AWARE 
       Kokkos::fence();
       mpi_comm.MPI_Allgatherv_inplace(tmp_indices.data(), cells_sizes.data());
-      for (uint32_t i(0); i < N; i++)
-        mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data() + i*recv_sizes, cells_sizes.data());
+      mpi_comm.MPI_Allgatherv_inplace(tmp_cells.data(), cells_data_sizes.data());
       Kokkos::fence();
     #else
       auto tmp_indices_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_indices);
       mpi_comm.MPI_Allgatherv_inplace(tmp_indices_host.data(), cells_sizes.data());
       Kokkos::deep_copy(tmp_indices, tmp_indices_host);
       auto tmp_cells_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tmp_cells);
-      for (uint32_t i(0); i < N; i++)
-        mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data() + i*recv_sizes, cells_sizes.data());
+      mpi_comm.MPI_Allgatherv_inplace(tmp_cells_host.data(), cells_data_sizes.data());
       Kokkos::deep_copy(tmp_cells, tmp_cells_host);
     #endif
   }
@@ -1612,7 +1613,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
     const size_t k = idx / (ncells_1d*ncells_1d);
     const size_t j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
     const size_t i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
-    grid(i, j, k, iFields_parents[n]) = tmp_cells(indice + recv_sizes*n);
+    grid(i, j, k, iFields_parents[n]) = tmp_cells(index);
   });
 }
 
