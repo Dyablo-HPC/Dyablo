@@ -734,7 +734,7 @@ public:
   // Multigrid 
   void solve(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode> void V_cycle_uniform(UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff = 0);
-  void V_cycle_amr(UniformGrid& uniform_grid, const level_t level, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  void V_cycle_amr(UniformGrid& uniform_grid, const int level, const int coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<Target target, bool mask_filter> void Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<VarIndex var_index> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   real_t truncation_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
@@ -756,7 +756,7 @@ public:
   template <bool zero_neighbors = false, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
 
 
-  void compute_mask(UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  void compute_mask(UniformGrid& uniform_grids, const int level_min, const int level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   void prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels, const VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children);
 
 private:
@@ -1376,7 +1376,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   if (mpi_rank == 0) printf("AMR Multigrid\n");
   for (level_t ilevel = level_coarse+1; ilevel <= level_max; ilevel++) 
   {
-    const level_t coarsest_amr_level = std::max(0, ilevel - pdata->mg_amr_level_range - 1); // TODO: Maybe check if negative octant level can still make sense for cells
+    const int coarsest_amr_level = - 1 + ilevel - pdata->mg_amr_level_range;
     compute_mask(uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
 
     multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
@@ -1432,7 +1432,7 @@ void Multigrid<Theory_impl>::V_cycle_uniform(UniformGrid& uniform_grid, Iteratio
 }
 
 template<class Theory_impl> 
-void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const level_t level_max, const level_t coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int level_max, const int coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
@@ -1832,7 +1832,7 @@ bool Multigrid<Theory_impl>::check_neighbors()
  * @param ghost_comms Pair of ghost communicators (blockwide/minimal)
  */
 template<class Theory_impl>
-void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const level_t level_min, const level_t level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
+void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int level_min, const int level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
   auto U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
