@@ -112,11 +112,17 @@ public:
   }
   //
   void begin_exchange(
-    const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, 
-    const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, 
+    const Buffer_t& send_data, const std::vector<int>& send_sizes, 
+    const Buffer_t& recv_data, const std::vector<int>& recv_sizes, 
     int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    std::vector<int> send_sizes_offsets( mpi_size + 1 ), recv_sizes_offsets( mpi_size + 1 );
+    std::exclusive_scan(send_sizes.begin(), send_sizes.end(), send_sizes_offsets.begin(), 0);
+    std::exclusive_scan(recv_sizes.begin(), recv_sizes.end(), recv_sizes_offsets.begin(), 0);
+    send_sizes_offsets.back() = send_sizes_offsets[mpi_size - 1] + send_sizes.back();
+    recv_sizes_offsets.back() = recv_sizes_offsets[mpi_size - 1] + recv_sizes.back();
+
     for(int rank = 0; rank < mpi_size; rank++)
     {
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
@@ -3115,7 +3121,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   const int diff_level = level_coarse - level_ntasks;
   // Count octs per rank
   std::vector<int> send_sizes( mpi_size ), recv_sizes( mpi_size );
-  std::vector<int> send_sizes_offsets( mpi_size + 1 ), recv_sizes_offsets( mpi_size + 1 );
   Kokkos::View<int*> send_sizes_d( "send_sizes", ntasks );
   Kokkos::View<int*> send_buffer_octs( "send_sizes", nbOcts );
   Kokkos::deep_copy(send_sizes_d, 0);
@@ -3161,10 +3166,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     
   uint32_t total_recv_count = std::accumulate(  recv_sizes.begin(), 
                                                 recv_sizes.end(), 0 );
-  std::exclusive_scan(send_sizes.begin(), send_sizes.end(), send_sizes_offsets.begin(), 0);
-  std::exclusive_scan(recv_sizes.begin(), recv_sizes.end(), recv_sizes_offsets.begin(), 0);
-  send_sizes_offsets.back() = send_sizes_offsets[mpi_size - 1] + send_sizes.back();
-  recv_sizes_offsets.back() = recv_sizes_offsets[mpi_size - 1] + recv_sizes.back();
 
   const int total_send_count = nbOcts * nbCellsPerBlock;
   Kokkos::View<real_u_t*> send_data("send_buffer", total_send_count*N);
@@ -3204,7 +3205,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
         tmp[n] += U.at(iCell_n, iFields_children[n]);
     }
     for (size_t n(0); n < N; n++)
-      send_data(index + total_send_count*n) = tmp[n]*inv_eight;
+      send_data(N*index + n) = tmp[n]*inv_eight;
 
     auto lc = lmesh.get_logical_coords(iCell.iOct());
     const int ix = (b*lc[IX] + i) % ncells_1d;
@@ -3216,26 +3217,29 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   auto exchange_real = uniform_grids.get_exchange();
   MPI_exchange<int> exchange_int(mpi_comm);
   Kokkos::fence();
-  for (size_t n = 0; n < N; n++)
+  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
+  for (size_t i = 0; i < send_sizes.size(); i++)
   {
-    auto send_data_tmp = Kokkos::subview(send_data, std::make_pair(n*total_send_count, (n+1)*total_send_count));
-    auto recv_data_tmp = Kokkos::subview(recv_data, std::make_pair(n*total_recv_count, (n+1)*total_recv_count));
-    exchange_real.begin_exchange(send_data_tmp, send_sizes_offsets, recv_data_tmp, recv_sizes_offsets, n);
+    send_sizes[i] *= N; 
+    recv_sizes[i] *= N;
   }
-  exchange_int.begin_exchange(send_indices, send_sizes_offsets, recv_indices, recv_sizes_offsets, N);
-  exchange_real.waitall();
+
+  auto send_data_tmp = Kokkos::subview(send_data, std::make_pair(size_t(0), N*total_send_count));
+  auto recv_data_tmp = Kokkos::subview(recv_data, std::make_pair(size_t(0), N*total_recv_count));
+  exchange_real.begin_exchange(send_data_tmp, send_sizes, recv_data_tmp, recv_sizes, 1);
   exchange_int.waitall();
+  exchange_real.waitall();
 
   Kokkos::parallel_for("Copy back to grid", total_recv_count*N,
     KOKKOS_LAMBDA (const int index)
   {
-    const int indice = index % total_recv_count;
-    const int n = index / total_recv_count;
+    const int indice = index / N;
+    const int n = index % N;
     const int idx = recv_indices(indice);
     const int k = idx / (ncells_1d*ncells_1d);
     const int j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
     const int i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
-    grid(i + 1, j + 1, k + 1, iFields_parents[n]) = recv_data(indice + total_recv_count*n);
+    grid(i + 1, j + 1, k + 1, iFields_parents[n]) = recv_data(index);
   });
 
   uniform_grids.get_indices_recv_from_amr() = recv_indices;
