@@ -2937,31 +2937,6 @@ void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, Iterat
   multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
 }
 
-template< bool mask_filter, typename Array_t, size_t N >
-KOKKOS_INLINE_FUNCTION
-void restrict_to_uniform_grid_kernel(
-  const UniformView_t grid, UniformView_t grid_tmp, const Array_t& U, 
-  const CellIndex& iCell, const Kokkos::Array<real_t, 3>& size,
-  const ForeachCell::CellMetaData& cells,
-  const Kokkos::Array<int, N>& iFields_children)
-{
-  constexpr real_u_t zero = 0.;
-  constexpr real_t inv_ns = 1./8.;
-  if (masked_cell<mask_filter>(U, iCell))
-    return;
-  const auto c = cells.getCellCenter( iCell );
-  const size_t i = static_cast<size_t>(Kokkos::floor(c[IX] / size[IX])) >> 1;
-  const size_t j = static_cast<size_t>(Kokkos::floor(c[IY] / size[IY])) >> 1;
-  const size_t k = static_cast<size_t>(Kokkos::floor(c[IZ] / size[IZ])) >> 1;
-  if constexpr (mask_filter)
-  {
-    const real_u_t mask_p = grid(i, j, k, Mask);
-    if (mask_p <= zero) return;
-  }
-  for (size_t n(0); n < N; n++)
-    Kokkos::atomic_add(&grid_tmp(i, j, k, n), U.at(iCell, iFields_children[n]) * inv_ns); 
-}
-
 template<class Theory_impl> 
 template< Target target, bool mask_filter, size_t N >
 void Multigrid<Theory_impl>::restrict_to_uniform_grid(
@@ -3077,8 +3052,8 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   Kokkos::parallel_for("Copy back to grid", recv_sizes*N,
     KOKKOS_LAMBDA (const size_t index)
   {
-    const size_t indice = index % recv_sizes;
-    const size_t n = index / recv_sizes;
+    const size_t indice = index / N;
+    const size_t n = index % N;
     const size_t idx = tmp_indices(indice);
     const size_t k = idx / (ncells_1d*ncells_1d);
     const size_t j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
