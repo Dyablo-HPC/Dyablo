@@ -3149,6 +3149,26 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   Kokkos::View<int*> recv_indices("recv indices", total_recv_count);
   const int ncells_1d = ncells_1d_tot / ntasks_1d;
 
+  Kokkos::parallel_for("Unigrid indices", total_send_count, 
+    KOKKOS_LAMBDA( const uint32_t index)
+  {
+    uint32_t iOct_raw = index/nbCellsPerBlock;
+    uint32_t idx = index%nbCellsPerBlock;
+    uint32_t k = idx/(b*b);
+    uint32_t j = (idx - k*b*b)/b;
+    uint32_t i = idx - j*b - k*b*b;
+    uint32_t iOct_i = send_buffer_octs(iOct_raw);
+    auto iOct = iter_space_level.getOct(iOct_i);
+    auto lc = lmesh.get_logical_coords(iOct);
+    const int ix = (b*lc[IX] + i) % ncells_1d;
+    const int iy = (b*lc[IY] + j) % ncells_1d;  
+    const int iz = (b*lc[IZ] + k) % ncells_1d;
+    send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
+  });
+  MPI_exchange<int> exchange_int(mpi_comm);
+  Kokkos::fence();
+  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
+
   Kokkos::parallel_for("Restriction", total_send_count, 
     KOKKOS_LAMBDA( const uint32_t index)
   {
@@ -3181,28 +3201,19 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     }
     for (size_t n(0); n < N; n++)
       send_data(N*index + n) = tmp[n]*inv_eight;
-
-    auto lc = lmesh.get_logical_coords(iCell.iOct());
-    const int ix = (b*lc[IX] + i) % ncells_1d;
-    const int iy = (b*lc[IY] + j) % ncells_1d;  
-    const int iz = (b*lc[IZ] + k) % ncells_1d;
-    send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
   });
 
+  exchange_int.waitall();
   auto exchange_real = uniform_grids.get_exchange();
-  MPI_exchange<int> exchange_int(mpi_comm);
-  Kokkos::fence();
-  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
   for (size_t i = 0; i < send_sizes.size(); i++)
   {
     send_sizes[i] *= N; 
     recv_sizes[i] *= N;
   }
-
   auto send_data_tmp = Kokkos::subview(send_data, std::make_pair(size_t(0), N*total_send_count));
   auto recv_data_tmp = Kokkos::subview(recv_data, std::make_pair(size_t(0), N*total_recv_count));
+  Kokkos::fence();
   exchange_real.begin_exchange(send_data_tmp, send_sizes, recv_data_tmp, recv_sizes, 1);
-  exchange_int.waitall();
   exchange_real.waitall();
 
   Kokkos::parallel_for("Copy back to grid", total_recv_count*N,
