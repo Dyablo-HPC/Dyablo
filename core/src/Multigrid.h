@@ -1155,7 +1155,7 @@ public:
     for (level_t level = level_max; level > level_min; level--)
     {
       smoothing<kernel_mode, zero_initialise>(level, Npre);
-      exchange_faces<Sol>(level);
+      pack_faces<Sol>(level);
       residual<kernel_mode>(level);
 
       if (ntasks[level] > ntasks[level - 1])
@@ -1181,7 +1181,7 @@ public:
       else
         prolongation<mask_filter, false>(level);
 
-      exchange_faces<Sol, is_black>(level);
+      pack_faces<Sol, is_black>(level);
       smoothing<kernel_mode>(level, Npost);
     }
   };
@@ -1270,11 +1270,20 @@ public:
     else
     {
       foreach_cell_interior(kernel_name, level, f);
-      this->exchange.waitall();
+  
+      send_faces(level);
       if constexpr (faces_only)
+      {
+        this->exchange.waitall();
         unpack_faces<Index>(level);
+      }
       else
+      {
+        send_edges_and_corners(level);
+        this->exchange.waitall();
         unpack_all<Index>(level);
+      }
+
       foreach_cell_exterior(kernel_name, level, f);
     }
   }
@@ -1288,6 +1297,7 @@ public:
     else
     {
       foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
+      send_faces<!is_red>(level);
       this->exchange.waitall();
       unpack_faces<Index, !is_red>(level);
       foreach_gauss_seidel_exterior<is_red>(kernel_name, level, f);
@@ -1541,7 +1551,7 @@ public:
         gauss_seidel<kernel_mode, true>(level);
       else
         gauss_seidel<kernel_mode>(level);
-      if (iter < (Niter - 1)) exchange_faces<Sol, is_black>(level);
+      if (iter < (Niter - 1)) pack_faces<Sol, is_black>(level);
     }
   }
 
@@ -1840,7 +1850,7 @@ public:
       const real_u_t result = injection_kernel<mask_filter, parent_gather>(sub_grid_coarse, i, j, k);
       sub_grid_fine(i, j, k, Res) = result;
     });
-    exchange_all<Res>(level);
+    pack_all<Res>(level);
     constexpr bool communicate_all = false;
     foreach_cell_exchange<Res, communicate_all>("Prolongation Unigrid", level,  
       KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
@@ -2158,7 +2168,7 @@ private:
     constexpr bool is_red = true;
     constexpr bool is_black = false;
     gauss_seidel_colour<kernel_mode, zero_initialise, is_red>(level);
-    exchange_faces<Sol, is_red>(level);
+    pack_faces<Sol, is_red>(level);
     gauss_seidel_colour<kernel_mode, zero_initialise, is_black>(level);
   }
 };
@@ -2796,7 +2806,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   // Truncation error
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
   restrict_to_uniform_grid<Target::LOCALS, without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
-  uniform_grid.exchange_faces<Sol>(uniform_grid.get_level_max());
+  uniform_grid.pack_faces<Sol>(uniform_grid.get_level_max());
   uniform_grid.operator_stencil<KernelMode::UNIFORM>(uniform_grid.get_level_max());
   real_t truncation = uniform_grid.truncation_norm(uniform_grid.get_level_max());
   const real_t threshold = epsilon * truncation;
@@ -3165,10 +3175,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     const int iz = (b*lc[IZ] + k) % ncells_1d;
     send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
   });
-  MPI_exchange<int> exchange_int(mpi_comm);
   Kokkos::fence();
-  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
-
   Kokkos::parallel_for("Restriction", total_send_count, 
     KOKKOS_LAMBDA( const uint32_t index)
   {
@@ -3203,8 +3210,10 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
       send_data(N*index + n) = tmp[n]*inv_eight;
   });
 
+  MPI_exchange<int> exchange_int(mpi_comm);
+  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
   exchange_int.waitall();
-  auto exchange_real = uniform_grids.get_exchange();
+  MPI_exchange<real_t> exchange_real(mpi_comm);
   for (size_t i = 0; i < send_sizes.size(); i++)
   {
     send_sizes[i] *= N; 
@@ -3599,7 +3608,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
 
       uniform_grids.exchange_all<Mask>(level);
     }
-    uniform_grids.get_exchange().waitall();
+    uniform_grids.get_exchange().waitall(); // TODO: Check best strategy to reduce comm time (overlap with kernels or just wait at the end)
     for (int level = level_grid_max; level > level_grid_min; level--)
       uniform_grids.unpack_all<Mask>(level);
   }
