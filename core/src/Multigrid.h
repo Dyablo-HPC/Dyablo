@@ -403,6 +403,11 @@ public:
     if (mpi_size == 1) return;
     pack_all<Index>(level);
     Kokkos::fence();
+    send_all(level);
+  }
+
+  void send_all(const int level)
+  {
     send_faces(level);
     send_edges_and_corners(level);
   }
@@ -1269,21 +1274,19 @@ public:
       foreach_cell(kernel_name, level, f);
     else
     {
-      foreach_cell_interior(kernel_name, level, f);
-  
-      send_faces(level);
+      foreach_cell_interior(kernel_name, level, f);  
       if constexpr (faces_only)
       {
+        send_faces(level);
         this->exchange.waitall();
         unpack_faces<Index>(level);
       }
       else
       {
-        send_edges_and_corners(level);
+        send_all(level);
         this->exchange.waitall();
         unpack_all<Index>(level);
       }
-
       foreach_cell_exterior(kernel_name, level, f);
     }
   }
@@ -3591,26 +3594,34 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
   // Compute mask on uniform grids
   if (level_min < level_coarse)
   {
-    const level_t level_grid_min = level_grid_max - (level_coarse - level_min);
+    const level_t level_grid_min = level_grid_max - (level_coarse - level_min) + 1;
     restrict_to_uniform_grid<Target::INTERMEDIATES_LOCAL, without_mask_filter>(uniform_grids, iterationspace_levels, kokkos_array<int>(Mask), kokkos_array<int>(Imask));
-    uniform_grids.exchange_all<Mask>(level_grid_max);
-    for (int level = level_grid_max - 1; level > level_grid_min; level--)
+    for (int level = level_grid_max - 1; level >= level_grid_min; level--)
     {
+      uniform_grids.pack_all<Mask>(level + 1);
       const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
       const int ntasks_coarse = uniform_grids.ntasks_at_level(level);
       if (ntasks_fine > ntasks_coarse)
       {
         uniform_grids.restriction<without_mask_filter, Mask_coarse, Mask>(level);
+        uniform_grids.send_all(level+1);
         uniform_grids.gather<Mask_coarse, Mask>(level);
       }
       else
+      {
         uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
-
-      uniform_grids.exchange_all<Mask>(level);
+        uniform_grids.send_all(level+1);
+      }
     }
-    uniform_grids.get_exchange().waitall(); // TODO: Check best strategy to reduce comm time (overlap with kernels or just wait at the end)
-    for (int level = level_grid_max; level > level_grid_min; level--)
+    uniform_grids.pack_all<Mask>(level_grid_min);
+    uniform_grids.get_exchange().waitall();
+    uniform_grids.unpack_all<Mask>(level_grid_max);
+    uniform_grids.send_all(level_grid_min);
+    for (int level = level_grid_max - 1; level > level_grid_min; level--)
       uniform_grids.unpack_all<Mask>(level);
+
+    uniform_grids.get_exchange().waitall();
+    uniform_grids.unpack_all<Mask>(level_grid_min);
   }
 }
 
