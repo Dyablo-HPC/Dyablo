@@ -958,6 +958,7 @@ public:
   {
     pack_gather<Index_src, Index_dst>(level);
     MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    Kokkos::fence();
     send_gather(level, exchange_local);
     exchange_local.waitall();
     unpack_gather<Index_src, Index_dst>(level);
@@ -989,7 +990,6 @@ public:
         exchange.irecv(recv_buffer, rank, rank);
       }
     }
-    Kokkos::fence();
     exchange.isend(send_data, mpi_rank/8, mpi_rank);
   }
 
@@ -1105,6 +1105,7 @@ public:
   {
     pack_scatter<Index>(level);
     MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    Kokkos::fence();
     send_scatter(level, exchange_local);
     exchange_local.waitall();
     unpack_scatter<Index>(level);
@@ -1129,7 +1130,6 @@ public:
     if (mpi_rank >= ntasks) return;
 
     auto send_buffer = Kokkos::subview(this->tmp_cells, std::make_pair(offset_max, offset_max + 8*M*M*M));
-    Kokkos::fence();
     for (int irank = 0; irank < 8; irank++)
     {
       const int rank = 8*mpi_rank+ irank;
