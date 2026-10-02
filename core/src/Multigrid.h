@@ -1274,6 +1274,7 @@ public:
       foreach_cell(kernel_name, level, f);
     else
     {
+      Kokkos::fence();
       foreach_cell_interior(kernel_name, level, f);  
       if constexpr (faces_only)
       {
@@ -1299,6 +1300,7 @@ public:
       foreach_gauss_seidel<is_red>(kernel_name, level, f);
     else
     {
+      Kokkos::fence();
       foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
       send_faces<!is_red>(level);
       this->exchange.waitall();
@@ -3599,6 +3601,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     for (int level = level_grid_max - 1; level >= level_grid_min; level--)
     {
       uniform_grids.pack_all<Mask>(level + 1);
+      Kokkos::fence();
       const int ntasks_fine = uniform_grids.ntasks_at_level(level + 1);
       const int ntasks_coarse = uniform_grids.ntasks_at_level(level);
       if (ntasks_fine > ntasks_coarse)
@@ -3615,6 +3618,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     }
     uniform_grids.pack_all<Mask>(level_grid_min);
     uniform_grids.get_exchange().waitall();
+    Kokkos::fence();
     uniform_grids.unpack_all<Mask>(level_grid_max);
     uniform_grids.send_all(level_grid_min);
     for (int level = level_grid_max - 1; level > level_grid_min; level--)
