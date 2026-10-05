@@ -222,7 +222,8 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
 
   ScalarSimulationData scalar_data;
   
-  gravitysolver->update_gravity_field( U_, scalar_data);
+  for (int i = 0; i < 2; i++)
+    gravitysolver->update_gravity_field( U_, scalar_data);
 
   int iter = 0;
   int time = 0;
