@@ -32,7 +32,7 @@ struct GravitySolver_multigrid::Data{
 
   UserData::FieldAccessor U;
   UserData::FieldAccessor_fulltree Ufulltree;
-
+  std::unique_ptr<UniformGrid> uniform_grid;
 };
 
 /*
