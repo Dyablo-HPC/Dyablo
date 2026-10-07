@@ -3281,15 +3281,15 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   for (size_t n = 0; n < N; n++)
   {
     auto target_send = Kokkos::subview(send_data, std::make_pair(n*total_send_count, (n+1)*total_send_count));
-    // Copy field in buffer
-    if (send_buffer.data() != target_send.data())
+    if (n == 0)
+      Kokkos::fence();
+    else // Copy to the correct buffer location for MPI comm (first reordered field is already at the right place)
       Kokkos::deep_copy(send_buffer, target_send);
-    Kokkos::fence();
     exchange_real.begin_exchange(send_buffer, send_sizes, recv_buffer, recv_sizes, n);
     exchange_real.waitall();
     // Copy field to right location
     auto target_recv = Kokkos::subview(recv_data, std::make_pair((N-1-n)*total_recv_count, (N-n)*total_recv_count));
-    if (recv_buffer.data() != target_recv.data())
+    if (n != (N - 1)) // Need to move data from recv buffer to actual location after MPI comm (last reordered field does not need to move)
       Kokkos::deep_copy(target_recv, recv_buffer);
   }
 
