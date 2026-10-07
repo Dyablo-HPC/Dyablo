@@ -3180,7 +3180,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   mpi_comm.MPI_Alltoall(  send_sizes.data(), 1, 
                           recv_sizes.data(), 1);  
     
-  uint32_t total_recv_count = std::accumulate(  recv_sizes.begin(), 
+  const int total_recv_count = std::accumulate(  recv_sizes.begin(), 
                                                 recv_sizes.end(), 0 );
   uniform_grids.set_recv_sizes(recv_sizes);
   uniform_grids.set_send_sizes(send_sizes);
@@ -3236,37 +3236,44 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
       if (masked_cell<mask_filter>(U, iCell_n)) continue;
 
       for (size_t n(0); n < N; n++)
-        tmp[n] += U.at(iCell_n, iFields_children[n]);
+        tmp[n] += U.at(iCell_n, iFields_children[N - 1 - n]); // Reverse order, useful for our communication design purposes
     }
     for (size_t n(0); n < N; n++)
-      send_data(N*index + n) = tmp[n]*inv_eight;
+      send_data(index + total_send_count*n) = tmp[n]*inv_eight;
   });
 
   MPI_exchange<int> exchange_int(mpi_comm);
-  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
+  exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, N);
   exchange_int.waitall();
   MPI_exchange<real_t> exchange_real(mpi_comm);
-  for (size_t i = 0; i < send_sizes.size(); i++)
+  // Reuse the same 1-field buffer for all communications: this avoids expensive warm-ups for multiple communications
+  auto send_buffer = Kokkos::subview(send_data, std::make_pair(0, total_send_count));
+  auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(0, total_recv_count));
+  for (size_t n = 0; n < N; n++)
   {
-    send_sizes[i] *= N; 
-    recv_sizes[i] *= N;
+    auto target_send = Kokkos::subview(send_data, std::make_pair(n*total_send_count, (n+1)*total_send_count));
+    // Copy field in buffer
+    if (send_buffer.data() != target_send.data())
+      Kokkos::deep_copy(send_buffer, target_send);
+    exchange_real.begin_exchange(send_buffer, send_sizes, recv_buffer, recv_sizes, n);
+    Kokkos::fence();
+    exchange_real.waitall();
+    // Copy field to right location
+    auto target_recv = Kokkos::subview(recv_data, std::make_pair((N-1-n)*total_recv_count, (N-n)*total_recv_count));
+    if (recv_buffer.data() != target_recv.data())
+      Kokkos::deep_copy(target_recv, recv_buffer);
   }
-  auto send_data_tmp = Kokkos::subview(send_data, std::make_pair(size_t(0), N*total_send_count));
-  auto recv_data_tmp = Kokkos::subview(recv_data, std::make_pair(size_t(0), N*total_recv_count));
-  Kokkos::fence();
-  exchange_real.begin_exchange(send_data_tmp, send_sizes, recv_data_tmp, recv_sizes, 1);
-  exchange_real.waitall();
 
   Kokkos::parallel_for("Copy back to grid", total_recv_count*N,
     KOKKOS_LAMBDA (const int index)
   {
-    const int indice = index / N;
-    const int n = index % N;
+    const int indice = index % total_recv_count;
+    const int n = index / total_recv_count;
     const int idx = recv_indices(indice);
     const int k = idx / (ncells_1d*ncells_1d);
     const int j = (idx - k*ncells_1d*ncells_1d) / ncells_1d;
     const int i = idx - k*ncells_1d*ncells_1d - j*ncells_1d; 
-    grid(i + 1, j + 1, k + 1, iFields_parents[n]) = recv_data(index);
+    grid(i + 1, j + 1, k + 1, iFields_parents[n]) = recv_data(indice + total_recv_count*n);
   });
 }
 
