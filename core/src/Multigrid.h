@@ -265,20 +265,34 @@ public:
     constexpr bool without_intermediates_ghost = false;
     const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, iter_space);
 
-    const uint32_t ncells_1d = uniform_grids[level_max].extent(0);
-    const uint32_t ncells_tot_unigrid = ncells_1d*ncells_1d*ncells_1d;
-    const uint32_t ncells_tot_coarse = iter_space_level.iOct_count()*iter_space_level.bx()*iter_space_level.by()*iter_space_level.bz();
+    const int ncells_1d = uniform_grids[level_max].extent(0);
+    const int ncells_tot_unigrid = ncells_1d*ncells_1d*ncells_1d;
+    const int ncells_tot_coarse = iter_space_level.iOct_count()*iter_space_level.bx()*iter_space_level.by()*iter_space_level.bz();
+    set_offsets_exchanges();
+    // Ensure that for very small boxes, buffer are large enough
+    int ntasks_gather(0);
+    for (int level = level_max; level >= level_min; level--)
+    {
+      const int ntasks_fine = this->ntasks_at_level(level);
+      const int ntasks_coarse = this->ntasks_at_level(level-1);
+      if (ntasks_fine > ntasks_coarse)
+      {
+        ntasks_gather = ntasks_coarse;
+        break;
+      }
+    }
+    int ncells_buffer = this->offset_level_exchange[level_max+1] + 9*ntasks_gather*ntasks_gather*ntasks_gather;
+    ncells_buffer = (ncells_buffer > ncells_tot_unigrid*max_tmp_fields) ? ncells_buffer : ncells_tot_unigrid*max_tmp_fields;
     
     Kokkos::View<int*> send_indices("send_indices", ncells_tot_coarse);
     Kokkos::View<real_u_t*> send_data("send_data", ncells_tot_coarse*max_tmp_fields);
     Kokkos::View<int*> recv_indices("recv indices", ncells_tot_unigrid);
-    Kokkos::View<real_u_t*> buffer_data("recv data", ncells_tot_unigrid*max_tmp_fields);
+    Kokkos::View<real_u_t*> buffer_data("recv data", ncells_buffer);
     this->send_indices = send_indices;
     this->send_data = send_data;
     this->recv_indices = recv_indices;
     this->buffer_data = buffer_data;
 
-    set_offsets_exchanges();
     // Fill ghost views
     // Create vector of view/array to keep data
     if (mpi_strategy == CoarseGridMPI::Replicated)
@@ -325,7 +339,7 @@ public:
     for (int level = level_min; level < this->level_max + 1; level++)
     {
       const int ntasks = this->ntasks_at_level(level);
-      if (mpi_rank >= ntasks) continue;
+      if (mpi_rank >= ntasks || ntasks == 1) continue;
       const bool has_ghosts = (ntasks > 1);
       const int N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
       offset += 2*(6*N*N + 12*N + 8); // x2 because send and recv buffers
