@@ -91,6 +91,8 @@ public:
   // Core
   void irecv(const Buffer_t& recv_data, int rank, int tag)
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
       this->mpi_requests.push_back(mpi_comm.MPI_Irecv( recv_data, rank, tag ));
     #else
@@ -102,6 +104,8 @@ public:
   }
   void isend(const Buffer_t& send_data, int rank, int tag)
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     #ifdef MPI_IS_CUDA_AWARE 
       this->mpi_requests.push_back(mpi_comm.MPI_Isend(send_data, rank, tag));
     #else
@@ -117,6 +121,7 @@ public:
     int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "begin_exchange should not be called for single rank");
     std::vector<int> send_sizes_offsets( mpi_size + 1 ), recv_sizes_offsets( mpi_size + 1 );
     std::exclusive_scan(send_sizes.begin(), send_sizes.end(), send_sizes_offsets.begin(), 0);
     std::exclusive_scan(recv_sizes.begin(), recv_sizes.end(), recv_sizes_offsets.begin(), 0);
@@ -150,6 +155,7 @@ public:
   void irecv(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
@@ -163,6 +169,7 @@ public:
   void isend(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
       if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
@@ -268,21 +275,26 @@ public:
     const int ncells_1d = uniform_grids[level_max].extent(0);
     const int ncells_tot_unigrid = ncells_1d*ncells_1d*ncells_1d;
     const int ncells_tot_coarse = iter_space_level.iOct_count()*iter_space_level.bx()*iter_space_level.by()*iter_space_level.bz();
-    set_offsets_exchanges();
-    // Ensure that for very small boxes, buffer are large enough
-    int ntasks_gather(0);
-    for (int level = level_max; level >= level_min; level--)
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    int ncells_buffer = ncells_tot_unigrid*max_tmp_fields;
+    if (mpi_size > 1)
     {
-      const int ntasks_fine = this->ntasks_at_level(level);
-      const int ntasks_coarse = this->ntasks_at_level(level-1);
-      if (ntasks_fine > ntasks_coarse)
+      set_offsets_exchanges();
+      // Ensure that for very small boxes, buffer are large enough
+      int ntasks_gather(0);
+      for (int level = level_max; level >= level_min; level--)
       {
-        ntasks_gather = ntasks_coarse;
-        break;
+        const int ntasks_fine = this->ntasks_at_level(level);
+        const int ntasks_coarse = this->ntasks_at_level(level-1);
+        if (ntasks_fine > ntasks_coarse)
+        {
+          ntasks_gather = ntasks_coarse;
+          break;
+        }
       }
+      const int ncells_offsets = this->get_offset_exchange(level_max+1) + 9*ntasks_gather*ntasks_gather*ntasks_gather;
+      ncells_buffer = (ncells_buffer > ncells_offsets) ? ncells_buffer : ncells_offsets;
     }
-    int ncells_buffer = this->offset_level_exchange[level_max+1] + 9*ntasks_gather*ntasks_gather*ntasks_gather;
-    ncells_buffer = (ncells_buffer > ncells_tot_unigrid*max_tmp_fields) ? ncells_buffer : ncells_tot_unigrid*max_tmp_fields;
     
     Kokkos::View<int*> send_indices("send_indices", ncells_tot_coarse);
     Kokkos::View<real_u_t*> send_data("send_data", ncells_tot_coarse*max_tmp_fields);
@@ -330,9 +342,6 @@ public:
 
   void set_offsets_exchanges()
   {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    if (mpi_size == 1)
-      return;
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     std::vector<int> offset_level_exchange(this->level_max + 2);
     int offset(0);
@@ -1888,12 +1897,19 @@ public:
     });
   };
 
-  int get_offset_exchange(const int level) const { return this->offset_level_exchange[level]; };
+  int get_offset_exchange(const int level) const 
+  { 
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_offset_exchange should not be called for single rank");
+    return this->offset_level_exchange[level]; 
+  };
   level_t get_level_max() const { return this->level_max; };
 
   template<Target target, typename Shape_t>
   void update_amr_to_unigrid_indices(ForeachCell& foreach_cell, IterationSpace_levels& iterationspace_levels, const Shape_t& shape)
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_offset_exchange should not be called for single rank");
     const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
     const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
     const level_t level_grid_max = this->get_level_max();
@@ -1906,7 +1922,6 @@ public:
     const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, shape);
     // Count number of cells to send
     const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
-    auto mpi_size = mpi_comm.MPI_Comm_size();
     const uint32_t b = iter_space_level.bx() / 2;
     const uint32_t nbCellsPerBlock = b*b*b;
     const int nbOcts = iter_space_level.iOct_count();
@@ -1994,6 +2009,8 @@ public:
   template<int N = 1>
   Kokkos::View<real_u_t*> get_data_send_from_amr() 
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_data_send_from_amr should not be called for single rank");
     auto sizes = this->send_sizes;
     const int count = std::accumulate( sizes.begin(), sizes.end(), 0 );
     auto subview = Kokkos::subview(this->send_data, std::make_pair(0, count*N));
@@ -2001,17 +2018,47 @@ public:
   };
   Kokkos::View<int*> get_indices_recv_from_amr() 
   {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_indices_recv_from_amr should not be called for single rank");
     auto sizes = this->recv_sizes;
     const int count = std::accumulate( sizes.begin(), sizes.end(), 0 );
     auto subview = Kokkos::subview(this->recv_indices, std::make_pair(0, count));
     return subview;
   };
-  void set_send_sizes(const std::vector<int>& sizes) {this->send_sizes = sizes;};
-  void set_recv_sizes(const std::vector<int>& sizes) {this->recv_sizes = sizes;};
-  std::vector<int>& get_send_sizes() {return this->send_sizes;};
-  std::vector<int>& get_recv_sizes() {return this->recv_sizes;};
-  MPI_exchange<real_u_t>& get_exchange(){return this->exchange;};
-  Kokkos::View<int*> get_send_octs() {return this->send_octs;};
+  void set_send_sizes(const std::vector<int>& sizes) 
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "set_send_sizes should not be called for single rank");
+    this->send_sizes = sizes;
+  };
+  void set_recv_sizes(const std::vector<int>& sizes) 
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "set_recv_sizes should not be called for single rank");
+    this->recv_sizes = sizes;
+  };
+  std::vector<int>& get_send_sizes() 
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_send_sizes should not be called for single rank");
+    return this->send_sizes;
+  };
+  std::vector<int>& get_recv_sizes() 
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_recv_sizes should not be called for single rank");
+    return this->recv_sizes;
+  };
+  MPI_exchange<real_u_t>& get_exchange()
+  {
+    return this->exchange;
+  };
+  Kokkos::View<int*> get_send_octs() 
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_send_octs should not be called for single rank");
+    return this->send_octs;
+  };
 private:
   std::vector<UniformView_t> uniform_grids;
   std::vector<int> ntasks_per_level;
@@ -2920,6 +2967,8 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const MpiComm& mpi_comm = amr_mesh.getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
+  const int mpi_size = mpi_comm.MPI_Comm_size();
+  const bool has_MPI = (mpi_size > 1);
   const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_max = amr_mesh.get_level_max();
   const real_t epsilon = pdata->MG_eps;
@@ -2939,7 +2988,8 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   }
   UniformGrid& uniform_grid = *pdata->uniform_grid;
   uniform_grid.reset_mask();
-  uniform_grid.update_amr_to_unigrid_indices<Target::LOCALS>(foreach_cell, iterationspace_levels, pdata->U.getShape());
+  if (has_MPI)
+    uniform_grid.update_amr_to_unigrid_indices<Target::LOCALS>(foreach_cell, iterationspace_levels, pdata->U.getShape());
   
   if (mpi_rank == 0) printf("Coarse Multigrid\n");
   real_t residual_value = std::numeric_limits<real_t>::max();
@@ -2963,7 +3013,8 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
   multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
-  uniform_grid.update_amr_to_unigrid_indices<Target::INTERMEDIATES_LOCAL>(foreach_cell, iterationspace_levels, pdata->U.getShape()); // TODO: Adapt to mask filtering
+  if (has_MPI)
+    uniform_grid.update_amr_to_unigrid_indices<Target::INTERMEDIATES_LOCAL>(foreach_cell, iterationspace_levels, pdata->U.getShape()); // TODO: Adapt to mask filtering
 
   if (mpi_rank == 0) printf("AMR Multigrid\n");
   for (level_t ilevel = level_coarse+1; ilevel <= level_max; ilevel++) 
