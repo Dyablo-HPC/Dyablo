@@ -2205,10 +2205,10 @@ private:
   {
     real_u_t result(0.), invh2(0);
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    for (int dir = 0; dir < 3; dir++)
     {
       real_u_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
-      stencil_kernel<kernel_mode>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
+      stencil_kernel<kernel_mode>(grid, indices, ncells_1d, ComponentIndex3D(dir), phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
       switch (dir)
       {
         case IX:
@@ -2231,10 +2231,10 @@ private:
   real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
   {
     real_u_t invh2(0), neighbors(0.), stencil_diag_coeff(0.);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    for (int dir = 0; dir < 3; dir++)
     {
       real_u_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
-      stencil_kernel<kernel_mode, zero_neighbors>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
+      stencil_kernel<kernel_mode, zero_neighbors>(grid, indices, ncells_1d, ComponentIndex3D(dir), phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
       switch (dir)
       {
         case IX:
@@ -3273,7 +3273,6 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   // Reuse the same 1-field buffer for all communications: this avoids expensive warm-ups for multiple communications
   auto send_buffer = Kokkos::subview(send_data, std::make_pair(0, total_send_count));
   auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(0, total_recv_count));
-  const int mpi_rank = mpi_comm.MPI_Comm_rank();
   for (size_t n = 0; n < N; n++)
   {
     auto target_send = Kokkos::subview(send_data, std::make_pair(n*total_send_count, (n+1)*total_send_count));
@@ -3946,10 +3945,10 @@ real_t Multigrid<Theory_impl>::operator_kernel(const Array1_t& U, const Array2_t
 {
   real_t result(0.), invh2(0);
   const real_t phi_C = Ufulltree.at(iCell, Isolution);
-  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  for (int dir = 0; dir < 3; dir++)
   {
     real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
-    stencil_kernel<kernel_mode>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, dir, mask);
+    stencil_kernel<kernel_mode>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, ComponentIndex3D(dir), mask);
     switch (dir)
     {
       case IX:
@@ -4188,10 +4187,10 @@ KOKKOS_INLINE_FUNCTION
 real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask) 
 {
   real_t invh2(0), neighbors(0.), stencil_diag_coeff(0.);
-  for ( ComponentIndex3D dir : {IX,IY,IZ} )
+  for (int dir = 0; dir < 3; dir++)
   {
     real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
-    stencil_kernel<kernel_mode, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, dir, mask);
+    stencil_kernel<kernel_mode, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, ComponentIndex3D(dir), mask);
     switch (dir)
       {
         case IX:

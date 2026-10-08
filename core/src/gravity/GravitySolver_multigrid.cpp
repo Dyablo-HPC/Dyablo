@@ -104,8 +104,21 @@ void GravitySolver_multigrid::gradient_3pt()
           (nocts1d * iter_space.bz)/(zmax-zmin)
     };
     const real_t phi_C = U.at(iCell, Iphi);
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    real_t invh(0);
+    for (int dir = 0; dir < 3; dir++)
     {
+      switch (dir)
+      {
+        case IX:
+          invh = inv_size[IX];
+          break;
+        case IY:
+          invh = inv_size[IY];
+          break;
+        case IZ:
+          invh = inv_size[IZ];
+          break;
+      }
       real_t phi_L(0.), phi_R(0.), stencil_num(0.);
       auto iCell_L_status = iCell.getNeighborStatus(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor);
       auto iCell_R_status = iCell.getNeighborStatus((dir==IX), (dir==IY), (dir==IZ), search_neighbor);
@@ -148,7 +161,7 @@ void GravitySolver_multigrid::gradient_3pt()
         constexpr real_t f_R = -1./3.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R;
       }
-      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * invh;
     }
   });
 }
@@ -182,8 +195,21 @@ void GravitySolver_multigrid::gradient_5pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    real_t invh(0);
+    for (int dir = 0; dir < 3; dir++)
     {
+      switch (dir)
+      {
+        case IX:
+          invh = inv_size[IX];
+          break;
+        case IY:
+          invh = inv_size[IY];
+          break;
+        case IZ:
+          invh = inv_size[IZ];
+          break;
+      }
       real_t phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), stencil_num(0.);
       auto iCell_L_status = iCell.getNeighborStatus(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor);
       auto iCell_R_status = iCell.getNeighborStatus((dir==IX), (dir==IY), (dir==IZ), search_neighbor);
@@ -266,7 +292,7 @@ void GravitySolver_multigrid::gradient_5pt()
         constexpr real_t f_2R = 1./10.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R;
       }
-      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * invh;
     }
   });
 }
@@ -300,8 +326,21 @@ void GravitySolver_multigrid::gradient_7pt()
     };
     const real_t phi_C = U.at(iCell, Iphi);
 
-    for ( ComponentIndex3D dir : {IX,IY,IZ} )
+    real_t invh(0);
+    for (int dir = 0; dir < 3; dir++)
     {
+      switch (dir)
+      {
+        case IX:
+          invh = inv_size[IX];
+          break;
+        case IY:
+          invh = inv_size[IY];
+          break;
+        case IZ:
+          invh = inv_size[IZ];
+          break;
+      }
       real_t phi_3L(0.), phi_2L(0.), phi_L(0.), phi_R(0.), phi_2R(0.), phi_3R(0.), stencil_num(0.);
       auto iCell_L_status = iCell.getNeighborStatus(-(dir==IX), -(dir==IY), -(dir==IZ), search_neighbor);
       auto iCell_R_status = iCell.getNeighborStatus((dir==IX), (dir==IY), (dir==IZ), search_neighbor);
@@ -429,7 +468,7 @@ void GravitySolver_multigrid::gradient_7pt()
         constexpr real_t f_3R = -10./210.;
         stencil_num = f_L * phi_L + f_C * phi_C + f_R * phi_R + f_2R * phi_2R + f_3R * phi_3R;
       }
-      U.at(iCell, IG[dir]) = stencil_num * inv_size[dir];
+      U.at(iCell, IG[dir]) = stencil_num * invh;
     }
   });
 }
