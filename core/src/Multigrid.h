@@ -2203,13 +2203,24 @@ private:
   KOKKOS_INLINE_FUNCTION
   real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
   {
-    real_u_t result(0.);
+    real_u_t result(0.), invh2(0);
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       real_u_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
       stencil_kernel<kernel_mode>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
-      const real_u_t invh2 = invsize2[dir];
+      switch (dir)
+      {
+        case IX:
+          invh2 = invsize2[IX];
+          break;
+        case IY:
+          invh2 = invsize2[IY];
+          break;
+        case IZ:
+          invh2 = invsize2[IZ];
+          break;
+      }
       result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invh2;
     }
     return result;
@@ -2219,12 +2230,23 @@ private:
   KOKKOS_INLINE_FUNCTION
   real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
   {
-    real_u_t neighbors(0.), stencil_diag_coeff(0.);
+    real_u_t invh2(0), neighbors(0.), stencil_diag_coeff(0.);
     for ( ComponentIndex3D dir : {IX,IY,IZ} )
     {
       real_u_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
       stencil_kernel<kernel_mode, zero_neighbors>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
-      const real_u_t invh2 = invsize2[dir];
+      switch (dir)
+      {
+        case IX:
+          invh2 = invsize2[IX];
+          break;
+        case IY:
+          invh2 = invsize2[IY];
+          break;
+        case IZ:
+          invh2 = invsize2[IZ];
+          break;
+      }
       if constexpr (!zero_neighbors)
         neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
       stencil_diag_coeff += f_C * invh2;
@@ -3922,13 +3944,24 @@ template <KernelMode kernel_mode, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
 real_t Multigrid<Theory_impl>::operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask) 
 {
-  real_t result(0.);
+  real_t result(0.), invh2(0);
   const real_t phi_C = Ufulltree.at(iCell, Isolution);
   for ( ComponentIndex3D dir : {IX,IY,IZ} )
   {
     real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
     stencil_kernel<kernel_mode>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, dir, mask);
-    const real_t invh2 = invsize2[dir];
+    switch (dir)
+    {
+      case IX:
+        invh2 = invsize2[IX];
+        break;
+      case IY:
+        invh2 = invsize2[IY];
+        break;
+      case IZ:
+        invh2 = invsize2[IZ];
+        break;
+    }
     result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invh2;
   }
   return result;
@@ -4154,12 +4187,23 @@ template <KernelMode kernel_mode, bool zero_neighbors, typename Array1_t, typena
 KOKKOS_INLINE_FUNCTION
 real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask) 
 {
-  real_t neighbors(0.), stencil_diag_coeff(0.);
+  real_t invh2(0), neighbors(0.), stencil_diag_coeff(0.);
   for ( ComponentIndex3D dir : {IX,IY,IZ} )
   {
     real_t phi_L(0.), phi_R(0.), f_L(0.), f_C(0.), f_R(0.);
     stencil_kernel<kernel_mode, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, dir, mask);
-    const real_t invh2 = invsize2[dir];
+    switch (dir)
+      {
+        case IX:
+          invh2 = invsize2[IX];
+          break;
+        case IY:
+          invh2 = invsize2[IY];
+          break;
+        case IZ:
+          invh2 = invsize2[IZ];
+          break;
+      }
     if constexpr (!zero_neighbors)
       neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
     stencil_diag_coeff += f_C * invh2;
