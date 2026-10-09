@@ -115,6 +115,28 @@ public:
     #endif
   }
   //
+  template<int Comm>
+  bool skip_rank(const int rank)
+  {
+    if constexpr (Comm == -1)
+      return false;
+    
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
+    int local_rank, local_size;
+    MPI_Comm_rank(node_comm, &local_rank);
+    MPI_Comm_size(node_comm, &local_size);
+    const int local_rank_anchor = mpi_rank - local_rank;
+    if (mpi_rank == 6) printf("Rank %d size %d target_rank %d local_rank %d local_size %d\n", mpi_rank, mpi_size, rank, local_rank, local_size);
+    if (rank >= local_rank_anchor && rank < local_rank_anchor + local_size)
+      return (Comm == 1);
+    else 
+      return (Comm == 0);
+
+  }
+  template<int Comm = -1> // -1 is all, 0 is intra-node, 1 is inter-node
   void begin_exchange(
     const Buffer_t& send_data, const std::vector<int>& send_sizes, 
     const Buffer_t& recv_data, const std::vector<int>& recv_sizes, 
@@ -130,6 +152,7 @@ public:
 
     for(int rank = 0; rank < mpi_size; rank++)
     {
+      if (skip_rank<Comm>(rank)) continue;
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
       {
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
@@ -138,6 +161,7 @@ public:
     }
     for(int rank = 0; rank < mpi_size; rank++)
     {
+      if (skip_rank<Comm>(rank)) continue;
       if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
       {
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
@@ -3333,7 +3357,8 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   const int total_recv_count = std::accumulate( recv_sizes.begin(), recv_sizes.end(), 0 );
   auto recv_data = uniform_grids.get_buffer_data(total_recv_count*N);
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
-  MPI_exchange<real_t> exchange_real(mpi_comm);
+  MPI_exchange<real_t> exchange_real_intra(mpi_comm);
+  MPI_exchange<real_t> exchange_real_inter(mpi_comm);
 
   // Reuse the same 1-field buffer for all communications: this avoids expensive warm-ups for multiple communications
   auto send_buffer = Kokkos::subview(send_data, std::make_pair(0, total_send_count));
@@ -3345,8 +3370,10 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
       Kokkos::fence();
     else // Copy to the correct buffer location for MPI comm (first reordered field is already at the right place)
       Kokkos::deep_copy(send_buffer, target_send);
-    exchange_real.begin_exchange(send_buffer, send_sizes, recv_buffer, recv_sizes, n);
-    exchange_real.waitall();
+    exchange_real_intra.begin_exchange<0>(send_buffer, send_sizes, recv_buffer, recv_sizes, n);
+    exchange_real_inter.begin_exchange<1>(send_buffer, send_sizes, recv_buffer, recv_sizes, n);
+    exchange_real_intra.waitall();
+    exchange_real_inter.waitall();
     // Copy field to right location
     auto target_recv = Kokkos::subview(recv_data, std::make_pair((N-1-n)*total_recv_count, (N-n)*total_recv_count));
     if (n != (N - 1)) // Need to move data from recv buffer to actual location after MPI comm (last reordered field does not need to move)
