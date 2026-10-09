@@ -87,7 +87,11 @@ class MPI_exchange
 public:
   MPI_exchange() = default;
   MPI_exchange(const MpiComm& mpi_comm) : mpi_comm(mpi_comm)
-  {}
+  {
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm); // Put mpi_rank instead of 0 if order is important
+    this->node_comm = node_comm;
+  }
   // Core
   void irecv(const Buffer_t& recv_data, int rank, int tag)
   {
@@ -123,18 +127,16 @@ public:
     
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    MPI_Comm node_comm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
     int local_rank, local_size;
-    MPI_Comm_rank(node_comm, &local_rank);
-    MPI_Comm_size(node_comm, &local_size);
-    const int local_rank_anchor = mpi_rank - local_rank;
+    MPI_Comm_rank(this->node_comm, &local_rank);
+    MPI_Comm_size(this->node_comm, &local_size);
+    const int local_rank_anchor = mpi_rank - local_rank; // Assume contiguous world ranks within a node
+    const bool same_node = (rank >= local_rank_anchor && rank < (local_rank_anchor + local_size));
     if (mpi_rank == 6) printf("Rank %d size %d target_rank %d local_rank %d local_size %d\n", mpi_rank, mpi_size, rank, local_rank, local_size);
-    if (rank >= local_rank_anchor && rank < local_rank_anchor + local_size)
-      return (Comm == 1);
-    else 
-      return (Comm == 0);
-
+    if constexpr (Comm == 1)
+      return same_node; // Skips ranks in same node
+    else // Comm == 0
+      return !same_node; // Skips ranks outside this node
   }
   template<int Comm = -1> // -1 is all, 0 is intra-node, 1 is inter-node
   void begin_exchange(
@@ -208,10 +210,11 @@ public:
   }
 
 private:
-  MpiComm mpi_comm;
-  std::vector<MPI_Request_t> mpi_requests;
   std::vector<Buffer_t> recv_device;
   std::vector<HostBuffer_t> send_host, recv_host;
+  std::vector<MPI_Request_t> mpi_requests;
+  MpiComm mpi_comm;
+  MPI_Comm node_comm;
 };
 
 
