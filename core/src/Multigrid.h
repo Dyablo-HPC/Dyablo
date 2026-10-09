@@ -3476,8 +3476,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
 
   const int level_grid_max = uniform_grids.get_level_max();
   const int ntasks = uniform_grids.ntasks_at_level(level_grid_max);
-  auto data = uniform_grids.get_buffer_data(total_recv_count + total_send_count);
-  auto recv_data = Kokkos::subview(data, std::make_pair(0, total_recv_count));
+  auto recv_data = uniform_grids.get_data_send_from_amr();
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
   // Pack and send coarse data to other ranks
@@ -3487,7 +3486,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   if (mpi_rank < ntasks)
   {
     auto send_indices = uniform_grids.get_indices_recv_from_amr();
-    auto send_data = Kokkos::subview(data, std::make_pair(total_recv_count, total_recv_count + total_send_count));
+    auto send_data = uniform_grids.get_buffer_data(total_send_count);
     Kokkos::parallel_for("Pack coarse data", send_indices.size(),
       KOKKOS_LAMBDA (int index)
     {
