@@ -86,12 +86,8 @@ class MPI_exchange
   using HostBuffer_t = Kokkos::View<T*, Kokkos::HostSpace>;
 public:
   MPI_exchange() = default;
-  MPI_exchange(const MpiComm& mpi_comm) : mpi_comm(mpi_comm)
-  {
-    MPI_Comm node_comm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm); // Put mpi_rank instead of 0 if order is important
-    this->node_comm = node_comm;
-  }
+  MPI_exchange(const MpiComm& mpi_comm, const MPI_Comm& node_comm) : mpi_comm(mpi_comm), node_comm(node_comm)
+  {}
   // Core
   void irecv(const Buffer_t& recv_data, int rank, int tag)
   {
@@ -252,8 +248,10 @@ public:
   static constexpr int level_min = 2; // Minimum supported level
   static constexpr uint8_t max_tmp_fields = 2; // Maximum number of fields which can be transfered at once to the Uniform grid
   UniformGrid() = default;
-  UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, const MpiComm& mpi_comm)
-   : periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), mpi_comm(mpi_comm), exchange(mpi_comm)
+  UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, 
+    const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, 
+    const MpiComm& mpi_comm, const MPI_Comm& node_comm)
+   : periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), mpi_comm(mpi_comm), node_comm(node_comm), exchange(mpi_comm, node_comm)
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -1015,7 +1013,8 @@ public:
   void gather(const int level)
   {
     pack_gather<Index_src, Index_dst>(level);
-    MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    auto node_comm = this->get_node_comm();
+    MPI_exchange<real_u_t> exchange_local(mpi_comm, node_comm);
     Kokkos::fence();
     send_gather(level, exchange_local);
     exchange_local.waitall();
@@ -1162,7 +1161,8 @@ public:
   void scatter(const int level)
   {
     pack_scatter<Index>(level);
-    MPI_exchange<real_u_t> exchange_local(mpi_comm);
+    auto node_comm = this->get_node_comm();
+    MPI_exchange<real_u_t> exchange_local(mpi_comm, node_comm);
     Kokkos::fence();
     send_scatter(level, exchange_local);
     exchange_local.waitall();
@@ -2015,7 +2015,8 @@ public:
       const int iz = (b*lc[IZ] + k) % ncells_1d;
       send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
     });
-    MPI_exchange<int> exchange_int(mpi_comm);
+    auto node_comm = this->get_node_comm();
+    MPI_exchange<int> exchange_int(mpi_comm, node_comm);
     Kokkos::fence();
     exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
     exchange_int.waitall();
@@ -2074,6 +2075,7 @@ public:
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_send_octs should not be called for single rank");
     return this->send_octs;
   };
+  MPI_Comm get_node_comm(){return this->node_comm;};
 private:
   std::vector<UniformView_t> uniform_grids;
   std::vector<int> ntasks_per_level;
@@ -2081,6 +2083,7 @@ private:
   std::vector<Kokkos::Array<int,3>> boundary;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   MpiComm mpi_comm;
+  MPI_Comm node_comm;
   level_t level_max; // Max cell level
   // MPI
   MPI_exchange<real_u_t> exchange;
@@ -2998,8 +3001,10 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const bool periodic_y = amr_mesh.getPeriodic(IY);
     const bool periodic_z = amr_mesh.getPeriodic(IZ);
     const Kokkos::Array<bool, 3> periodic{periodic_x, periodic_y, periodic_z};
+    MPI_Comm node_comm;
+    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm); // Put mpi_rank instead of 0 if order is important
     pdata->uniform_grid = std::make_unique<UniformGrid>(iterationspace_levels, level_coarse, pdata->U.getShape(), periodic, 
-              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm);
+              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm, node_comm);
   }
   UniformGrid& uniform_grid = *pdata->uniform_grid;
   uniform_grid.reset_mask();
@@ -3348,8 +3353,9 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   const int total_recv_count = std::accumulate( recv_sizes.begin(), recv_sizes.end(), 0 );
   auto recv_data = uniform_grids.get_buffer_data(total_recv_count*N);
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm(); 
-  MPI_exchange<real_t> exchange_real_intra(mpi_comm);
-  MPI_exchange<real_t> exchange_real_inter(mpi_comm);
+  auto node_comm = uniform_grids.get_node_comm();
+  MPI_exchange<real_t> exchange_real_intra(mpi_comm, node_comm);
+  MPI_exchange<real_t> exchange_real_inter(mpi_comm, node_comm);
 
   // Reuse the same 1-field buffer for all communications: this avoids expensive warm-ups for multiple communications
   auto send_buffer = Kokkos::subview(send_data, std::make_pair(0, total_send_count));
@@ -3475,7 +3481,8 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
   // Pack and send coarse data to other ranks
-  MPI_exchange<real_u_t> exchange(mpi_comm);
+  auto node_comm = uniform_grids.get_node_comm();
+  MPI_exchange<real_u_t> exchange(mpi_comm, node_comm);
   exchange.irecv(recv_data, recv_sizes_offsets, 0);
   if (mpi_rank < ntasks)
   {
