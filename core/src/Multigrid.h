@@ -150,24 +150,8 @@ public:
     send_sizes_offsets.back() = send_sizes_offsets[mpi_size - 1] + send_sizes.back();
     recv_sizes_offsets.back() = recv_sizes_offsets[mpi_size - 1] + recv_sizes.back();
 
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if (skip_rank<Comm>(rank)) continue;
-      if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
-      {
-        auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
-        this->irecv(recv_buffer, rank, tag);
-      }
-    }
-    for(int rank = 0; rank < mpi_size; rank++)
-    {
-      if (skip_rank<Comm>(rank)) continue;
-      if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
-      {
-        auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
-        this->isend(send_buffer, rank, tag);
-      }
-    }
+    this->irecv<Comm>(recv_data, recv_sizes_offsets, tag);
+    this->isend<Comm>(send_data, send_sizes_offsets, tag);
   }
 
   void begin_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
@@ -176,12 +160,14 @@ public:
     this->isend(send_buffer, rank, tag);
   }
 
+  template<int Comm = -1>
   void irecv(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
+      if (skip_rank<Comm>(rank)) continue;
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
       {
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
@@ -190,12 +176,14 @@ public:
     }
   }
 
+  template<int Comm = -1>
   void isend(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
+      if (skip_rank<Comm>(rank)) continue;
       if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
       {
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
