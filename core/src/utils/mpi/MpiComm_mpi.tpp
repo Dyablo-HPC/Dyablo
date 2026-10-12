@@ -187,6 +187,28 @@ void MpiComm::MPI_Recv( T* buffer, int count, int source, int tag ) const
 }
 
 
+template<typename Kokkos_View_t>
+MpiComm::MPI_Request_t MpiComm::MPI_Send_init(const Kokkos_View_t& view, int dest, int tag) const
+{
+  using namespace MpiComm_impl;
+  MPI_Datatype type = mpi_type<typename Kokkos_View_t::value_type>();
+  MPI_Request_t r = MPI_REQUEST_NULL;
+  ::MPI_Send_init( view.data(), view.size(), type, dest, tag, mpi_comm_id, &r);
+  return r;
+}
+template<typename Kokkos_View_t>
+MpiComm::MPI_Request_t MpiComm::MPI_Recv_init(const Kokkos_View_t& view, int dest, int tag) const
+{
+  using namespace MpiComm_impl;
+  MPI_Datatype type = mpi_type<typename Kokkos_View_t::value_type>();
+  MPI_Request_t r = MPI_REQUEST_NULL;
+  ::MPI_Recv_init( view.data(), view.size(), type, dest, tag, mpi_comm_id, &r);
+  return r;
+}
+inline void MpiComm::MPI_Startall( int count, MPI_Request_t* array_of_requests ) const
+{
+  ::MPI_Startall(count, array_of_requests);
+}
 
 inline void MpiComm::MPI_Waitall( int count, MPI_Request_t* array_of_requests ) const
 {

@@ -89,6 +89,13 @@ public:
   template<typename T>
   void MPI_Recv( T* view, int count, int dest, int tag ) const;
 
+  template<typename Kokkos_View_t>
+  MpiComm::MPI_Request_t MPI_Send_init(const Kokkos_View_t& view, int dest, int tag) const;
+  template<typename Kokkos_View_t>
+  MpiComm::MPI_Request_t MPI_Recv_init(const Kokkos_View_t& view, int dest, int tag) const;
+
+  inline void MPI_Startall( int count, MPI_Request_t* requests ) const;
+
   inline void MPI_Waitall( int count, MPI_Request_t* requests ) const;
 private:
   MPI_Comm_t mpi_comm_id;
