@@ -114,6 +114,33 @@ public:
       this->send_host.push_back(send_data_host);
     #endif
   }
+
+  void irecv_persist(const Buffer_t& recv_data, int rank, int tag)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
+    #ifdef MPI_IS_CUDA_AWARE 
+      this->mpi_requests.push_back(mpi_comm.MPI_Recv_init( recv_data, rank, tag ));
+    #else
+      this->recv_device.push_back(recv_data);
+      auto recv_data_host = Kokkos::create_mirror_view(recv_data);
+      this->recv_host.push_back(recv_data_host);
+      this->mpi_requests.push_back(mpi_comm.MPI_Recv_init( recv_host.back(), rank, tag ));
+    #endif
+  }
+  void isend_persist(const Buffer_t& send_data, int rank, int tag)
+  {
+    const int mpi_size = this->mpi_comm.MPI_Comm_size();
+    DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
+    #ifdef MPI_IS_CUDA_AWARE 
+      this->mpi_requests.push_back(mpi_comm.MPI_Send_init( send_data, rank, tag ));
+    #else
+      this->send_device.push_back(send_data);
+      auto send_data_host = Kokkos::create_mirror_view(send_data);
+      this->send_host.push_back(send_data_host);
+      this->mpi_requests.push_back(mpi_comm.MPI_Send_init( send_host.back(), rank, tag ));
+    #endif
+  }
   //
   template<int Comm>
   bool skip_rank(const int rank)
@@ -122,13 +149,11 @@ public:
       return false;
     
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
     int local_rank, local_size;
     MPI_Comm_rank(this->node_comm, &local_rank);
     MPI_Comm_size(this->node_comm, &local_size);
     const int local_rank_anchor = mpi_rank - local_rank; // Assume contiguous world ranks within a node
     const bool same_node = (rank >= local_rank_anchor && rank < (local_rank_anchor + local_size));
-    if (mpi_rank == 6) printf("Rank %d size %d target_rank %d local_rank %d local_size %d\n", mpi_rank, mpi_size, rank, local_rank, local_size);
     if constexpr (Comm == 1)
       return same_node; // Skips ranks in same node
     else // Comm == 0
@@ -150,6 +175,12 @@ public:
 
     this->irecv<Comm>(recv_data, recv_sizes_offsets, tag);
     this->isend<Comm>(send_data, send_sizes_offsets, tag);
+  }
+
+  void persistent_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
+  {
+    this->irecv_persist(recv_buffer, rank, tag);
+    this->isend_persist(send_buffer, rank, tag);
   }
 
   void begin_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
@@ -190,6 +221,17 @@ public:
     }
   }
 
+  void startall()
+  {
+    #ifndef MPI_IS_CUDA_AWARE 
+    for (size_t i = 0; i < this->send_host.size(); i++)
+    {
+      Kokkos::deep_copy(this->send_host[i], this->send_device[i]);
+    }
+    #endif
+    this->mpi_comm.MPI_Startall(this->mpi_requests.size(), this->mpi_requests.data());
+  }
+
   void waitall()
   {
     this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
@@ -205,8 +247,17 @@ public:
     recv_device.clear();  
   }
 
+  void waitall_persist()
+  {
+    this->mpi_comm.MPI_Waitall(this->mpi_requests.size(), this->mpi_requests.data());
+    #ifndef MPI_IS_CUDA_AWARE 
+      for (size_t i = 0; i < this->recv_device.size(); i++)
+        Kokkos::deep_copy(this->recv_device[i], this->recv_host[i]);
+    #endif  
+  }
+
 private:
-  std::vector<Buffer_t> recv_device;
+  std::vector<Buffer_t> recv_device, send_device;
   std::vector<HostBuffer_t> send_host, recv_host;
   std::vector<MPI_Request_t> mpi_requests;
   MpiComm mpi_comm;
@@ -309,6 +360,7 @@ public:
       ncells_buffer = (ncells_buffer > ncells_offsets) ? ncells_buffer : ncells_offsets;
     }
     
+    // TODO: Maybe keep two buffers for indices, but only one for data, with size uniform_grid_max + send_from_amr?
     Kokkos::View<int*> send_indices("send_indices", ncells_tot_coarse);
     Kokkos::View<real_u_t*> send_data("send_data", ncells_tot_coarse*max_tmp_fields);
     Kokkos::View<int*> recv_indices("recv indices", ncells_tot_unigrid);
@@ -339,9 +391,27 @@ public:
     }
     this->boundary = boundary;
     // TODO: Add non-periodic
+    initialise_persistent_comms();
 
   };
   ~UniformGrid() = default;
+
+  void initialise_persistent_comms()
+  {
+    MPI_exchange<real_u_t> exchange_tmp(mpi_comm, node_comm);
+    std::vector<MPI_exchange<real_u_t>> exchange_faces(this->level_max + 1, exchange_tmp);
+    std::vector<MPI_exchange<real_u_t>> exchange_coloured_faces(this->level_max + 1, exchange_tmp);
+    std::vector<MPI_exchange<real_u_t>> exchange_edges_and_corners(this->level_max + 1, exchange_tmp);
+    this->exchange_faces = exchange_faces;
+    this->exchange_coloured_faces = exchange_coloured_faces;
+    this->exchange_edges_and_corners = exchange_edges_and_corners;
+    for (int level = 0; level <= this->level_max; level++)
+    {
+      this->persistent_faces<false>(level); // Full faces
+      this->persistent_faces<true>(level);  // Coloured faces
+      this->persistent_edges_and_corners(level);
+    }
+  }
 
   void reset_mask()
   {
@@ -452,20 +522,26 @@ public:
     this->neighbouring_ranks_per_level = neighbouring_ranks_per_level;
   }
 
-  template<int Index>
-  void exchange_all(const int level)
+  template<bool is_coloured = false>
+  void finalise_exchange_faces(const int level)
   {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    if (mpi_size == 1) return;
-    pack_all<Index>(level);
-    Kokkos::fence();
-    send_all(level);
+    if constexpr (is_coloured)
+      this->exchange_coloured_faces[level].waitall_persist();
+    else
+      this->exchange_faces[level].waitall_persist();
   }
 
-  void send_all(const int level)
+  void finalise_exchange_all(const int level)
   {
-    send_faces(level);
-    send_edges_and_corners(level);
+    this->exchange_faces[level].waitall_persist();
+    this->exchange_edges_and_corners[level].waitall_persist();
+  }
+
+
+  void start_exchange_all(const int level)
+  {
+    start_exchange_faces(level);
+    start_exchange_edges_and_corners(level);
   }
 
   template<int Index>
@@ -807,19 +883,29 @@ public:
       grid(x, y, z, Index) = recv_data[index];
     });
   }
-
-  template<int Index, int colour = -1>
-  void exchange_faces(const int level)
-  {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    if (mpi_size == 1) return;
-    pack_faces<Index, colour>(level);
-    Kokkos::fence();
-    send_faces<colour>(level);
-  }
   
-  template<int colour = -1>
-  void send_faces(const int level)
+  template<bool is_coloured = false>
+  void start_exchange_faces(const int level)
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
+
+    if constexpr (is_coloured)
+      this->exchange_coloured_faces[level].startall();
+    else
+      this->exchange_faces[level].startall();
+  }
+  void start_exchange_edges_and_corners(const int level)
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
+    if (ntasks == 1 || mpi_rank >= ntasks) return;
+    this->exchange_edges_and_corners[level].startall();
+  }
+
+  template<bool is_coloured = false>
+  void persistent_faces(const int level)
   {
     const int ntasks = this->ntasks_at_level(level);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
@@ -830,7 +916,6 @@ public:
     const auto neighbouring_ranks_per_level = this->neighbouring_ranks_per_level[level];
     constexpr Kokkos::Array<int,6> rank_neighbour = {12, 14, 10, 16, 4, 22};
     std::vector<int> send_to_rank(6);
-    constexpr int is_coloured = (colour >= 0);
     for (int face = 0; face < 6; face++)
     {
       const int rank_face = neighbouring_ranks_per_level[rank_neighbour[face]];
@@ -848,7 +933,10 @@ public:
         const int rank_send = send_to_rank[2*faces];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
-        this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+        if constexpr (is_coloured)
+          this->exchange_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+        else
+          this->exchange_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
       else
       {
@@ -857,23 +945,16 @@ public:
           const int rank_send = send_to_rank[2*faces+side];
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((2*faces+side)*N*N/(1+is_coloured), (2*faces+side+1)*N*N/(1+is_coloured)));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((2*faces+1-side)*N*N/(1+is_coloured), (2*faces+2-side)*N*N/(1+is_coloured)));
-          this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+          if constexpr (is_coloured)
+            this->exchange_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+          else
+            this->exchange_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
         }
       }
     }
   }
-
-  template<int Index>
-  void exchange_edges_and_corners(const int level)
-  {
-    const int mpi_size = this->mpi_comm.MPI_Comm_size();
-    if (mpi_size == 1) return;
-    pack_edges_and_corners<Index>(level);
-    Kokkos::fence();
-    send_edges_and_corners(level);
-  }
   
-  void send_edges_and_corners(const int level)
+  void persistent_edges_and_corners(const int level)
   {
     const int ntasks = this->ntasks_at_level(level);
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
@@ -913,7 +994,7 @@ public:
         const int rank_send = send_edges_to_rank[edge*4];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
-        this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+        this->exchange_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
       else
       {
@@ -922,7 +1003,7 @@ public:
           const int rank_send = send_edges_to_rank[edge*4+side];
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((4*edge+side)*N, (4*edge+side+1)*N));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((4*edge+ 3 - side)*N, (4*edge+4 - side)*N));
-          this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+          this->exchange_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
         }
       }
     }
@@ -931,7 +1012,7 @@ public:
       const int rank_send = send_corners_to_rank[0];
       auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N, 12*N + 8));
       auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N, 12*N + 8));
-      this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+      this->exchange_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
     }
     else
     {
@@ -940,7 +1021,7 @@ public:
         const int rank_send = send_corners_to_rank[corner];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N + corner, 12*N + corner + 1));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N + 7 - corner, 12*N + 8 - corner));
-        this->exchange.begin_exchange(send_buffer, recv_buffer, rank_send, 0);
+        this->exchange_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
       }
     }
   }
@@ -1334,14 +1415,14 @@ public:
       foreach_cell_interior(kernel_name, level, f);  
       if constexpr (faces_only)
       {
-        send_faces(level);
-        this->exchange.waitall();
+        start_exchange_faces(level);
+        finalise_exchange_faces(level);
         unpack_faces<Index>(level);
       }
       else
       {
-        send_all(level);
-        this->exchange.waitall();
+        start_exchange_all(level);
+        finalise_exchange_all(level);
         unpack_all<Index>(level);
       }
       foreach_cell_exterior(kernel_name, level, f);
@@ -1351,6 +1432,8 @@ public:
   template <bool is_red, bool zero_initialise = false, int Index, typename Function>
   void foreach_gauss_seidel_exchange(const std::string& kernel_name, const int level, const Function& f)
   {
+    constexpr bool coloured_face = true;
+    constexpr bool is_black = !is_red;
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1 || (zero_initialise && is_red)) 
       foreach_gauss_seidel<is_red>(kernel_name, level, f);
@@ -1358,9 +1441,9 @@ public:
     {
       Kokkos::fence();
       foreach_gauss_seidel_interior<is_red>(kernel_name, level, f);
-      send_faces<!is_red>(level);
-      this->exchange.waitall();
-      unpack_faces<Index, !is_red>(level);
+      start_exchange_faces<coloured_face>(level);
+      finalise_exchange_faces<coloured_face>(level);
+      unpack_faces<Index, is_black>(level);
       foreach_gauss_seidel_exterior<is_red>(kernel_name, level, f);
     }
   }
@@ -2087,6 +2170,7 @@ private:
   level_t level_max; // Max cell level
   // MPI
   MPI_exchange<real_u_t> exchange;
+  std::vector<MPI_exchange<real_u_t>> exchange_faces, exchange_coloured_faces, exchange_edges_and_corners;
   std::vector<int> offset_level_exchange;
   std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
   std::vector<Kokkos::View<uint32_t*>> tmp_indices_faces, tmp_indices_edges, tmp_indices_corners;
@@ -3471,7 +3555,6 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   std::exclusive_scan(recv_sizes.begin(), recv_sizes.end(), recv_sizes_offsets.begin(), 0);
   send_sizes_offsets.back() = send_sizes_offsets[mpi_size - 1] + send_sizes.back();
   recv_sizes_offsets.back() = recv_sizes_offsets[mpi_size - 1] + recv_sizes.back();
-  const int total_recv_count = std::accumulate( recv_sizes.begin(), recv_sizes.end(), 0 );
   const int total_send_count = std::accumulate( send_sizes.begin(), send_sizes.end(), 0 );
 
   const int level_grid_max = uniform_grids.get_level_max();
@@ -3753,24 +3836,25 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
       if (ntasks_fine > ntasks_coarse)
       {
         uniform_grids.restriction<without_mask_filter, Mask_coarse, Mask>(level);
-        uniform_grids.send_all(level+1);
+        uniform_grids.start_exchange_all(level+1);
+        uniform_grids.finalise_exchange_all(level+1);
         uniform_grids.gather<Mask_coarse, Mask>(level);
       }
       else
       {
         uniform_grids.restriction<without_mask_filter, Mask, Mask>(level);
-        uniform_grids.send_all(level+1);
+        uniform_grids.start_exchange_all(level+1);
+        uniform_grids.finalise_exchange_all(level+1);
       }
     }
     uniform_grids.pack_all<Mask>(level_grid_min);
-    uniform_grids.get_exchange().waitall();
     Kokkos::fence();
     uniform_grids.unpack_all<Mask>(level_grid_max);
-    uniform_grids.send_all(level_grid_min);
+    uniform_grids.start_exchange_all(level_grid_min);
     for (int level = level_grid_max - 1; level > level_grid_min; level--)
       uniform_grids.unpack_all<Mask>(level);
 
-    uniform_grids.get_exchange().waitall();
+    uniform_grids.finalise_exchange_all(level_grid_min);
     uniform_grids.unpack_all<Mask>(level_grid_min);
   }
 }
