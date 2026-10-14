@@ -73,7 +73,7 @@ struct GhostCommPair {
 using level_t = uint8_t;
 using Shape_t = UserData::FieldView_t::Shape_t;
 using CellIndex = typename ForeachCell::CellIndex;
-using UniformIndices_t = Kokkos::Array<size_t, 3>;
+using UniformIndices_t = Kokkos::Array<int, 3>; // TODO: merge with offset type?
 using UniformOffset_t = Kokkos::Array<int, 3>;
 using real_u_t = real_t; // Floating point type for the uniform grid.
 using UniformView_t = Kokkos::View<real_u_t****, Kokkos::LayoutLeft>;
@@ -1804,7 +1804,7 @@ public:
     const int ncells_1d = grid.extent(0);
     constexpr bool communicate_faces = true;
     foreach_cell_exchange<Sol, communicate_faces>("Operator stencil", level,
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
       grid(i, j, k, Res) = operator_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -1831,7 +1831,7 @@ public:
     const int ncells_1d = grid.extent(0);
     constexpr bool communicate_faces = true;
     foreach_cell_exchange<Sol, communicate_faces>("Residual", level,
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
       residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -1839,12 +1839,12 @@ public:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void residual_kernel(UniformView_t grid, const Kokkos::Array<size_t, 3>& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
+  void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
   {
     real_u_t mask(0);
-    const size_t i = indices[IX];
-    const size_t j = indices[IY];
-    const size_t k = indices[IZ];
+    const int i = indices[IX];
+    const int j = indices[IY];
+    const int k = indices[IZ];
     if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
     {
       mask = grid(i, j, k, Mask);
@@ -2090,7 +2090,7 @@ public:
                                 : -1;
 
     foreach_gauss_seidel_exchange<is_red, zero_initialise, Sol>("Gauss-Seidel", level,
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
     { 
       relax_kernel<kernel_mode, initialiser>(grid, {i,j,k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -2322,99 +2322,133 @@ private:
                                       two / (b * (a + b))};
   };
 
-  template<bool zero_neighbors = false>
+  template<ComponentIndex3D dir, int side, VarIndex_uniform var>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic) const
+  real_u_t get_value(const UniformView_t grid, const UniformIndices_t& indices) const
   {
-    UniformIndices_t indices_L = indices;
-    UniformIndices_t indices_R = indices;
-    indices_L[dir] = indices[dir] - 1;
-    indices_R[dir] = indices[dir] + 1;
-    switch (boundary) // TODO: Create less branches
+    static_assert(dir <= IZ, "dir should be IX, IY or IZ");
+    static_assert(abs(side) == 1, "Side should be -1 or 1");
+
+    if constexpr (dir == IX)
+      return grid(indices[IX] + side, indices[IY], indices[IZ], var);
+    if constexpr (dir == IY)
+      return grid(indices[IX], indices[IY] + side, indices[IZ], var);
+    else // dir == IZ
+      return grid(indices[IX], indices[IY], indices[IZ] + side, var);
+  }
+
+  template<ComponentIndex3D dir, int side, VarIndex_uniform var>
+  KOKKOS_INLINE_FUNCTION
+  real_u_t get_value_periodic(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d) const
+  {
+    static_assert(dir <= IZ, "dir should be IX, IY or IZ");
+    static_assert(abs(side) == 1, "Side should be -1 or 1");
+
+    int index(0);
+    if constexpr (side == -1)
+      index = (indices[dir] == 0) ? ncells_1d - 1 : indices[dir] - 1;
+    else // side == 1
+      index = (indices[dir] == ncells_1d - 1) ? 0 : indices[dir] + 1;
+
+    if constexpr (dir == IX)
+      return grid(index, indices[IY], indices[IZ], var);
+    else if constexpr (dir == IY)
+      return grid(indices[IX], index, indices[IZ], var);
+    else // dir == IZ
+      return grid(indices[IX], indices[IY], index, var);
+  }
+
+  template<ComponentIndex3D dir, bool zero_neighbors = false>
+  KOKKOS_INLINE_FUNCTION
+  void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic) const
+  {
+    if (boundary == Boundary::UNIGRID)
     {
-      case Boundary::UNIGRID:
-        if (!is_periodic && indices[dir] == 0)
-        {
-          constexpr bool nonPeriodicLeft = true;
-          const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          if constexpr (zero_neighbors) return;
-          phi_L = 0;
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
-        }
-        else if (!is_periodic && (indices[dir] == (ncells_1d-1)))
-        {
-          constexpr bool nonPeriodicRight = false;
-          const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          if constexpr (zero_neighbors) return;
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = 0;  
-        }
-        else
-        {
-          indices_L[dir] = (indices[dir] == 0) ? ncells_1d - 1 : indices_L[dir];
-          indices_R[dir] = (indices[dir] == ncells_1d - 1) ? 0 : indices_R[dir];
-          const auto coeff = uniform_stencil_coeff();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          if constexpr (zero_neighbors) return;
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
-        }
-        break;
-      case Boundary::LEFT:
-        if (!is_periodic && indices_L[dir] == 0)
-        {
-          constexpr bool nonPeriodicLeft = true;
-          const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          phi_L = 0;
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
-        }
-        else
-        {
-          const auto coeff = uniform_stencil_coeff();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
-        }
-        break;
-      case Boundary::RIGHT:
-        if (!is_periodic && indices_R[dir] == (ncells_1d-1))
-        {
-          constexpr bool nonPeriodicRight = false;
-          const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = 0;  
-        }
-        else
-        {
-          const auto coeff = uniform_stencil_coeff();
-          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
-        }
-        break;
-      case Boundary::INTERIOR:
+      if (!is_periodic && indices[dir] == 0)
+      {
+        constexpr bool nonPeriodicLeft = true;
+        const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
+        f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+        if constexpr (zero_neighbors) return;
+        phi_L = 0;
+        phi_R = get_value<dir, 1, Sol>(grid, indices);
+      }
+      else if (!is_periodic && (indices[dir] == (ncells_1d-1)))
+      {
+        constexpr bool nonPeriodicRight = false;
+        const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
+        f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+        if constexpr (zero_neighbors) return;
+        phi_L = get_value<dir, -1, Sol>(grid, indices);
+        phi_R = 0;  
+      }
+      else
+      {
         const auto coeff = uniform_stencil_coeff();
         f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-        phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-        phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
-        break;
+        if constexpr (zero_neighbors) return;
+        phi_L = get_value_periodic<dir, -1, Sol>(grid, indices, ncells_1d);
+        phi_R = get_value_periodic<dir, 1, Sol>(grid, indices, ncells_1d); 
+      }
+    }
+    else // Distributed Unigrid
+    {
+      if (is_periodic)
+      {
+        const auto coeff = uniform_stencil_coeff();
+        f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+        if constexpr (zero_neighbors) return;
+        phi_L = get_value<dir, -1, Sol>(grid, indices);
+        phi_R = get_value<dir, 1, Sol>(grid, indices);
+      }
+      else
+      {
+        if (boundary == Boundary::LEFT && indices[dir] == 1)
+        {
+          constexpr bool nonPeriodicLeft = true;
+          const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
+          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+          if constexpr (zero_neighbors) return;
+          phi_L = 0;
+          phi_R = get_value<dir, 1, Sol>(grid, indices);
+        }
+        if (boundary == Boundary::RIGHT && indices[dir] == (ncells_1d-2))
+        {
+          constexpr bool nonPeriodicRight = false;
+          const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
+          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+          if constexpr (zero_neighbors) return;
+          phi_L = get_value<dir, -1, Sol>(grid, indices);
+          phi_R = 0;  
+        }
+        else
+        {
+          const auto coeff = uniform_stencil_coeff();
+          f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+          if constexpr (zero_neighbors) return;
+          phi_L = get_value<dir, -1, Sol>(grid, indices);
+          phi_R = get_value<dir, 1, Sol>(grid, indices);
+        }
+      }
     }
   }
-  template<bool zero_neighbors = false>
+  template<ComponentIndex3D dir, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const int boundary, const bool is_periodic) const
+  void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const int boundary, const bool is_periodic) const
   {
-    UniformIndices_t indices_L = indices;
-    UniformIndices_t indices_R = indices;
-    indices_L[dir] = (indices[dir] == 0) ? ncells_1d - 1 : indices[dir] - 1;
-    indices_R[dir] = (indices[dir] == ncells_1d - 1) ? 0 : indices[dir] + 1;
-    const real_u_t neighbor_mask_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Mask);
-    const real_u_t neighbor_mask_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Mask);
-    real_u_t a(1), b(1);
+    // TODO: Improve a bit this function
+    real_u_t a(1), b(1), neighbor_mask_L(0), neighbor_mask_R(0);
+    if (boundary == Boundary::UNIGRID && is_periodic)
+    {
+      neighbor_mask_L = get_value_periodic<dir, -1, Mask>(grid, indices, ncells_1d);
+      neighbor_mask_R = get_value_periodic<dir, 1, Mask>(grid, indices, ncells_1d);
+    }
+    else
+    {
+      neighbor_mask_L = get_value<dir, -1, Mask>(grid, indices);
+      neighbor_mask_R = get_value<dir, 1, Mask>(grid, indices);
+    }
+
     if (!is_periodic && indices[dir] == 0)
     {
       constexpr bool nonPeriodicLeft = true;
@@ -2422,7 +2456,7 @@ private:
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
       if constexpr (zero_neighbors) return;
       phi_L = 0;
-      phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);  
+      phi_R = get_value<dir, 1, Sol>(grid, indices);  
     }     
     else if (!is_periodic && (indices[dir] == (ncells_1d - 1)))
     {
@@ -2430,7 +2464,7 @@ private:
       const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
       if constexpr (zero_neighbors) return;
-      phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
+      phi_L = get_value<dir, -1, Sol>(grid, indices);
       phi_R = 0;  
     } 
     else
@@ -2445,7 +2479,7 @@ private:
       {
         a = 1;
         if constexpr (!zero_neighbors)
-          phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
+          phi_L = get_value_periodic<dir, -1, Sol>(grid, indices, ncells_1d);
       }
       if (neighbor_mask_R <= 0) 
       {
@@ -2457,82 +2491,66 @@ private:
       {
         b = 1;
         if constexpr (!zero_neighbors)
-          phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol);
+          phi_R = get_value_periodic<dir, 1, Sol>(grid, indices, ncells_1d);
       }
       const auto coeff = asymmetric_stencil_coeff(a, b);
       f_L = coeff[IX]; f_C = coeff[IY]; f_R = coeff[IZ];
     }
   }
 
-  template <KernelMode kernel_mode, bool zero_neighbors = false>
+  template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const ComponentIndex3D dir, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic, const real_u_t mask) const
+  void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic, const real_u_t mask) const
   {
 
     static_assert((kernel_mode == KernelMode::UNIFORM) | (kernel_mode == KernelMode::MASKED_UNIFORM), "Stencil kernel on uniform grid should be 'UNIFORM' or 'MASKED_UNIFORM'");
 
     if constexpr (kernel_mode == KernelMode::UNIFORM)
     { 
-      stencil_kernel_uniform<zero_neighbors>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, boundary, is_periodic);
+      stencil_kernel_uniform<dir, zero_neighbors>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary, is_periodic);
     }
     else if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
     {
-      stencil_kernel_masked_uniform<zero_neighbors>(grid, indices, ncells_1d, dir, phi_L, phi_R, f_L, f_C, f_R, mask, boundary,is_periodic);
+      stencil_kernel_masked_uniform<dir, zero_neighbors>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, mask, boundary,is_periodic);
     }
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
+  real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
   {
-    real_u_t result(0), invh2(0);
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
-    for (int dir = 0; dir < 3; dir++)
-    {
-      real_u_t phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
-      stencil_kernel<kernel_mode>(grid, indices, ncells_1d, ComponentIndex3D(dir), phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
-      switch (dir)
-      {
-        case IX:
-          invh2 = invsize2[IX];
-          break;
-        case IY:
-          invh2 = invsize2[IY];
-          break;
-        case IZ:
-          invh2 = invsize2[IZ];
-          break;
-      }
-      result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invh2;
-    }
+    real_u_t result(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
+
+    stencil_kernel<kernel_mode, IX>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IX], periodic[IX], mask);
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IX];
+    stencil_kernel<kernel_mode, IY>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IY], periodic[IY], mask);
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IY];
+    stencil_kernel<kernel_mode, IZ>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IZ], periodic[IZ], mask);
+    result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IZ];
+
     return result;
   }
 
   template <KernelMode kernel_mode, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
+  real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
   {
-    real_u_t invh2(0), neighbors(0), stencil_diag_coeff(0);
-    for (int dir = 0; dir < 3; dir++)
-    {
-      real_u_t phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
-      stencil_kernel<kernel_mode, zero_neighbors>(grid, indices, ncells_1d, ComponentIndex3D(dir), phi_L, phi_R, f_L, f_C, f_R, boundary[dir], periodic[dir], mask);
-      switch (dir)
-      {
-        case IX:
-          invh2 = invsize2[IX];
-          break;
-        case IY:
-          invh2 = invsize2[IY];
-          break;
-        case IZ:
-          invh2 = invsize2[IZ];
-          break;
-      }
-      if constexpr (!zero_neighbors)
-        neighbors += (f_L*phi_L + f_R*phi_R) * invh2;
-      stencil_diag_coeff += f_C * invh2;
-    }
+    real_u_t neighbors(0), stencil_diag_coeff(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
+
+    stencil_kernel<kernel_mode, IX, zero_neighbors>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IX], periodic[IX], mask);
+    if constexpr (!zero_neighbors)
+      neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IX];
+    stencil_diag_coeff += f_C * invsize2[IX];
+    stencil_kernel<kernel_mode, IY, zero_neighbors>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IY], periodic[IY], mask);
+    if constexpr (!zero_neighbors)
+      neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IY];
+    stencil_diag_coeff += f_C * invsize2[IY];
+    stencil_kernel<kernel_mode, IZ, zero_neighbors>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IZ], periodic[IZ], mask);
+    if constexpr (!zero_neighbors)
+      neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IZ];
+    stencil_diag_coeff += f_C * invsize2[IZ];
+
     const real_u_t rhs = grid(indices[IX], indices[IY], indices[IZ], Rhs);
     if constexpr (zero_neighbors)
       return rhs / stencil_diag_coeff;
@@ -2542,7 +2560,7 @@ private:
 
   template <KernelMode kernel_mode, int initialiser = -1>
   KOKKOS_INLINE_FUNCTION
-  void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
+  void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
   {
     constexpr real_u_t w_relax(1.25);
 
