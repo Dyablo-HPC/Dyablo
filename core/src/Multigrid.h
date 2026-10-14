@@ -115,7 +115,7 @@ public:
     #endif
   }
 
-  void irecv_persist(const Buffer_t& recv_data, int rank, int tag)
+  void irecv_persist(const Buffer_t& recv_data, int rank, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
@@ -128,7 +128,7 @@ public:
       this->mpi_requests.push_back(mpi_comm.MPI_Recv_init( recv_host.back(), rank, tag ));
     #endif
   }
-  void isend_persist(const Buffer_t& send_data, int rank, int tag)
+  void isend_persist(const Buffer_t& send_data, int rank, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
@@ -163,7 +163,7 @@ public:
   void begin_exchange(
     const Buffer_t& send_data, const std::vector<int>& send_sizes, 
     const Buffer_t& recv_data, const std::vector<int>& recv_sizes, 
-    int tag)
+    int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "begin_exchange should not be called for single rank");
@@ -177,13 +177,13 @@ public:
     this->isend<Comm>(send_data, send_sizes_offsets, tag);
   }
 
-  void persistent_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
+  void persistent_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag = 0)
   {
     this->irecv_persist(recv_buffer, rank, tag);
     this->isend_persist(send_buffer, rank, tag);
   }
 
-  void begin_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag)
+  void begin_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag = 0)
   {
     this->irecv(recv_buffer, rank, tag);
     this->isend(send_buffer, rank, tag);
@@ -206,7 +206,7 @@ public:
   }
 
   template<int Comm = -1>
-  void irecv_persist(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
+  void irecv_persist(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
@@ -237,7 +237,7 @@ public:
     }
   }
   template<int Comm = -1>
-  void isend_persist(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag)
+  void isend_persist(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
@@ -445,7 +445,7 @@ public:
     this->comm_scatter = comm_scatter;
     for (int level = this->level_min; level <= this->level_max; level++)
     {
-      this->persistent_faces<false>(level); // Full faces
+      this->persistent_faces<false>(level); // Full faces // TODO: Use partitionned for faces ?
       this->persistent_faces<true>(level);  // Coloured faces
       this->persistent_edges_and_corners(level);
     }
@@ -1231,9 +1231,9 @@ public:
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(2*faces*N*N/(1+is_coloured), 2*(faces+1)*N*N/(1+is_coloured)));
         if constexpr (is_coloured)
-          this->comm_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+          this->comm_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
         else
-          this->comm_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+          this->comm_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
       }
       else
       {
@@ -1243,9 +1243,9 @@ public:
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((2*faces+side)*N*N/(1+is_coloured), (2*faces+side+1)*N*N/(1+is_coloured)));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((2*faces+1-side)*N*N/(1+is_coloured), (2*faces+2-side)*N*N/(1+is_coloured)));
           if constexpr (is_coloured)
-            this->comm_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+            this->comm_coloured_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
           else
-            this->comm_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+            this->comm_faces[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
         }
       }
     }
@@ -1291,7 +1291,7 @@ public:
         const int rank_send = send_edges_to_rank[edge*4];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(4*edge*N, 4*(edge+1)*N));
-        this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+        this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
       }
       else
       {
@@ -1300,7 +1300,7 @@ public:
           const int rank_send = send_edges_to_rank[edge*4+side];
           auto send_buffer = Kokkos::subview(send_data, std::make_pair((4*edge+side)*N, (4*edge+side+1)*N));
           auto recv_buffer = Kokkos::subview(recv_data, std::make_pair((4*edge+ 3 - side)*N, (4*edge+4 - side)*N));
-          this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+          this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
         }
       }
     }
@@ -1309,7 +1309,7 @@ public:
       const int rank_send = send_corners_to_rank[0];
       auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N, 12*N + 8));
       auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N, 12*N + 8));
-      this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+      this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
     }
     else
     {
@@ -1318,7 +1318,7 @@ public:
         const int rank_send = send_corners_to_rank[corner];
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(12*N + corner, 12*N + corner + 1));
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(12*N + 7 - corner, 12*N + 8 - corner));
-        this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send, 0);
+        this->comm_edges_and_corners[level].persistent_exchange(send_buffer, recv_buffer, rank_send);
       }
     }
   }
@@ -1841,14 +1841,14 @@ public:
   KOKKOS_INLINE_FUNCTION
   void residual_kernel(UniformView_t grid, const Kokkos::Array<size_t, 3>& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
   {
-    real_u_t mask(0.);
+    real_u_t mask(0);
     const size_t i = indices[IX];
     const size_t j = indices[IY];
     const size_t k = indices[IZ];
     if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
     {
       mask = grid(i, j, k, Mask);
-      if (mask <= 0.) return;
+      if (mask <= 0) return;
     }
     const real_u_t operator_value = operator_kernel<kernel_mode>(grid, indices, ncells_1d, invsize2, boundary, periodic, mask);
     grid(i, j, k, Res) = grid(i, j, k, Rhs) - operator_value;
@@ -1856,7 +1856,7 @@ public:
 
   real_u_t truncation_norm(const level_t level)
   {
-    real_u_t truncation_sqr(0.);
+    real_u_t truncation_sqr(0);
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const auto grid = this->uniform_grids[level];
@@ -1879,7 +1879,7 @@ public:
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
-    real_u_t tmp_sqr(0.);
+    real_u_t tmp_sqr(0);
     const auto grid = this->uniform_grids[level];
     reduce_cell("Compute Residual norm", level,
       KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k, real_u_t & update_tmp_sqr)
@@ -2202,7 +2202,7 @@ public:
     auto node_comm = this->get_node_comm();
     MPI_exchange<int> exchange_int(mpi_comm, node_comm);
     Kokkos::fence();
-    exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes, 0);
+    exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes);
     exchange_int.waitall();
     
     // Persistent coarse <-> unigrid comms
@@ -2218,13 +2218,13 @@ public:
 
     auto unigrid_data = this->get_buffer_data(total_recv_count);
     auto coarse_data = this->get_data_send_from_amr();
-    this->comm_unigrid_to_coarse.irecv_persist(coarse_data, send_sizes_offsets, 0);
-    this->comm_coarse_to_unigrid.isend_persist(coarse_data, send_sizes_offsets, 0);
+    this->comm_unigrid_to_coarse.irecv_persist(coarse_data, send_sizes_offsets);
+    this->comm_coarse_to_unigrid.isend_persist(coarse_data, send_sizes_offsets);
     const int mpi_rank = mpi_comm.MPI_Comm_rank();
     if (mpi_rank < ntasks)
     {
-      this->comm_unigrid_to_coarse.isend_persist(unigrid_data, recv_sizes_offsets, 0);
-      this->comm_coarse_to_unigrid.irecv_persist(unigrid_data, recv_sizes_offsets, 0);
+      this->comm_unigrid_to_coarse.isend_persist(unigrid_data, recv_sizes_offsets);
+      this->comm_coarse_to_unigrid.irecv_persist(unigrid_data, recv_sizes_offsets);
     }
   }
 
@@ -2294,12 +2294,10 @@ private:
   std::vector<MPI_exchange<real_u_t>> comm_gather, comm_scatter;
   std::vector<int> offset_level_exchange;
   std::vector<std::array<int,27>> neighbouring_ranks_per_level; // Neighbour ranks
-  std::vector<Kokkos::View<uint32_t*>> tmp_indices_faces, tmp_indices_edges, tmp_indices_corners;
   std::vector<int> recv_sizes, send_sizes; // Size offsets for ranks of cells in Ugrid at level_max
   Kokkos::View<int*> recv_indices, send_indices;
   Kokkos::View<int*> send_octs; // Used for coarse to distributed Unigrid to keep track of which octs are sent
   Kokkos::View<real_u_t*> buffer_data, send_data;
-  int amr_to_unigrid_count;
   // TODO: Find a way to connect the stencils to the theory implementation 
   // without having to rewrite them for each implementation. 
   // Maybe by having a stencil provider in the theory implementation that can be called in the kernels?
@@ -2341,7 +2339,7 @@ private:
           const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
           f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
           if constexpr (zero_neighbors) return;
-          phi_L = 0.;
+          phi_L = 0;
           phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
         }
         else if (!is_periodic && (indices[dir] == (ncells_1d-1)))
@@ -2351,7 +2349,7 @@ private:
           f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
           if constexpr (zero_neighbors) return;
           phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = 0.;  
+          phi_R = 0;  
         }
         else
         {
@@ -2370,7 +2368,7 @@ private:
           constexpr bool nonPeriodicLeft = true;
           const auto coeff = nonuniform_stencil_coeff<nonPeriodicLeft>();
           f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-          phi_L = 0.;
+          phi_L = 0;
           phi_R = grid(indices_R[IX], indices_R[IY], indices_R[IZ], Sol); 
         }
         else
@@ -2388,7 +2386,7 @@ private:
           const auto coeff = nonuniform_stencil_coeff<nonPeriodicRight>();
           f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
           phi_L = grid(indices_L[IX], indices_L[IY], indices_L[IZ], Sol);
-          phi_R = 0.;  
+          phi_R = 0;  
         }
         else
         {
@@ -2616,9 +2614,9 @@ public:
   template <KernelMode kernel_mode, bool zero_initialise = false> void gauss_seidel(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode, bool zero_initialise, bool is_red> void gauss_seidel_color(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode, int initialiser = -1, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2); 
-  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0.);
-  template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0.); 
-  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const ComponentIndex3D dir, const real_t mask = 0.); 
+  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0);
+  template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0); 
+  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const ComponentIndex3D dir, const real_t mask = 0); 
   template <typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
   template <typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ComponentIndex3D dir); 
   template <bool zero_neighbors = false, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
@@ -2769,23 +2767,6 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   {
     for (size_t i(0); i < N; i++)
       U.at(iCell, iFields[i]) = values[i];
-  });
-}
-
-template <Target target, int Index, typename Array>
-void zero_initialise(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels)
-{
-  constexpr bool leaves_local = has_leaves_local<target>();
-  constexpr bool leaves_ghost = has_leaves_ghost<target>();
-  constexpr bool intermediates_local = has_intermediates_local<target>();
-  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
-  constexpr real_t zero = 0;
-
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
-  foreach_cell.foreach_cell("Zero initialise", iter_space_level,
-    KOKKOS_LAMBDA(const CellIndex & iCell)
-  {
-    U.at(iCell, Index) = zero;
   });
 }
 
@@ -3751,7 +3732,7 @@ real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_level
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  real_t tmp_sqr(0.);
+  real_t tmp_sqr(0);
 
   constexpr bool with_leaves_local = true;
   constexpr bool with_intermediates_local = true;
@@ -3790,7 +3771,7 @@ real_t Multigrid<Theory_impl>::truncation_norm(const level_t level, IterationSpa
   const auto U = pdata->Ufulltree;
   const ForeachCell& foreach_cell = pdata->foreach_cell;
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
-  real_t truncation_sqr(0.);
+  real_t truncation_sqr(0);
   constexpr bool with_intermediates_local = true;
   constexpr bool without_leaves_local = false;
   constexpr bool without_leaves_ghost = false;
