@@ -254,6 +254,8 @@ public:
 
   void startall()
   {
+    if(this->mpi_requests.size() == 0) return;
+    
     #ifndef MPI_IS_CUDA_AWARE 
     for (size_t i = 0; i < this->send_host.size(); i++)
     {
@@ -3664,7 +3666,6 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   auto recv_data = uniform_grids.get_data_send_from_amr();
   auto grid_coarse = uniform_grids.at_level(level_grid_max);
   const int N = grid_coarse.extent(0) - 2;
-  
   // Pack and send coarse data to other ranks
   if (mpi_rank < ntasks)
   {
