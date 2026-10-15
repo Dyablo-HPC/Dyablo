@@ -718,7 +718,7 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, IterationSpace_
     initialise_lhs_from_rhs<Target::LOCALS>(level_coarse, iterationspace_levels);
   else
   {
-    multigrid_utils::copy_fields<Target::LEAVES_LOCAL>(foreach_cell, pdata->U, level_coarse, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Isolution));
+    multigrid_utils::copy_fields<Target::LEAVES_LOCAL, Ifield, Isolution>(foreach_cell, pdata->U, level_coarse, iterationspace_levels);
     initialise_lhs_from_rhs<Target::INTERMEDIATES_LOCAL>(level_coarse, iterationspace_levels); // TODO: if we keep intermediate levels, maybe just copy?
   }
 
@@ -785,7 +785,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   initialise_rhs(U_, iterationspace_levels, ghost_comms, subset_levels, scalar_data);
   for (level_t level = level_coarse; level <= level_max; level++)
-    multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
+    multigrid_utils::copy_fields<Target::ALL, Iphi, Ifield>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels);
   
   initialise_solution(U_, iterationspace_levels, ghost_comms, subset_levels, scalar_data);
   pdata->timers.get("Prepare Multigrid").stop();
@@ -796,7 +796,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->timers.get("Multigrid").stop();
   // Update force field in U from potential
   for (level_t level = level_coarse; level <= level_max; level++)
-    multigrid_utils::copy_fields<Target::ALL>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
+    multigrid_utils::copy_fields<Target::ALL, Ifield, Iphi>(foreach_cell, Ufulltree, level, iterationspace_levels);
 
   if (mpi_rank == 0) printf("Now compute Force\n");
 

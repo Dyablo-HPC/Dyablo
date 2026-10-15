@@ -1753,20 +1753,6 @@ public:
     });
   }
 
-  template <typename Integer_t, size_t N>
-  void fill_fields(const level_t level, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<real_u_t, N>& values)
-  {
-    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
-    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
-    auto grid = this->uniform_grids[level];
-    foreach_cell("Fill field", level,
-      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
-    { 
-      for (size_t n(0); n < N; n++)
-        grid(i, j, k, iFields[n]) = values[n];
-    });
-  }
-
   template <KernelMode kernel_mode, bool zero_initialise = false>
   void smoothing(const level_t level, const uint32_t Niter)
   {
@@ -2736,8 +2722,8 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
 * @param iFields_src Field indices to copy from.
 * @param iFields_dst Field indices to copy to.
 */
-template <Target target, typename Array, typename T, size_t N>
-void copy_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<T, N>& iFields_src, const Kokkos::Array<T, N>& iFields_dst)
+template <Target target, int iFields_src, int iFields_dst, typename Array_t>
+void copy_fields(const ForeachCell& foreach_cell, Array_t& U, const level_t level, IterationSpace_levels& iterationspace_levels)
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -2748,8 +2734,10 @@ void copy_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   foreach_cell.foreach_cell("Copy leaves", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    for (size_t i(0); i < N; i++)
-      U.at(iCell, iFields_dst[i]) = U.at(iCell, iFields_src[i]); // TODO: Use tuples
+    auto values = U.at(iCell, iFields_dst, iFields_src);
+    real_t& dst = dyablo_tuple_get<0>(values);
+    const real_t src = dyablo_tuple_get<1>(values);
+    dst = src;
   });
 };
 
@@ -2772,8 +2760,8 @@ void copy_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
 * @param iFields Array of field indices specifying which fields to fill.
 * @param values Array of values corresponding to each field index.
 */
-template <Target target, typename Array, typename Integer_t, size_t N>
-void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<Integer_t, N>& iFields, const Kokkos::Array<real_t, N>& values)
+template <Target target, int iField, real_t value, typename Array>
+void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels)
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -2784,8 +2772,7 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   foreach_cell.foreach_cell("Fill fields", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    for (size_t i(0); i < N; i++)
-      U.at(iCell, iFields[i]) = values[i]; // TODO: Use tuples
+    U.at(iCell, iField) = value;
   });
 }
 
@@ -3241,7 +3228,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
-  multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
+  multigrid_utils::copy_fields<Target::ALL, Isolution, Ifield>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels);
   if (has_MPI)
     uniform_grid.update_amr_to_unigrid_indices<Target::INTERMEDIATES_LOCAL>(foreach_cell, iterationspace_levels, pdata->U.getShape()); // TODO: Adapt to mask filtering
 
@@ -3272,7 +3259,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
     } while (residual_value > threshold);
 
-    multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
+    multigrid_utils::copy_fields<Target::ALL, Isolution, Ifield>(foreach_cell, pdata->Ufulltree, ilevel, iterationspace_levels);
   }
 }
 
@@ -3919,9 +3906,10 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     U.at(iCell, Imask)= -1;
   });
   // Initialise mask on fine level to 1
-  multigrid_utils::fill_fields<Target::ALL>(foreach_cell, U, level_max, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
+  constexpr real_t one = 1;
+  multigrid_utils::fill_fields<Target::ALL, Imask, one>(foreach_cell, U, level_max, iterationspace_levels);
   // Initialise mask on first correction level (mask_leaf = -1, mask_intermediate = 1)
-  multigrid_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, U, level_max-1, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
+  multigrid_utils::fill_fields<Target::INTERMEDIATES, Imask, one>(foreach_cell, U, level_max-1, iterationspace_levels);
 
   // Compute mask on AMR levels
   for (level_t level = level_max - 2; level >= level_min_amrgrid; level--)
@@ -4013,7 +4001,6 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
         bigger_z = is_bigger;
     }
 
-    // TODO: Check if not better to only get used fields
     auto values = U.at(iCell, Ifields_children, Iphix, Iphiy, Iphiz);
     real_t& result = dyablo_tuple_get<0>(values);
     real_t& phix = dyablo_tuple_get<1>(values);
