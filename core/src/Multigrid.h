@@ -25,6 +25,66 @@ static constexpr Kokkos::Array<T, sizeof...(Ts)> kokkos_array(const Ts... vals)
 {
   return Kokkos::Array<T, sizeof...(Ts)>{static_cast<T>(vals)...};
 }
+
+template <typename Array_t, size_t N, std::size_t... I>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_at_fields_impl(Array_t& U, const CellIndex& iCell, const Kokkos::Array<int,N>& fields, std::index_sequence<I...>)
+{
+  return U.at(iCell, fields[I]...);
+}
+
+template <typename Array_t, size_t N>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_at_fields(Array_t& U, const CellIndex& iCell, const Kokkos::Array<int,N>& fields)
+{
+  static_assert(N > 0, "At least one field is required");
+  return dyablo_at_fields_impl(U, iCell, fields, std::make_index_sequence<N>{});
+}
+
+template <typename Array_t, size_t N, std::size_t... I>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) copy_fields_impl(Array_t& U, const CellIndex& iCell, const Kokkos::Array<int,N>& fields_src, const Kokkos::Array<int,N>& fields_dst, std::index_sequence<I...>)
+{
+  auto fields = U.at(iCell, fields_src[I]..., fields_dst[I]...);
+  ((dyablo_tuple_get<I + sizeof...(I)>(fields) = dyablo_tuple_get<I>(fields)), ...);
+}
+
+template <typename Array_t, size_t N>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_copy_fields(Array_t& U, const CellIndex& iCell, const Kokkos::Array<int,N>& fields_src, const Kokkos::Array<int,N>& fields_dst)
+{
+  static_assert(N > 0, "At least one field is required");
+  return copy_fields_impl(U, iCell, fields_src, fields_dst, std::make_index_sequence<N>{});
+}
+
+template <typename Array, std::size_t... I>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_tupleify_impl(Array& array, std::index_sequence<I...>)
+{
+  return dyablo_tuple_tie(array[I]...);
+}
+
+template <typename T, size_t N>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_tupleify(Kokkos::Array<T,N>& array)
+{
+  static_assert(N > 0, "At least one field is required");
+  if constexpr (N == 1)
+    return array[0];
+  else
+    return dyablo_tupleify_impl(array, std::make_index_sequence<N>{});
+}
+
+template <typename T, size_t N>
+KOKKOS_INLINE_FUNCTION
+decltype(auto) dyablo_tupleify(const Kokkos::Array<T,N>& array)
+{
+  if constexpr (N == 1)
+    return array[0];
+  else
+    return dyablo_tupleify_impl(array, std::make_index_sequence<N>{});
+}
+
 enum class KernelMode {
   UNIFORM,
   AMR,
@@ -2662,24 +2722,30 @@ KOKKOS_INLINE_FUNCTION
 void restriction_from_parents_kernel(Array& U, const CellIndex& iCell, const LightOctree& lmesh, const int ndim,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
+  static_assert(N > 0, "At least one field is required");
+
   constexpr real_t inveight = 0.125;
   if (masked_cell<mask_filter>(U, iCell))
     return;
 
-  Kokkos::Array<real_t, N> tmp;
+  Kokkos::Array<real_t, N> result, tmp;
   for (size_t i = 0; i < N; i++)
-    tmp[i] = 0;
+    result[i] = 0;
+
   ForeachCell::CellIndex iCell_c0 = iCell.getChildren(lmesh);
   foreach_sibling_scattered( ndim, iCell_c0, lmesh,
     [&]( const ForeachCell::CellIndex& iCell_c )
   {
     if (masked_cell<mask_filter>(U, iCell_c)) return;
-    for (size_t i(0); i < N; i++)
-      tmp[i] += U.at(iCell_c, iFields_children[i]); // TODO: Use tuples
-  });
 
-  for (size_t i(0); i < N; i++)
-    U.at( iCell, iFields_parents[i] ) = tmp[i] * inveight;
+    dyablo_tupleify(tmp) = dyablo_at_fields(U, iCell_c, iFields_children);
+    for (size_t i = 0; i < N; i++)
+      result[i] += tmp[i];
+  });
+  for (size_t i = 0; i < N; i++)
+    result[i] *= inveight;
+
+  dyablo_at_fields(U, iCell, iFields_parents) = dyablo_tupleify(result);
 }
 
 template< Target target, bool mask_filter, typename Array, size_t N >
@@ -2688,6 +2754,7 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
   IterationSpace_levels& iterationspace_levels, 
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
+  static_assert(N > 0, "At least one field is required");
   static_assert( (Target::INTERMEDIATES_LOCAL == target) | (Target::INTERMEDIATES_GHOST == target) | (Target::INTERMEDIATES == target) , "Restriction target should be an intermediate" );
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   constexpr bool leaves_local = has_leaves_local<target>();
@@ -2722,9 +2789,10 @@ void restriction_from_parents(ForeachCell& foreach_cell, Array& U,
 * @param iFields_src Field indices to copy from.
 * @param iFields_dst Field indices to copy to.
 */
-template <Target target, int iFields_src, int iFields_dst, typename Array_t>
-void copy_fields(const ForeachCell& foreach_cell, Array_t& U, const level_t level, IterationSpace_levels& iterationspace_levels)
+template <Target target, typename Array_t, size_t N>
+void copy_fields(const ForeachCell& foreach_cell, Array_t& U, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int,N>& iFields_src, const Kokkos::Array<int,N>& iFields_dst)
 {
+  static_assert(N > 0, "At least one field is required");
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
@@ -2734,10 +2802,7 @@ void copy_fields(const ForeachCell& foreach_cell, Array_t& U, const level_t leve
   foreach_cell.foreach_cell("Copy leaves", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    auto values = U.at(iCell, iFields_dst, iFields_src);
-    real_t& dst = dyablo_tuple_get<0>(values);
-    const real_t src = dyablo_tuple_get<1>(values);
-    dst = src;
+    dyablo_copy_fields(U, iCell, iFields_src, iFields_dst);
   });
 };
 
@@ -2760,9 +2825,10 @@ void copy_fields(const ForeachCell& foreach_cell, Array_t& U, const level_t leve
 * @param iFields Array of field indices specifying which fields to fill.
 * @param values Array of values corresponding to each field index.
 */
-template <Target target, int iField, real_t value, typename Array>
-void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels)
+template <Target target, typename Array, typename T, size_t N>
+void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level, IterationSpace_levels& iterationspace_levels, Kokkos::Array<int, N> vars, const Kokkos::Array<T, N>& values)
 {
+  static_assert(N > 0, "At least one field is required");
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
@@ -2772,7 +2838,7 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   foreach_cell.foreach_cell("Fill fields", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell)
   {
-    U.at(iCell, iField) = value;
+    dyablo_at_fields(U, iCell, vars) = dyablo_tupleify(values);
   });
 }
 
@@ -2822,8 +2888,7 @@ real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, cons
     using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
 
-    real_t cell_value = U.at( iCell_n, Ifield_neighbour );
-    result += f * cell_value;
+    result += f * U.at( iCell_n, Ifield_neighbour );
   }
   return result;
 }
@@ -2958,13 +3023,17 @@ void injection_correction_from_children_kernel(Array_t& U, const CellIndex& iCel
   auto values_parent = U.at(iCell_p, Ifield_parent, Imask);
   const real_t value_parent = dyablo_tuple_get<0>(values_parent);
   const real_t mask_p = dyablo_tuple_get<1>(values_parent);
-  value_child = value_parent;
 
   if constexpr(mask_filter)
   {
     if (mask_p <= 0)
       value_child = 0;
+    else
+      value_child = value_parent;
   }
+  else
+    value_child = value_parent;
+
 }
 
 template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
@@ -3210,7 +3279,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
-  multigrid_utils::copy_fields<Target::ALL, Isolution, Ifield>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels);
+  multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   if (has_MPI)
     uniform_grid.update_amr_to_unigrid_indices<Target::INTERMEDIATES_LOCAL>(foreach_cell, iterationspace_levels, pdata->U.getShape()); // TODO: Adapt to mask filtering
 
@@ -3241,7 +3310,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
     } while (residual_value > threshold);
 
-    multigrid_utils::copy_fields<Target::ALL, Isolution, Ifield>(foreach_cell, pdata->Ufulltree, ilevel, iterationspace_levels);
+    multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   }
 }
 
@@ -3349,6 +3418,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
   IterationSpace_levels& iterationspace_levels,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
+  static_assert(N > 0, "At least one field is required");
   const int ntasks = uniform_grids.ntasks_at_level(uniform_grids.get_level_max());
   if (ntasks == 1)
     restrict_to_single_rank_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels, iFields_parents, iFields_children);
@@ -3363,6 +3433,7 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
   IterationSpace_levels& iterationspace_levels,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
+  static_assert(N > 0, "At least one field is required");
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
@@ -3415,9 +3486,9 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
     uint32_t idx_c = 2*(i + 2*b*(j + 2*k*b));
     CellIndex iCell = iter_space_level.getCellIndex(iOct, idx_c, 2*i, 2*j, 2*k);
 
-    Kokkos::Array<real_u_t,N> tmp;
+    Kokkos::Array<real_u_t,N> result, tmp;
     for (size_t n(0); n < N; n++)
-      tmp[n] = 0;
+      result[n] = 0;
 
     for (int16_t dz = 0; dz < 2; dz++)
     for (int16_t dy = 0; dy < 2; dy++)
@@ -3427,11 +3498,12 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
       CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
       if (masked_cell<mask_filter>(U, iCell_n)) continue;
       
+      dyablo_tupleify(tmp) = dyablo_at_fields(U, iCell_n, iFields_children);
       for (size_t n(0); n < N; n++)
-        tmp[n] += U.at(iCell_n, iFields_children[n]);// TODO: Use tuples
+        result[n] += tmp[n];
     }
     for (size_t n(0); n < N; n++)
-      buffer_data(offset_data + N*index + n) = tmp[n]*inv_eight;
+      buffer_data(offset_data + N*index + n) = result[n]*inv_eight;
 
     auto lc = lmesh.get_logical_coords(iCell.iOct());
     buffer_indices(offset_index + index) = b*lc[IX] + i + ncells_1d*(b*lc[IY] + j) + ncells_1d*ncells_1d*(b*lc[IZ] + k);
@@ -3474,6 +3546,7 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
   IterationSpace_levels& iterationspace_levels,
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
+  static_assert(N > 0, "At least one field is required");
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const level_t level_coarse = foreach_cell.get_amr_mesh().get_level_min();
@@ -3508,9 +3581,9 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
     uint32_t idx_c = 2*(i + 2*b*(j + 2*k*b));
     CellIndex iCell = iter_space_level.getCellIndex(iOct, idx_c, 2*i, 2*j, 2*k);
 
-    Kokkos::Array<real_u_t,N> tmp;
+    Kokkos::Array<real_u_t,N> result, tmp;
     for (size_t n(0); n < N; n++)
-      tmp[n] = 0;
+      result[n] = 0;
 
     for (int16_t dz = 0; dz < 2; dz++)
     for (int16_t dy = 0; dy < 2; dy++)
@@ -3520,11 +3593,12 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
       CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
       if (masked_cell<mask_filter>(U, iCell_n)) continue;
 
+      dyablo_tupleify(tmp) = dyablo_at_fields(U, iCell_n, iFields_children);
       for (size_t n(0); n < N; n++)
-        tmp[n] += U.at(iCell_n, iFields_children[N - 1 - n]); // Reverse order, useful for our communication design purposes // TODO: Use tuples
+        result[n] += tmp[N - 1 - n]; // Reverse order, useful for our communication design purposes
     }
     for (size_t n(0); n < N; n++)
-      send_data(index + total_send_count*n) = tmp[n]*inv_eight;
+      send_data(index + total_send_count*n) = result[n]*inv_eight;
   });
 
   auto recv_sizes = uniform_grids.get_recv_sizes();
@@ -3888,10 +3962,9 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
     U.at(iCell, Imask)= -1;
   });
   // Initialise mask on fine level to 1
-  constexpr real_t one = 1;
-  multigrid_utils::fill_fields<Target::ALL, Imask, one>(foreach_cell, U, level_max, iterationspace_levels);
+  multigrid_utils::fill_fields<Target::ALL>(foreach_cell, U, level_max, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
   // Initialise mask on first correction level (mask_leaf = -1, mask_intermediate = 1)
-  multigrid_utils::fill_fields<Target::INTERMEDIATES, Imask, one>(foreach_cell, U, level_max-1, iterationspace_levels);
+  multigrid_utils::fill_fields<Target::INTERMEDIATES>(foreach_cell, U, level_max-1, iterationspace_levels, kokkos_array<int>(Imask), kokkos_array<real_t>(1));
 
   // Compute mask on AMR levels
   for (level_t level = level_max - 2; level >= level_min_amrgrid; level--)
