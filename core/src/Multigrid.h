@@ -361,6 +361,16 @@ private:
 enum VarIndex_uniform{Sol,Res,Rhs,Mask,Mask_coarse,COUNT_uniform};
 enum class CoarseGridMPI {Replicated, NodeAgglomerated, SpatiallyAgglomerated };
 
+template<bool mask_filter, typename T>
+KOKKOS_INLINE_FUNCTION
+bool masked_cell(const T mask)
+{
+  if constexpr (mask_filter)
+    return mask <= 0;
+  else
+    return false;
+}
+
 template<bool mask_filter, typename Array_t>
 KOKKOS_INLINE_FUNCTION
 bool masked_cell(const Array_t& U, const CellIndex& iCell)
@@ -2725,7 +2735,7 @@ void restriction_from_parents_kernel(Array& U, const CellIndex& iCell, const Lig
   static_assert(N > 0, "At least one field is required");
 
   constexpr real_t inveight = 0.125;
-  if (masked_cell<mask_filter>(U, iCell))
+  if (masked_cell<mask_filter>(U, iCell)) // Should call at just once, for mask and fields
     return;
 
   Kokkos::Array<real_t, N> result, tmp;
@@ -2949,10 +2959,12 @@ real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& 
 
     using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
-    if (masked_cell<mask_filter>(U, iCell_n))
-      continue;
+    auto values = U.at( iCell_n, Ifield_parent, Imask );
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (masked_cell<mask_filter>(mask)) continue;
 
-    result += f * U.at( iCell_n, Ifield_parent );
+    const real_t value = dyablo_tuple_get<0>(values);
+    result += f * value;
   }
   return result;
 }
@@ -3015,11 +3027,13 @@ template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_
 KOKKOS_INLINE_FUNCTION
 void injection_correction_from_children_kernel(Array_t& U, const CellIndex& iCell, const LightOctree& lmesh)
 {
-  if (masked_cell<mask_filter>(U, iCell))
+  auto values_child = U.at(iCell, Ifield_child, Imask);
+  const real_t mask = dyablo_tuple_get<1>(values_child);
+  if (masked_cell<mask_filter>(mask))
     return;
 
   const CellIndex iCell_p = iCell.getParent(lmesh);
-  real_t& value_child = U.at(iCell, Ifield_child);
+  real_t& value_child = dyablo_tuple_get<0>(values_child);
   auto values_parent = U.at(iCell_p, Ifield_parent, Imask);
   const real_t value_parent = dyablo_tuple_get<0>(values_parent);
   const real_t mask_p = dyablo_tuple_get<1>(values_parent);
@@ -3086,11 +3100,13 @@ template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_
 KOKKOS_INLINE_FUNCTION
 void prolongation_correction_kernel(Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell)
 {
-  if (masked_cell<mask_filter>(U, iCell))
-    return;
+  auto values = U.at( iCell, Ifield_child, Imask );
+  const real_t mask = dyablo_tuple_get<1>(values);
+  if (masked_cell<mask_filter>(mask)) return;
 
+  real_t& value = dyablo_tuple_get<0>(values);
   const real_t result = cic_interpolation_correction_kernel<mask_filter, Ifield_parent>(U, lmesh, level, iCell);
-  U.at(iCell, Ifield_child) += result;
+  value += result;
 }
 
 
@@ -3496,7 +3512,7 @@ void Multigrid<Theory_impl>::restrict_to_single_rank_uniform_grid(
     {
       using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
       CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
-      if (masked_cell<mask_filter>(U, iCell_n)) continue;
+      if (masked_cell<mask_filter>(U, iCell_n)) continue; // TODO: call .at just once for fields and mask
       
       dyablo_tupleify(tmp) = dyablo_at_fields(U, iCell_n, iFields_children);
       for (size_t n(0); n < N; n++)
@@ -3684,15 +3700,18 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   foreach_cell.foreach_cell( "Prolong to coarse cells", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
-    if (masked_cell<mask_filter>(U, iCell))
+    auto values = U.at(iCell, Iresidual, Imask);
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (masked_cell<mask_filter>(mask))
       return;
+    real_t& value = dyablo_tuple_get<0>(values);
     const auto lc = lmesh.get_logical_coords(iCell.iOct());
     const int b = iCell.bx();
     const int i = b*lc[IX] + iCell.i();
     const int j = b*lc[IY] + iCell.j(); 
     const int k = b*lc[IZ] + iCell.k();
     const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, i, j, k);
-    U.at(iCell, Iresidual) = result;
+    value = result;
   });
 
 }
@@ -3761,8 +3780,12 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
     const uint32_t i = index - k*b*b - j*b;
     const auto iOct = iter_space_level.getOct(send_octs(iOct_raw));  
     const CellIndex iCell = {iOct, i, j, k, b, b, b};
-    if (masked_cell<mask_filter>(Ufulltree, iCell)) // TODO: no need when filtering is enabled
+    
+    auto values = Ufulltree.at(iCell, Iresidual, Imask);
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (masked_cell<mask_filter>(mask)) // TODO: no need when filtering is enabled
       return;
+    real_t& value = dyablo_tuple_get<0>(values);
 
     const uint32_t ic = i / 2;
     const uint32_t jc = j / 2;
@@ -3771,7 +3794,7 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
     const int idx_coarse_local = ic + b_coarse * (jc + b_coarse * kc);
     const int index_coarse = iOct_raw * nbCoarseCellsPerBlock + idx_coarse_local;
 
-    Ufulltree.at(iCell, Iresidual) = recv_data(index_coarse); 
+    value = recv_data(index_coarse); 
   });
 }
 
@@ -3804,8 +3827,11 @@ real_t Multigrid<Theory_impl>::L2_norm(const level_t level, IterationSpace_level
   foreach_cell.reduce_cell("Compute residual norm", iter_space_level,
     KOKKOS_LAMBDA(const CellIndex & iCell, real_t & update_tmp_sqr)
   {
-    if (masked_cell<mask_filter>(U, iCell)) return;
-    const real_t tmp = U.at(iCell, var_index);
+    auto values = U.at(iCell, var_index, Imask);
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (masked_cell<mask_filter>(mask)) return;
+    const real_t value = dyablo_tuple_get<0>(values);
+    const real_t tmp = value;
     update_tmp_sqr += tmp * tmp;
   }, Kokkos::Sum<real_t>(tmp_sqr));
 
@@ -4488,15 +4514,12 @@ template< KernelMode kernel_mode, int initialiser, typename Array1_t, typename A
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2) 
 {
+  constexpr bool mask_filter = (KernelMode::MASKED_UNIFORM == kernel_mode);
   constexpr real_t w_relax(1.25);
-  real_t mask(0);
-  if constexpr (KernelMode::MASKED_UNIFORM == kernel_mode)
-  {
-    mask = Ufulltree.at(iCell, Imask);
-    if (mask <= 0) return;
-  }
+  auto values = Ufulltree.at(iCell, Isolution, Irhs, Imask);
+  const real_t mask = dyablo_tuple_get<2>(values);
+  if (masked_cell<mask_filter>(mask)) return;
 
-  auto values = Ufulltree.at(iCell, Isolution, Irhs);
   real_t& solution = dyablo_tuple_get<0>(values);
   const real_t rhs = dyablo_tuple_get<1>(values);
   real_t solution_update(0), solution_diff(0);
