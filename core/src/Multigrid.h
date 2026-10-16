@@ -2627,7 +2627,7 @@ public:
 
 
   void compute_mask(UniformGrid& uniform_grids, const int level_min, const int level_max, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  void prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels, const VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children);
+  template<VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children> void prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels);
 
 private:
   Theory_impl& m_theory;
@@ -2796,9 +2796,9 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   * @param Ifield Field index being interpolated.
   * @return Interpolated value for the fine cell.
   */
-template< typename Array_t, size_t N >
+template< int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
-Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell) 
 {
   const int shift_x = 2 * (iCell.i() % 2) - 1;
   const int shift_y = 2 * (iCell.j() % 2) - 1;
@@ -2806,10 +2806,7 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
 
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
 
-  Kokkos::Array<real_t, N> result;
-  for (size_t i = 0; i < N; i++)
-    result[i] = 0;
-
+  real_t result(0);
   constexpr real_t three_quarters = 0.75;
   constexpr real_t half = 0.5;
   for( int dk=0; dk<2; dk++ )
@@ -2821,15 +2818,12 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
     const int offset_y = dj * shift_y;
     const int offset_z = dk * shift_z;
     auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
-    const auto Ifield_neighbour = (iCell_n_status == CellIndex::Status::BIGGER) ? Ifields_children : Ifields_parents;
+    const int Ifield_neighbour = (iCell_n_status == CellIndex::Status::BIGGER) ? Ifield_child : Ifield_parent;
     using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
     const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
 
-    for (size_t i = 0; i < N; i++)
-    {
-      real_t cell_value = U.at( iCell_n, Ifield_neighbour[i] ); // TODO: Use tuples
-      result[i] += f * cell_value;
-    }
+    real_t cell_value = U.at( iCell_n, Ifield_neighbour );
+    result += f * cell_value;
   }
   return result;
 }
@@ -2854,9 +2848,9 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
   * @param Ifield Field index being interpolated.
   * @return Interpolated value for the fine cell.
   */
-template< bool mask_filter, typename Array_t, size_t N >
+template< bool mask_filter, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
-Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents) 
+real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell) 
 {
   const int shift_x = 2 * (iCell.i() % 2) - 1;
   const int shift_y = 2 * (iCell.j() % 2) - 1;
@@ -2865,9 +2859,7 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
   constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
-  Kokkos::Array<real_t, N> result;
-  for (size_t i = 0; i < N; i++)
-    result[i] = 0;
+  real_t result(0);
 
   constexpr real_t three_quarters = 0.75;
   constexpr real_t half = 0.5;
@@ -2895,11 +2887,7 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
     if (masked_cell<mask_filter>(U, iCell_n))
       continue;
 
-    for (size_t i = 0; i < N; i++)
-    {
-      real_t cell_value = U.at( iCell_n, Ifields_parents[i] ); // TODO: Use tuples
-      result[i] += f * cell_value;
-    }
+    result += f * U.at( iCell_n, Ifield_parent );
   }
   return result;
 }
@@ -2920,8 +2908,8 @@ Kokkos::Array<real_t, N> cic_interpolation_correction_kernel(const Array_t& U, c
   * @param level Grid level to apply prolongation at.
   * @param Ifield Field index to interpolate.
   */
-template <Target target, typename Array, size_t N>
-void injection_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+template <Target target, int Ifield_parent, int Ifield_child, typename Array>
+void injection_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -2933,8 +2921,7 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
     const CellIndex iCell_p = iCell.getParent(lmesh);
-    for (size_t i = 0; i < N; i++)
-      U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]); // TODO: Use tuples
+    U.at(iCell, Ifield_child) = U.at( iCell_p, Ifield_parent);
   });
 }
 
@@ -2959,32 +2946,29 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
   * @param Ifield Field index to interpolate.
   */
 
-template <bool mask_filter, typename Array_t, size_t N>
+template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t>
 KOKKOS_INLINE_FUNCTION
-void injection_correction_from_children_kernel(Array_t& U, 
-  const CellIndex& iCell, const LightOctree& lmesh, 
-  const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children)
+void injection_correction_from_children_kernel(Array_t& U, const CellIndex& iCell, const LightOctree& lmesh)
 {
   if (masked_cell<mask_filter>(U, iCell))
     return;
 
   const CellIndex iCell_p = iCell.getParent(lmesh);
-  for (size_t i = 0; i < N; i++)
-    U.at(iCell, Ifields_children[i]) = U.at( iCell_p, Ifields_parents[i]); // TODO: Use tuples
+  real_t& value_child = U.at(iCell, Ifield_child);
+  auto values_parent = U.at(iCell_p, Ifield_parent, Imask);
+  const real_t value_parent = dyablo_tuple_get<0>(values_parent);
+  const real_t mask_p = dyablo_tuple_get<1>(values_parent);
+  value_child = value_parent;
 
   if constexpr(mask_filter)
   {
-    const real_t mask_p = U.at(iCell_p, Imask);
     if (mask_p <= 0)
-    {
-      for (size_t i = 0; i < N; i++)
-        U.at(iCell, Ifields_children[i]) = 0; // TODO: Use tuples
-    }
+      value_child = 0;
   }
 }
 
-template <Target target, bool mask_filter, typename Array, size_t N>
-void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
+void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -2995,7 +2979,7 @@ void injection_correction_from_children(const ForeachCell& foreach_cell, Array& 
   foreach_cell.foreach_cell( "Injection", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
-    injection_correction_from_children_kernel<mask_filter>(U, iCell, lmesh, Ifields_parents, Ifields_children);
+    injection_correction_from_children_kernel<mask_filter, Ifield_parent, Ifield_child>(U, iCell, lmesh);
   });
 }
 
@@ -3003,8 +2987,8 @@ void injection_correction_from_children(const ForeachCell& foreach_cell, Array& 
   * @brief Apply Linear prolongation (interpolation) from coarse to fine levels.
   *
   */
-template <Target target, typename Array, size_t N>
-void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+template <Target target, int Ifield_parent, int Ifield_child, typename Array>
+void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -3016,9 +3000,8 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    const auto result = cic_interpolation_kernel(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
-    for (size_t i = 0; i < N; i++)
-      U.at(iCell, Ifields_children[i]) += result[i]; // TODO: Use tuples
+    const real_t result = cic_interpolation_kernel<Ifield_parent, Ifield_child>(U, lmesh, level, iCell);
+    U.at(iCell, Ifield_child) += result;
   });
 }
 
@@ -3030,21 +3013,20 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   *            do not contribute to the prolongated result.
   */
 
-template <bool mask_filter, typename Array_t, size_t N>
+template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t>
 KOKKOS_INLINE_FUNCTION
-void prolongation_correction_kernel(Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children)
+void prolongation_correction_kernel(Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell)
 {
   if (masked_cell<mask_filter>(U, iCell))
     return;
 
-  const auto result = cic_interpolation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents);
-  for (size_t i = 0; i < N; i++)
-    U.at(iCell, Ifields_children[i]) += result[i]; // TODO: Use tuples
+  const real_t result = cic_interpolation_correction_kernel<mask_filter, Ifield_parent>(U, lmesh, level, iCell);
+  U.at(iCell, Ifield_child) += result;
 }
 
 
-template <Target target, bool mask_filter, typename Array, size_t N>
-void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
+void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
@@ -3056,7 +3038,7 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    prolongation_correction_kernel<mask_filter>(U, lmesh, level, iCell, Ifields_parents, Ifields_children);
+    prolongation_correction_kernel<mask_filter, Ifield_parent, Ifield_child>(U, lmesh, level, iCell);
   });
 }
 
@@ -3238,9 +3220,9 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const int coarsest_amr_level = - 1 + ilevel - pdata->mg_amr_level_range;
     compute_mask(uniform_grid, coarsest_amr_level, ilevel, iterationspace_levels, ghost_comms, subset_levels); // TODO: compute_mask should also filter the iOcts?
 
-    multigrid_utils::injection_from_children<Target::LOCALS>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
+    multigrid_utils::injection_from_children<Target::LOCALS, Isolution, Iresidual>(foreach_cell, pdata->Ufulltree, lmesh, ilevel, iterationspace_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
-    prolongation_and_coarse_fine_transition(ilevel, iterationspace_levels, Iresidual, Isolution);
+    prolongation_and_coarse_fine_transition<Iresidual, Isolution>(ilevel, iterationspace_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, ilevel, ghost_comms, subset_levels, mpi_comm);
     // Truncation
     operator_stencil<KernelMode::AMR>(ilevel, iterationspace_levels);
@@ -3355,9 +3337,9 @@ void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, Iterat
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   
-  multigrid_utils::injection_correction_from_children<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Iresidual));
+  multigrid_utils::injection_correction_from_children<target, mask_filter, Isolution, Iresidual>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
+  multigrid_utils::prolongation_correction<target, mask_filter, Iresidual, Isolution>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
 }
 
 template<class Theory_impl> 
@@ -3605,7 +3587,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
     injection_from_distributed_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
 
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comm, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, kokkos_array<int>(Iresidual), kokkos_array<int>(Isolution));
+  multigrid_utils::prolongation_correction<target, mask_filter, Iresidual, Isolution>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels);
 }
 
 template<class Theory_impl>
@@ -3955,7 +3937,8 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
 }
 
 template<class Theory_impl>
-void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels, const VarIndex_MG Ifields_parents, const VarIndex_MG Ifields_children)
+template<VarIndex_MG Ifield_parent, const VarIndex_MG Ifield_child>
+void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels)
 {
   auto& U = pdata->U;
   auto& Ufulltree = pdata->Ufulltree;
@@ -3989,7 +3972,7 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
       const int offset_z = dz*shift_z;
       auto iCell_n_status = iCell.getNeighborStatus( offset_x, offset_y, offset_z, search_neighbor_intermediate);
       bool is_bigger = (iCell_n_status == CellIndex::Status::BIGGER);
-      auto Ifield_neighbour = is_bigger ? Ifields_children : Ifields_parents;
+      auto Ifield_neighbour = is_bigger ? Ifield_child : Ifield_parent;
       using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
       const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status);
       neighbour_values[idx] = Ufulltree.at( iCell_n, Ifield_neighbour );
@@ -4001,7 +3984,7 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
         bigger_z = is_bigger;
     }
 
-    auto values = U.at(iCell, Ifields_children, Iphix, Iphiy, Iphiz);
+    auto values = U.at(iCell, Ifield_child, Iphix, Iphiy, Iphiz);
     real_t& result = dyablo_tuple_get<0>(values);
     real_t& phix = dyablo_tuple_get<1>(values);
     real_t& phiy = dyablo_tuple_get<2>(values);
@@ -4042,7 +4025,7 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
             + f3*(neighbour_values[3] + neighbour_values[7]);
     }
   });
-  multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, kokkos_array<int>(Ifields_parents), kokkos_array<int>(Ifields_children));
+  multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL, Ifield_parent, Ifield_child>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
 }
 
 
