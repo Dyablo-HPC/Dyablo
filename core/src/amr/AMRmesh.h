@@ -62,7 +62,8 @@ public:
   const LightOctree_storage<Kokkos::DefaultHostExecutionSpace::memory_space> getStorage() const;
   /**
    * Get the LightOctree associated to the current AMR mesh
-   * May reallocate LightOctree if mesh has been modified
+   * This is a cached value that will be invalidated when the mesh changes (adapt(), load_balance())
+   * /!\ Make a copy if the mesh changes
    **/
   const LightOctree& getLightOctree();
   /// Update LightOctree to make sure next call to getLightOctree() will not reallocate
@@ -145,7 +146,8 @@ public:
   /// Refine all octants : same as adapt with all octants marked +1
   void adaptGlobalRefine();
 
-  const GhostMap_t& getGhostMap() const;
+  /// Ghost map of the current mesh, replaced when the mesh is modified (adapt(), loadBalance())
+  std::shared_ptr<const GhostMap_t> getGhostMap() const;
 
   /// Version of the mesh, incremented each time the mesh is modified (adapt(), loadBalance())
   unsigned int getEpoch() const;

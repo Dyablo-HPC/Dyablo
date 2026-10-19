@@ -41,7 +41,7 @@ struct AMRmesh::PData
   MpiComm mpi_comm;
   global_oct_index_t total_num_octs, first_local_oct;
 
-  GhostMap_t ghostmap;
+  std::shared_ptr<const GhostMap_t> ghostmap;
   markers_t markers;
 
   MeshCache cache;
@@ -686,12 +686,12 @@ void private_init(AMRmesh::PData& pdata, const Kokkos::Array<logical_coord_t,3>&
     }
   }
 
-  pdata.ghostmap = init_ghosts( 
+  pdata.ghostmap = std::make_shared<const AMRmesh::GhostMap_t>( init_ghosts( 
       storage_device, 
       morton_intervals_3D, 
       pdata.level_min,pdata.level_min, // This is not an error : mortons are computed a level_min
       pdata.periodic, 
-      pdata.mpi_comm );
+      pdata.mpi_comm ) );
 
   pdata.storage = storage_device.deep_copy<Storage_t::MemorySpace>();
 
@@ -1027,7 +1027,7 @@ AMRmesh::GhostMap_t AMRmesh::loadBalance(level_t level)
   // Add intermediates to storage_device
   init_intermediates(new_storage_device);
   // Add ghosts to storage_device
-  pdata->ghostmap = init_ghosts(new_storage_device, new_morton_intervals, pdata->level_min, level_max, pdata->periodic, mpi_comm);
+  pdata->ghostmap = std::make_shared<const GhostMap_t>( init_ghosts(new_storage_device, new_morton_intervals, pdata->level_min, level_max, pdata->periodic, mpi_comm) );
 
   storage = new_storage_device.deep_copy<Storage_t::MemorySpace>();
 
@@ -1107,7 +1107,7 @@ void AMRmesh::adapt()
   {
     // Copy CPU markers to markers_device
     Kokkos::deep_copy( markers_device_in, pdata->markers );
-    ViewCommunicator ghost_comm( pdata->ghostmap.to_send_leaves.send_sizes, pdata->ghostmap.to_send_leaves.send_iOcts );
+    ViewCommunicator ghost_comm( pdata->ghostmap->to_send_leaves.send_sizes, pdata->ghostmap->to_send_leaves.send_iOcts );
     
     // Check for 2:1 balance and partially coarsened octants and modify marker to enforce these rules
     // return true if marker was modified, false otherwise
@@ -1335,7 +1335,7 @@ void AMRmesh::adapt()
     // Add intermediates to new_storage_device
     init_intermediates(new_storage_device);
     // Add ghosts to new_storage_device
-    pdata->ghostmap = init_ghosts( new_storage_device, morton_intervals, pdata->level_min, pdata->level_max, pdata->periodic, pdata->mpi_comm );
+    pdata->ghostmap = std::make_shared<const GhostMap_t>( init_ghosts( new_storage_device, morton_intervals, pdata->level_min, pdata->level_max, pdata->periodic, pdata->mpi_comm ) );
     pdata->storage = new_storage_device.deep_copy<Storage_t::MemorySpace>();
   
     // compute total count and global index of first local octant
@@ -1358,7 +1358,7 @@ void AMRmesh::adaptGlobalRefine()
   this->adapt();
 }
 
-const AMRmesh::GhostMap_t& AMRmesh::getGhostMap() const
+std::shared_ptr<const AMRmesh::GhostMap_t> AMRmesh::getGhostMap() const
 {
   return pdata->ghostmap;
 }
