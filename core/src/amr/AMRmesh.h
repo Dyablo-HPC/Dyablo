@@ -146,6 +146,9 @@ public:
   void adaptGlobalRefine();
 
   const GhostMap_t& getGhostMap() const;
+
+  /// Version of the mesh, incremented each time the mesh is modified (adapt(), loadBalance())
+  unsigned int getEpoch() const;
 };
 
 } // namespace dyablo

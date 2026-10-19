@@ -17,6 +17,19 @@ using global_oct_index_t = uint64_t;
 using morton_t = uint64_t;
 using markers_t = Kokkos::View<int*, Storage_t::MemorySpace>;
 
+/// Objects computed from one version of the mesh : built on first use, released when the mesh is modified
+struct MeshCache
+{
+  unsigned int epoch = 0; ///< Version of the mesh, incremented each time the mesh is modified
+  std::shared_ptr<const LightOctree> lmesh;
+
+  /// The mesh was modified : release cached objects (still alive while users hold them) and increment epoch
+  void next_epoch()
+  {
+    *this = MeshCache{ .epoch = epoch + 1 };
+  }
+};
+
 struct AMRmesh::PData
 {
   int ndim;
@@ -31,9 +44,7 @@ struct AMRmesh::PData
   GhostMap_t ghostmap;
   markers_t markers;
 
-  std::unique_ptr<LightOctree> lmesh;
-  int lmesh_epoch = 0;
-  int pmesh_epoch = 1;
+  MeshCache cache;
 };
 
 namespace{
@@ -709,9 +720,7 @@ AMRmesh::AMRmesh( int dim, const std::array<bool,3>& periodic, level_t level_min
     .ghostmap{},
     /*
     .markers = 
-    .lmesh = 
-    .lmesh_epoch = 0,
-    .pmesh_epoch = 1
+    .cache = 
     */
   }))
 {
@@ -826,9 +835,8 @@ const Storage_t AMRmesh::getStorage() const
 
 const LightOctree& AMRmesh::getLightOctree()
 {
-  // Update LightOctree if needed
   updateLightOctree();
-  const LightOctree& lmesh = *(pdata->lmesh);
+  const LightOctree& lmesh = *pdata->cache.lmesh;
   DYABLO_ASSERT_HOST_RELEASE( lmesh.getNumOctants() == this->getNumOctants(), "LightOctree::getLightOctree() is outdated pmesh " << this->getNumOctants() << "octs vs lmesh " << lmesh.getNumOctants() << "octs" );
   DYABLO_ASSERT_HOST_RELEASE( lmesh.getNumGhosts() == this->getNumGhosts(), "LightOctree::getLightOctree() is outdated pmesh " << this->getNumGhosts() << "ghosts vs lmesh " << lmesh.getNumGhosts() << "ghosts" );
   return lmesh;
@@ -836,13 +844,8 @@ const LightOctree& AMRmesh::getLightOctree()
 
 void AMRmesh::updateLightOctree()
 {
-  // Update LightOctree if needed
-  if( pdata->pmesh_epoch != pdata->lmesh_epoch )
-  {
-    pdata->lmesh = nullptr;
-    pdata->lmesh = std::make_unique<LightOctree>( this, pdata->level_min, pdata->level_max );
-    pdata->lmesh_epoch = pdata->pmesh_epoch;
-  }
+  if( !pdata->cache.lmesh )
+    pdata->cache.lmesh = std::make_shared<const LightOctree>( this, pdata->level_min, pdata->level_max );
 }
 
 MpiComm AMRmesh::getMpiComm() const
@@ -1019,7 +1022,7 @@ AMRmesh::GhostMap_t AMRmesh::loadBalance(level_t level)
 
   // update misc metadata
   pdata->first_local_oct = new_oct_intervals[mpi_rank];
-  pdata->pmesh_epoch++;
+  pdata->cache.next_epoch();
 
   // Add intermediates to storage_device
   init_intermediates(new_storage_device);
@@ -1346,7 +1349,7 @@ void AMRmesh::adapt()
     }     
   }
 
-  pdata->pmesh_epoch++;
+  pdata->cache.next_epoch();
 }
 
 void AMRmesh::adaptGlobalRefine()
@@ -1358,6 +1361,11 @@ void AMRmesh::adaptGlobalRefine()
 const AMRmesh::GhostMap_t& AMRmesh::getGhostMap() const
 {
   return pdata->ghostmap;
+}
+
+unsigned int AMRmesh::getEpoch() const
+{
+  return pdata->cache.epoch;
 }
 
 } // namespace dyablo
