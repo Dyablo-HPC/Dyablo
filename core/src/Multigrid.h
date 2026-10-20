@@ -2740,7 +2740,7 @@ public:
   template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t rhs, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0);
   template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const real_t phi_C, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0); 
   template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const real_t mask = 0); 
-  template <typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
+  template <bool zero_neighbors, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
   template <ComponentIndex3D dir, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
   template <bool zero_neighbors = false, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
 
@@ -4736,6 +4736,7 @@ template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors, typ
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const real_t mask) 
 {
+  static_assert(dir <= IZ, "dir should be IX, IY or IZ");
   constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   constexpr int xm = -(dir==IX);
   constexpr int xp = (dir==IX);
@@ -4744,91 +4745,132 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   constexpr int zm = -(dir==IZ);
   constexpr int zp = (dir==IZ);
   ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-  const auto iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
-  const auto iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor);
+  auto iCell_L_status(CellIndex::Status::LOCAL_TO_BLOCK), iCell_R_status(CellIndex::Status::LOCAL_TO_BLOCK);
+  if constexpr (dir == IX)
+  {
+    if (iCell.i() == 0)
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
+    }
+    else if (iCell.i() == (iCell.bx() - 1))
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor);
+    }
+  }
+  else if constexpr (dir == IY)
+  {
+    if (iCell.j() == 0)
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
+    }
+    else if (iCell.j() == (iCell.by() - 1))
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor);
+    }
+  }
+  else //if constexpr (dir == IZ) 
+  {
+    if (iCell.k() == 0)
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
+    }
+    else if (iCell.k() == (iCell.bz() - 1))
+    {
+      if constexpr (kernel_mode == KernelMode::UNIFORM)
+        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      else
+        iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor); 
+    }
+  }
   DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_L_status) >= 0, "Cannot have smaller neighbor" );
   DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_R_status) >= 0, "Cannot have smaller neighbor" );
-  const bool compute_L = (BIGGER_CELL != iCell_L_status && !CellIndex::is_boundary(iCell_L_status));
-  const bool compute_R = (BIGGER_CELL != iCell_R_status && !CellIndex::is_boundary(iCell_R_status));
-  CellIndex iCell_L, iCell_R;
-  // TODO: can constexpr out a lot of things here 
-  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-  if (compute_L)
-    iCell_L = iCell.getNeighbor<StatusFilter_t>(xm, ym, zm, search_neighbor, iCell_L_status);
-  if (compute_R)
-    iCell_R = iCell.getNeighbor<StatusFilter_t>(xp, yp, zp, search_neighbor, iCell_R_status);
-
-  if (CellIndex::is_boundary(iCell_L_status)) // TODO: Check branches, if possible to improve
-  {
-    constexpr bool nonPeriodicLeft = true;
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<nonPeriodicLeft>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    if constexpr (zero_neighbors) return;
-    phi_L = 0;
-    phi_R = U.at(iCell_R, Isolution); 
-  }
-  else if (CellIndex::is_boundary(iCell_R_status))
-  {
-    constexpr bool nonPeriodicRight = false;
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<nonPeriodicRight>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    if constexpr (zero_neighbors) return;
-    phi_L = U.at(iCell_L, Isolution);
-    phi_R = 0;
-  }
-
-  if constexpr (kernel_mode == KernelMode::UNIFORM)
-  { 
-    stencil_kernel_uniform(Ufulltree, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
-  }
+  bool skip_L = CellIndex::is_boundary(iCell_L_status);
+  bool skip_R = CellIndex::is_boundary(iCell_R_status);
   if constexpr (kernel_mode == KernelMode::AMR)
   {
-    stencil_kernel_amr<dir>(U, Ufulltree, iCell, iCell_L, iCell_R, iCell_L_status, iCell_R_status, phi_L, phi_R, f_L, f_C, f_R);
+    skip_L = skip_L || (BIGGER_CELL == iCell_L_status);
+    skip_R = skip_R || (BIGGER_CELL == iCell_R_status);
   }
-  else if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+  CellIndex iCell_L, iCell_R;
+  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
+  if (!skip_L)
   {
-    stencil_kernel_masked_uniform<zero_neighbors>(Ufulltree, mask, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
+    iCell_L = iCell.getNeighbor<StatusFilter_t>(xm, ym, zm, search_neighbor, iCell_L_status);
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      skip_L = skip_L || !iCell_L.iOct().isIntermediate;
+  }
+  if (!skip_R)
+  {
+    iCell_R = iCell.getNeighbor<StatusFilter_t>(xp, yp, zp, search_neighbor, iCell_R_status);
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      skip_R = skip_R || !iCell_R.iOct().isIntermediate;
+  }
+
+  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
+  if (skip_L)
+  {
+    constexpr bool InterfaceOnLeft = true;
+    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<InterfaceOnLeft>();
+    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    if constexpr (zero_neighbors) return;
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      phi_R = Ufulltree.at(iCell_R, Isolution); 
+    else
+      phi_R = U.at(iCell_R, Isolution); 
+    if constexpr (kernel_mode == KernelMode::AMR)
+      phi_L = (BIGGER_CELL == iCell_L_status) ? U.at(iCell, IP[dir]) : 0;
+    else
+      phi_L = 0;
+  }
+  else if (skip_R)
+  {
+    constexpr bool InterfaceOnRight = false;
+    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<InterfaceOnRight>();
+    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    if constexpr (zero_neighbors) return;
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      phi_L = Ufulltree.at(iCell_L, Isolution); 
+    else
+      phi_L = U.at(iCell_L, Isolution); 
+    if constexpr (kernel_mode == KernelMode::AMR)
+      phi_R = (BIGGER_CELL == iCell_R_status) ? U.at(iCell, IP[dir]) : 0;
+    else
+      phi_R = 0;
+  }
+  else
+  {
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      stencil_kernel_masked_uniform<zero_neighbors>(Ufulltree, mask, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
+    else // UNIFORM or AMR
+      stencil_kernel_uniform<zero_neighbors>(Ufulltree, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
   }
 }
 
 template<class Theory_impl>
-template <typename Array_t>
+template <bool zero_neighbors, typename Array_t>
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R) 
 {
   const auto coeff = Theory_impl::uniform_stencil_coeff();
   f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+  if constexpr (zero_neighbors) return;
   phi_L = Ufulltree.at(iCell_L, Isolution);
   phi_R = Ufulltree.at(iCell_R, Isolution);
-}
-
-template<class Theory_impl>
-template <ComponentIndex3D dir, typename Array1_t, typename Array2_t>
-KOKKOS_INLINE_FUNCTION
-void Multigrid<Theory_impl>::stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R) 
-{
-  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
-  constexpr bool CoarserOnLeft = true;
-  constexpr bool CoarserOnRight = false;
-  constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-  if (BIGGER_CELL == status_L)
-  {
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    phi_L = U.at(iCell, IP[dir]);
-    phi_R = Ufulltree.at(iCell_R, Isolution);
-  }
-  else if (BIGGER_CELL == status_R)
-  {
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    phi_L = Ufulltree.at(iCell_L, Isolution);
-    phi_R = U.at(iCell, IP[dir]);
-  }
-  else
-  {
-    stencil_kernel_uniform(Ufulltree, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
-  }
 }
 
 template<class Theory_impl>
@@ -4836,56 +4878,35 @@ template <bool zero_neighbors, typename Array_t>
 KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R) 
 {
-  constexpr bool CoarserOnLeft = true;
-  constexpr bool CoarserOnRight = false;
   real_t a(1), b(1);
-  if (!iCell_L.iOct().isIntermediate) // TODO: Really useful? Would give same result as computing mask values
+  const real_t neighbor_mask_L = Ufulltree.at(iCell_L, Imask);
+  const real_t neighbor_mask_R = Ufulltree.at(iCell_R, Imask);
+  if (neighbor_mask_L <= 0) 
   {
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnLeft>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    if constexpr (zero_neighbors) return;
-    phi_L = 0;
-    phi_R = Ufulltree.at(iCell_R, Isolution);
-  }
-  else if (!iCell_R.iOct().isIntermediate)
+    a = mask / (mask - neighbor_mask_L);
+    if constexpr (!zero_neighbors)
+      phi_L = 0;
+  } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
+  else 
   {
-    const auto coeff = Theory_impl::template nonuniform_stencil_coeff<CoarserOnRight>();
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    if constexpr (zero_neighbors) return;
-    phi_L = Ufulltree.at(iCell_L, Isolution);
-    phi_R = 0;
+    a = 1;
+    if constexpr (!zero_neighbors)
+      phi_L = Ufulltree.at(iCell_L, Isolution);
   }
-  else
+  if (neighbor_mask_R <= 0) 
   {
-    const real_t neighbor_mask_L = Ufulltree.at(iCell_L, Imask);
-    const real_t neighbor_mask_R = Ufulltree.at(iCell_R, Imask);
-    if (neighbor_mask_L <= 0) 
-    {
-      a = mask / (mask - neighbor_mask_L);
-      if constexpr (!zero_neighbors)
-        phi_L = 0;
-    } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
-    else 
-    {
-      a = 1;
-      if constexpr (!zero_neighbors)
-        phi_L = Ufulltree.at(iCell_L, Isolution);
-    }
-    if (neighbor_mask_R <= 0) 
-    {
-      b = mask / (mask - neighbor_mask_R);
-      if constexpr (!zero_neighbors)
-        phi_R = 0;
-    } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
-    else 
-    {
-      b = 1;
-      if constexpr (!zero_neighbors)
-        phi_R = Ufulltree.at(iCell_R, Isolution);
-    }
-    const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    b = mask / (mask - neighbor_mask_R);
+    if constexpr (!zero_neighbors)
+      phi_R = 0;
+  } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
+  else 
+  {
+    b = 1;
+    if constexpr (!zero_neighbors)
+      phi_R = Ufulltree.at(iCell_R, Isolution);
   }
+  const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
+  f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
 }
 
 } //namespace dyablo
