@@ -2922,29 +2922,47 @@ template< int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell) 
 {
+  constexpr real_t f000 = 27./64;
+  constexpr real_t f001 = 9./64.;
+  constexpr real_t f011 = 3./64.;
+  constexpr real_t f111 = 1./64.;
   const int shift_x = 2 * (iCell.i() % 2) - 1;
   const int shift_y = 2 * (iCell.j() % 2) - 1;
   const int shift_z = 2 * (iCell.k() % 2) - 1;
 
-  ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
+  ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+  bool is_x_edge = (iCell.i() == 0 || iCell.i() == iCell.bx() - 1);
+  bool is_y_edge = (iCell.j() == 0 || iCell.j() == iCell.by() - 1);
+  bool is_z_edge = (iCell.k() == 0 || iCell.k() == iCell.bz() - 1);
 
-  real_t result(0);
-  constexpr real_t three_quarters = 0.75;
-  constexpr real_t half = 0.5;
-  for( int dk=0; dk<2; dk++ )
-  for( int dj=0; dj<2; dj++ )
-  for( int di=0; di<2; di++ )
+  int Ifield_neighbour;
+  CellIndex::Status status;
+  real_t result = f000 * U.at( iCell, Ifield_parent);
+  for (int iz = 0; iz < 2; iz++)
+  for (int iy = 0; iy < 2; iy++)
+  for (int ix = 0; ix < 2; ix++)
   {
-    const real_t f = (three_quarters - half*di)*(three_quarters - half*dj)*(three_quarters - half*dk);
-    const int offset_x = di * shift_x;
-    const int offset_y = dj * shift_y;
-    const int offset_z = dk * shift_z;
-    auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
-    const int Ifield_neighbour = (iCell_n_status == CellIndex::Status::BIGGER) ? Ifield_child : Ifield_parent;
-    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-    const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>( offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
+    if (ix == 0 && iy == 0 && iz == 0) continue;
 
-    result += f * U.at( iCell_n, Ifield_neighbour );
+    const int dx = ix * shift_x;
+    const int dy = iy * shift_y;
+    const int dz = iz * shift_z;
+    const real_t coeff = iz ? (iy ? (ix ? f111 : f011) : (ix ? f011 : f001))
+                            : (iy ? (ix ? f011 : f001) : (ix ? f001 : f000));
+    const bool edge_crossed = (dx != 0 && is_x_edge) ||(dy != 0 && is_y_edge) ||(dz != 0 && is_z_edge);
+    if (edge_crossed)
+    {
+      status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor_intermediate);
+      Ifield_neighbour = (status == CellIndex::Status::BIGGER) ? Ifield_child : Ifield_parent;
+    }
+    else
+    {
+      status = CellIndex::Status::LOCAL_TO_BLOCK;
+      Ifield_neighbour = Ifield_parent;
+    }
+    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
+    CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor_intermediate, status);
+    result += coeff * U.at(iCell_n, Ifield_neighbour);
   }
   return result;
 }
@@ -2973,44 +2991,54 @@ template< bool mask_filter, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell) 
 {
+  constexpr real_t f000 = 27./64;
+  constexpr real_t f001 = 9./64.;
+  constexpr real_t f011 = 3./64.;
+  constexpr real_t f111 = 1./64.;
   const int shift_x = 2 * (iCell.i() % 2) - 1;
   const int shift_y = 2 * (iCell.j() % 2) - 1;
   const int shift_z = 2 * (iCell.k() % 2) - 1;
 
   constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
   ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+  bool is_x_edge = (iCell.i() == 0 || iCell.i() == iCell.bx() - 1);
+  bool is_y_edge = (iCell.j() == 0 || iCell.j() == iCell.by() - 1);
+  bool is_z_edge = (iCell.k() == 0 || iCell.k() == iCell.bz() - 1);
 
-  real_t result(0);
-
-  constexpr real_t three_quarters = 0.75;
-  constexpr real_t half = 0.5;
-  for( int dk=0; dk<2; dk++ )
-  for( int dj=0; dj<2; dj++ )
-  for( int di=0; di<2; di++ )
+  CellIndex::Status status;
+  real_t result = f000 * U.at( iCell, Ifield_parent);
+  for (int iz = 0; iz < 2; iz++)
+  for (int iy = 0; iy < 2; iy++)
+  for (int ix = 0; ix < 2; ix++)
   {
-    const real_t f = (three_quarters - half*di)*(three_quarters - half*dj)*(three_quarters - half*dk);
-    const int offset_x = di * shift_x;
-    const int offset_y = dj * shift_y;
-    const int offset_z = dk * shift_z;
-    auto iCell_n_status = iCell.getNeighborStatus(offset_x, offset_y, offset_z, search_neighbor_intermediate);
+    if (ix == 0 && iy == 0 && iz == 0)
+        continue;
 
-    if constexpr (mask_filter)
+    const int dx = ix * shift_x;
+    const int dy = iy * shift_y;
+    const int dz = iz * shift_z;
+    const real_t coeff = iz ? (iy ? (ix ? f111 : f011) : (ix ? f011 : f001))
+                            : (iy ? (ix ? f011 : f001) : (ix ? f001 : f000));
+    const bool edge_crossed = (dx != 0 && is_x_edge) ||(dy != 0 && is_y_edge) ||(dz != 0 && is_z_edge);
+    if (edge_crossed)
     {
-      DYABLO_ASSERT_KOKKOS_DEBUG(iCell_n_status != BIGGER_CELL, "Prolongation on mask_filtered levels cannot have bigger neighbors because it cannot be a leaf")
+      status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor_intermediate);
+      if (status == BIGGER_CELL) continue;
     }
     else
-    {
-      if (iCell_n_status == BIGGER_CELL) continue;
-    }
-
+      status = CellIndex::Status::LOCAL_TO_BLOCK;
+    
     using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-    const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status );
-    auto values = U.at( iCell_n, Ifield_parent, Imask );
-    const real_t mask = dyablo_tuple_get<1>(values);
-    if (masked_cell<mask_filter>(mask)) continue;
-
-    const real_t value = dyablo_tuple_get<0>(values);
-    result += f * value;
+    CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor_intermediate, status);
+    if constexpr (mask_filter)
+    {
+      auto values = U.at(iCell_n, Ifield_parent, Imask);
+      const real_t mask = dyablo_tuple_get<1>(values);
+      if (mask > 0)
+        result += coeff * dyablo_tuple_get<0>(values);
+    }
+    else
+      result += coeff * U.at(iCell_n, Ifield_parent);
   }
   return result;
 }
@@ -3134,27 +3162,6 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   });
 }
 
-/**
-  * @brief Apply Linear prolongation (interpolation) from coarse to fine levels.
-  *
-  * IMPORTANT: This routine does not compute the prolongation for bigger neighbours.
-  *            It is designed for Multigrid purposes, where bigger neighbours (mask < 0)
-  *            do not contribute to the prolongated result.
-  */
-
-template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t>
-KOKKOS_INLINE_FUNCTION
-void prolongation_correction_kernel(Array_t& U, const LightOctree& lmesh, const level_t level, const CellIndex& iCell)
-{
-  auto values = U.at( iCell, Ifield_child, Imask );
-  const real_t mask = dyablo_tuple_get<1>(values);
-  if (masked_cell<mask_filter>(mask)) return;
-
-  real_t& value = dyablo_tuple_get<0>(values);
-  const real_t result = cic_interpolation_correction_kernel<mask_filter, Ifield_parent>(U, lmesh, level, iCell);
-  value += result;
-}
-
 
 template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
 void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
@@ -3169,7 +3176,12 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    prolongation_correction_kernel<mask_filter, Ifield_parent, Ifield_child>(U, lmesh, level, iCell);
+    auto values = U.at( iCell, Ifield_child, Imask );
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (masked_cell<mask_filter>(mask)) return;
+    real_t& value = dyablo_tuple_get<0>(values);
+    const real_t result = cic_interpolation_correction_kernel<mask_filter, Ifield_parent>(U, lmesh, level, iCell);
+    value += result;
   });
 }
 
