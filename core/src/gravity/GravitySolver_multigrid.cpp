@@ -27,7 +27,7 @@ struct GravitySolver_multigrid::Data{
   bool cosmo_run;
   real_t four_Pi_G_physical;
   real_t MG_eps;
-  uint32_t first_mpi_multigrid_level;
+  uint32_t level_nompi;
   int mg_amr_level_range;
   uint32_t Npre, Npost;
 
@@ -57,7 +57,7 @@ GravitySolver_multigrid::GravitySolver_multigrid(
       configMap.getValue<bool>("cosmology", "active", false),
       -1.0, // gravity_constant 4*Pi*G, defined later
       configMap.getValue<real_t>("gravity", "MG_eps", 1E-2),
-      configMap.getValue<uint32_t>("gravity", "first_mpi_multigrid_level", 0),
+      configMap.getValue<uint32_t>("gravity", "level_nompi", 3),
       configMap.getValue<int>("gravity", "mg_amr_level_range", 3),
       configMap.getValue<uint32_t>("gravity", "Npre", 2),
       configMap.getValue<uint32_t>("gravity", "Npost", 1),
@@ -746,8 +746,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   pdata->timers.get("Prepare Multigrid").start();
 
-  DYABLO_ASSERT_HOST_RELEASE( pdata->first_mpi_multigrid_level == 0, "Do not specify first_mpi_multigrid_level. It is unsupported at the moment." );  
-  //DYABLO_ASSERT_KOKKOS_DEBUG( pdata->first_mpi_multigrid_level <= level_coarse, "Full coarse level cannot be common to all processes" );  
+  DYABLO_ASSERT_KOKKOS_DEBUG( pdata->level_nompi > 0, "level_nompi should be positive" );  
   DYABLO_ASSERT_KOKKOS_DEBUG( pdata->mg_amr_level_range > 0, "AMR level range should be superior to zero" )
 
   // TODO: mask for leaves is not actually useful. Currently cannot have a field for intermediates and not for leaves

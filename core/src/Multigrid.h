@@ -448,10 +448,10 @@ public:
   static constexpr int level_min = 2; // Minimum supported level
   static constexpr uint8_t max_tmp_fields = 2; // Maximum number of fields which can be transfered at once to the Uniform grid
   UniformGrid() = default;
-  UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, 
+  UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const level_t level_nompi, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, 
     const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, 
     const MpiComm& mpi_comm, const MPI_Comm& node_comm)
-   :  periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), 
+   :  periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), level_nompi(level_nompi),
       mpi_comm(mpi_comm), node_comm(node_comm), comm_coarse_to_unigrid(mpi_comm, node_comm), comm_unigrid_to_coarse(mpi_comm, node_comm)
   {
     const uint32_t bx = iter_space.bx;
@@ -463,7 +463,6 @@ public:
     const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
 
     // MPI Ranks
-    constexpr int level_nompi = 3;
     set_ntasks_per_level(level_nompi);
     set_neighbouring_ranks_per_level(level_nompi);    
 
@@ -2390,6 +2389,7 @@ private:
   Kokkos::Array<bool,3> periodic;
   std::vector<Kokkos::Array<int,3>> boundary;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
+  level_t level_nompi;
   MpiComm mpi_comm;
   MPI_Comm node_comm;
   level_t level_max; // Max cell level
@@ -3313,7 +3313,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const Kokkos::Array<bool, 3> periodic{periodic_x, periodic_y, periodic_z};
     MPI_Comm node_comm;
     MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm); // Put mpi_rank instead of 0 if order is important
-    pdata->uniform_grid = std::make_unique<UniformGrid>(iterationspace_levels, level_coarse, pdata->U.getShape(), periodic, 
+    pdata->uniform_grid = std::make_unique<UniformGrid>(iterationspace_levels, level_coarse, pdata->level_nompi, pdata->U.getShape(), periodic, 
               pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm, node_comm);
   }
   UniformGrid& uniform_grid = *pdata->uniform_grid;
