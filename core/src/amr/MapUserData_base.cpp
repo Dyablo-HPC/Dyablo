@@ -16,20 +16,11 @@ void MapUserData_base::remap( UserData& user_data )
 { 
   CellIndexRemapper remapper( this->lmesh_old, this->foreach_cell );
 
-  UserData::FieldAccessor Uin = user_data.backup_and_realloc();
-  UserData::FieldAccessor Uout;
-  {
-    std::vector<UserData::FieldAccessor::FieldInfo> all_fields;
-    int i=0;
-    for( const std::string& field : user_data.getEnabledFields() )
-      all_fields.push_back({field, i++});
-    Uout = user_data.getAccessor( all_fields );
-  }
-
-  using OctantIndex = LightOctree::OctantIndex;
-  int ndim = foreach_cell.getDim();   
-
-  {
+  // Compute ghosts to communicate at edge of domain
+  Kokkos::View< uint32_t* > coarsened_ghosts;
+  { 
+    using OctantIndex = LightOctree::OctantIndex;
+    int ndim = foreach_cell.getDim();
     LightOctree& lmesh_old = this->lmesh_old;
     const LightOctree& lmesh_new = this->foreach_cell.get_amr_mesh().getLightOctree();
 
@@ -37,7 +28,7 @@ void MapUserData_base::remap( UserData& user_data )
 
     // // (version where ghost coarsened are not at end of interval)
     // // Get a list of all coarsened ghost octants
-    // Kokkos::View< uint32_t* > coarsened_ghosts("coarsened_ghosts", nbGhosts_old);
+    // coarsened_ghosts = Kokkos::View< uint32_t* >("coarsened_ghosts", nbGhosts_old);
     // uint32_t coarsened_ghosts_count = 0;
     // Kokkos::parallel_scan( "Remap::list_ghost_coarsened", nbOcts_new,
     //   KOKKOS_LAMBDA( uint32_t iOct_new, uint32_t& count, bool final )
@@ -73,8 +64,8 @@ void MapUserData_base::remap( UserData& user_data )
     //   }
     // }, coarsened_ghosts_count);
 
-    Kokkos::View< uint32_t* > coarsened_ghosts("coarsened_ghosts", 7);
     uint32_t coarsened_ghosts_count = 0;
+    coarsened_ghosts = Kokkos::View< uint32_t* >("coarsened_ghosts", 7);
     Kokkos::parallel_reduce( "Remap::list_ghost_coarsened", 1,
       KOKKOS_LAMBDA( uint32_t dummy, uint32_t& count)
     {
@@ -105,17 +96,31 @@ void MapUserData_base::remap( UserData& user_data )
     }, coarsened_ghosts_count);
 
     Kokkos::resize( coarsened_ghosts, coarsened_ghosts_count );
-
-    GhostCommunicator_full_blocks::OctSubset subset(*ghost_comm_full, coarsened_ghosts);
-    this->ghost_comm_full->exchange_ghosts_subset(Uin, subset);
   }
+  GhostCommunicator_full_blocks::OctSubset subset(*ghost_comm_full, coarsened_ghosts);
 
-  remap_aux( Uin, Uout, remapper );
+  UserData user_data_old = user_data.backup_and_reshape();
+  UserData& user_data_new = user_data;
 
-  // Deallocate fields_old before reallocating empty fields
-  Uin = UserData::FieldAccessor();
+  // Remap fields one by one to avoid having too many old+new fields allocated together at once
+  // TODO : batching
+  for( const std::string& field_name : user_data_old.getEnabledFields() )
+  {
+    user_data_new.new_fields({field_name});
+    
+    { // Scope is important to release Uold before calling delete_field()
+      enum VarIndex_field {Ifield};
+      auto Uold = user_data_old.getAccessor({{field_name, Ifield}});
+      auto Unew = user_data_new.getAccessor({{field_name, Ifield}});
+      
+      this->ghost_comm_full->exchange_ghosts_subset(Uold, subset);
+      
+      // Actually remap current field
+      remap_aux( Uold, Unew, remapper );
+    } 
 
-  user_data.extend_fields();
+    user_data_old.delete_field(field_name);
+  }
 }
 
 

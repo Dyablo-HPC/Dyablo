@@ -1,4 +1,5 @@
 #include "ParticleAccessor.h"
+#include "particles/ForeachParticle.h"
 
 namespace dyablo {
 
@@ -138,8 +139,8 @@ public:
 struct UserData_Particles_Pdata
 {
 public: 
-    UserData_Particles_Pdata( ConfigMap& configMap, ForeachCell& foreach_cell )
-    :   foreach_particle( foreach_cell.get_amr_mesh(), configMap )
+    UserData_Particles_Pdata( const ForeachParticle& foreach_particle )
+    :   foreach_particle(foreach_particle)
     {}    
 
     bool has_ParticleArray( const std::string& array_name )
@@ -182,9 +183,17 @@ using ParticleContainer = UserData_Impl::ParticleContainer;
 
 }
 
-UserData::Particles::Particles(ConfigMap& configMap, ForeachCell& foreach_cell)
-  : pdata( std::make_unique<Pdata>(configMap, foreach_cell) )
+UserData::Particles::Particles(const ForeachParticle& foreach_particle)
+  : pdata( std::make_unique<Pdata>(foreach_particle) )
 {/*empty*/}
+
+UserData::Particles::Particles(const Particles& particles)
+  : pdata( std::make_unique<Pdata>( *particles.pdata ) ) // ParticleContainer copies share their Views
+{/*empty*/}
+
+UserData::Particles::Particles(Particles&& particles) = default;
+
+UserData::Particles& UserData::Particles::operator=(Particles&& particles) = default;
 
 UserData::Particles::~Particles()
 {/*empty*/}
@@ -316,4 +325,13 @@ UserData_ParticleAccessor::UserData_ParticleAccessor(const UserData_Particles_Pd
 }
 
 } // namespace UserData_Impl
+
+UserData::UserData( ConfigMap& configMap, ForeachCell& foreach_cell )
+: UserData( foreach_cell, ForeachParticle( foreach_cell.get_amr_mesh(), configMap ) )
+{}
+
+UserData::UserData( Fields&& fields, Particles&& particles )
+: fields(std::move(fields)), particles(std::move(particles))
+{}
+
 } // namespace dyablo

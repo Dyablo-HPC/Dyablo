@@ -32,34 +32,39 @@ namespace UserData_Impl{
 class UserData
 {
 public:
-  UserData( ConfigMap& configMap, ForeachCell& foreach_cell )
-  : fields(configMap, foreach_cell),
-    particles(configMap, foreach_cell)
-  {}
+  UserData( ForeachCell& foreach_cell, const ForeachParticle& foreach_particle )
+  : fields(foreach_cell),
+    particles(foreach_particle)
+  {} 
+
+  UserData( ConfigMap& configMap, ForeachCell& foreach_cell );
+  
+  UserData(UserData&&) = default;
+  UserData& operator=(UserData&&) = default;
 
   //########################
   // Fields Management 
   //########################
 
-  using FieldView_t = ForeachCell::CellArray_global_ghosted;
+  using Shape_t = ForeachCell::CellArray_global_ghosted::Shape_t;
+  /// Storage of one field : (cells per octant, octants then ghosts)
+  using FieldView_t = Kokkos::View<real_t**, Kokkos::LayoutLeft>;
 
   /***
-   * @brief Return a CellArray_global_ghosted::Shape_t instance 
-   * with the same size as all fields in current UserData
-   * UserData must have at least one active field
+   * @brief Shape of all fields in current UserData (block size, octant and ghost counts)
    ***/
-  const FieldView_t::Shape_t getShape() const;
+  const Shape_t getShape() const;
 
   /***
    * @brief Add new fields with unique identifiers 
    * names should not be already present
-   * WARNING : Invalidates all field accessors if reallocation happens
+   * WARNING : Invalidates all field accessors
    ***/
   void new_fields( const std::set<std::string>& names);
 
   /***
    * @brief Allocate intermediate octants for existing field
-   * WARNING : Invalidates all field accessors that have intermediates if reallocation happens
+   * WARNING : Invalidates all field accessors
    ***/
   void new_intermediate_fields(const std::set<std::string>& names);
 
@@ -82,7 +87,7 @@ public:
   /***
    * @brief Change name of a field from `src` to `dest`
    * NOTE : order of parameters is dest, src like in Kokkos deep_copy
-   * WARNING : Invalidates all accessors containing source field
+   * WARNING : Invalidates all accessors containing the field previously named `dest`
    ***/
   void move_field( const std::string& dest, const std::string& src );
 
@@ -127,8 +132,8 @@ public:
    *                enum VarIndex_Uin {Irho, Ivx};
    *                auto Uin = U.getAccessor( {{"rho", Irho_Uin}, {"vx", Ivx}} );
    *                ```
-   * NOTE : Accessors may be invalidated by some methods from UserData (e.g. deleting or moving a field, reallocating, ...)
-   * Do not keep invalidated accessors since live accessors may prevent Kokkos::View deallocation and create memory leaks
+   * WARNING : Accessors don't own the fields. Do not use an accessor after its fields are deleted
+   * or reallocated (delete_field(), move_field() onto it, clear_intermediates(), backup_and_reshape(), exchange_loadbalance())
    ***/
   template< int MAX_FIELD_COUNT = DEFAULT_MAX_FIELD_COUNT >
   FieldAccessor_impl<MAX_FIELD_COUNT> getAccessor( const std::vector<FieldAccessor_FieldInfo>& fields_info ) const
@@ -153,14 +158,16 @@ public:
    [[deprecated]] FieldAccessor_fulltree getAccessor_intermediates( const std::vector<FieldAccessor_FieldInfo>& fields_info ) const;
 
   /***
-   * @brief Reallocate Userdata to fit new AMRmesh size
-   * @returns a FieldAccessor with old data
-   * AMRmesh is contained in ForeachCell instance that was used to construct this UserData
-   * Old data will be deallocated when the returned FieldAccessor is destroyed
+   * @brief Move all fields to a new UserData, then resize this UserData to the current AMR mesh
+   * Current UserData has no fields after the call. Both UserData share the same particle arrays
    ***/
-  FieldAccessor backup_and_realloc();
+  UserData backup_and_reshape();
 
-  void extend_fields();
+  /***
+   * @brief Resize this UserData to the current AMR mesh. All fields are deleted, particles are not affected
+   * WARNING : Invalidates all field accessors
+   ***/
+  void reshape();
 
   //########################
   // Particles Management 
@@ -242,18 +249,26 @@ public:
 private:
   struct Fields
   {
-    Fields(ConfigMap& configMap, ForeachCell& foreach_cell);
+    Fields(ForeachCell& foreach_cell);
+    Fields(std::unique_ptr<UserData_Impl::UserData_Fields_Pdata> pdata);
+    Fields(Fields&& fields);
+    Fields& operator=(Fields&& fields);
     ~Fields();
     std::unique_ptr<UserData_Impl::UserData_Fields_Pdata> pdata;
   };
   Fields fields;
   struct Particles
   {
-    Particles(ConfigMap& configMap, ForeachCell& foreach_cell);
+    Particles(const ForeachParticle& foreach_particle);
+    Particles(const Particles& particles); /// Shares particle arrays
+    Particles(Particles&& particles);
+    Particles& operator=(Particles&& particles);
     ~Particles();
     std::unique_ptr<UserData_Impl::UserData_Particles_Pdata> pdata;
   };
   Particles particles;
+
+  UserData( Fields&& fields, Particles&& particles );
 };
 
 
