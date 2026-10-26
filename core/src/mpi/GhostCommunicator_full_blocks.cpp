@@ -1,407 +1,535 @@
 #include "GhostCommunicator_full_blocks.h"
 
+#include <numeric>
+
+#include "DyabloSession.hpp"
+#include "foreach_cell/ForeachCell.h"
+#include "utils/mpi/MpiBufferPool.h"
 #include "user_data/FieldAccessor.h"
 
 namespace dyablo {
 
+struct GhostCommunicator_full_blocks_Pdata
+{
+  bool intermediates;
+  MpiComm mpi_comm;
+
+  std::vector<int>        local_iOct_counts; // number of iOcts to send to each process
+  Kokkos::View<uint32_t*> local_iOcts;       // Octants to pack from local octants
+
+  std::vector<int>        ghost_iOct_counts; // number of iOcts to recieve from each process
+  Kokkos::View<uint32_t*> ghost_iOcts;       // index of ghosts to write to to unpack
+};
+
+namespace {
+
+GhostCommunicator_full_blocks_Pdata init(const AMRmesh::GhostMap_t& gm, bool intermediates, const MpiComm& mpi_comm )
+{
+  uint32_t mpi_size = mpi_comm.MPI_Comm_size();
+
+  // Exchange ghostmap sizes 
+  auto& to_send = intermediates ? gm.to_send_intermediates : gm.to_send_leaves;
+  std::vector<int> local_iOct_counts( mpi_size );
+  {
+    auto local_iOct_counts_host = Kokkos::create_mirror_view(to_send.send_sizes);
+    Kokkos::deep_copy( local_iOct_counts_host, to_send.send_sizes );
+    for( uint32_t i=0; i<mpi_size; i++ )
+      local_iOct_counts[i] = local_iOct_counts_host(i);
+  }
+  std::vector<int> ghost_iOct_counts( mpi_size );
+  mpi_comm.MPI_Alltoall(  local_iOct_counts.data(), 1, 
+                          ghost_iOct_counts.data(), 1);
+  uint32_t total_ghost_count = std::accumulate( ghost_iOct_counts.begin(), 
+                                                ghost_iOct_counts.end(), 0 );
+
+  Kokkos::View<uint32_t*> ghost_iOcts("ghostmap_ghost_iOcts", total_ghost_count);
+  Kokkos::parallel_for( "GhostCommunicator_full_blocks::init_ghost_iOcts", total_ghost_count,
+    KOKKOS_LAMBDA( uint32_t i )
+  {
+    ghost_iOcts(i) = i; // Full communicator writes to all ghosts
+  });
+
+  GhostCommunicator_full_blocks_Pdata pdata{
+    .intermediates = intermediates, 
+    .mpi_comm = mpi_comm,
+    .local_iOct_counts = local_iOct_counts,
+    .local_iOcts = to_send.send_iOcts,
+    .ghost_iOct_counts = ghost_iOct_counts,
+    .ghost_iOcts = ghost_iOcts,
+  };
+
+  return pdata;
+}
+
+template< typename CellArray_t >
+void exchange_ghosts_aux( const GhostCommunicator_full_blocks::Pdata& pdata, const CellArray_t& U)
+{
+  using CellIndex = ForeachCell::CellIndex;
+
+  MpiBufferPool& mpi_pool = DyabloSession::get_MpiBufferPool();
+
+  uint32_t num_vars = U.nbFields(); // number of vars for each cell
+  uint32_t bx=U.getShape().bx, by=U.getShape().by, bz=U.getShape().bz ; // Block size
+  uint32_t nbCellsPerOct = bx*by*bz;
+  
+  bool intermediates = pdata.intermediates;
+
+  // Pack
+  Kokkos::View< real_t***, Kokkos::LayoutLeft > send_buffer;
+  { 
+    const Kokkos::View< uint32_t* >& local_iOct = pdata.local_iOcts;
+    uint32_t total_iOct_send_count = local_iOct.size();
+
+    send_buffer = mpi_pool.MPI_Alloc_view<Kokkos::View< real_t***, Kokkos::LayoutLeft >>( "exchange_ghosts::send_buffer", nbCellsPerOct, num_vars, total_iOct_send_count );
+
+    Kokkos::parallel_for("exchange_ghosts::pack", total_iOct_send_count*nbCellsPerOct,
+      KOKKOS_LAMBDA( uint32_t ipack )
+    {
+      uint32_t iCell = ipack%nbCellsPerOct;
+      uint32_t iOct_packed = ipack/nbCellsPerOct;
+      uint32_t iOct_local = local_iOct(iOct_packed);
+
+      CellIndex iCell_packed(
+        {.iOct=iOct_local, .isGhost=false, .isIntermediate=intermediates},
+        iCell,
+        bx, by, bz
+      );
+      
+      for( uint32_t ivar=0; ivar<num_vars; ivar++ )
+        send_buffer( iCell, ivar, iOct_packed ) = U.at_ivar(iCell_packed, ivar);
+    });
+  }
+  
+  // MPI comm
+  Kokkos::View< real_t***, Kokkos::LayoutLeft > recv_buffer;
+  {
+    // Number of values to send are cell_count * num_vars 
+    std::vector<int> send_sizes = pdata.local_iOct_counts;
+    for( auto& v : send_sizes )
+      v*=num_vars*nbCellsPerOct;
+    std::vector<int> recv_sizes = pdata.ghost_iOct_counts;  
+    for( auto& v : recv_sizes )
+      v*=num_vars*nbCellsPerOct;
+
+    uint32_t total_iOct_recv_count = pdata.ghost_iOcts.size();
+
+    recv_buffer = mpi_pool.MPI_Alloc_view<Kokkos::View< real_t***, Kokkos::LayoutLeft >>( "exchange_ghosts::recv_buffer", nbCellsPerOct, num_vars, total_iOct_recv_count );
+#ifdef MPI_IS_CUDA_AWARE 
+    Kokkos::fence();
+    pdata.mpi_comm.MPI_Alltoallv( send_buffer.data(), send_sizes.data(), recv_buffer.data(), recv_sizes.data() );
+    Kokkos::fence();
+#else
+    {
+      // /!\ GPU + non cuda-aware does not use the MPI buffer cache
+      auto send_buffer_host = Kokkos::create_mirror_view(send_buffer);
+      auto recv_buffer_host = Kokkos::create_mirror_view(recv_buffer);
+
+      Kokkos::deep_copy(send_buffer_host, send_buffer);
+      pdata.mpi_comm.MPI_Alltoallv( send_buffer_host.data(), send_sizes.data(), recv_buffer_host.data(), recv_sizes.data() );
+      Kokkos::deep_copy(recv_buffer, recv_buffer_host);
+    }  
+#endif
+  }
+
+  mpi_pool.MPI_Free_view( send_buffer );
+  
+  // Unpack
+  {
+    const Kokkos::View< uint32_t* >& ghost_iOct = pdata.ghost_iOcts;
+    uint32_t total_iOct_recv_count = ghost_iOct.size();
+    
+    Kokkos::parallel_for("exchange_ghosts::unpack", total_iOct_recv_count*nbCellsPerOct,
+      KOKKOS_LAMBDA( uint32_t ipack )
+    {
+      uint32_t iCell = ipack%nbCellsPerOct;
+      uint32_t iOct_packed = ipack/nbCellsPerOct;
+      uint32_t iOct_ghost = ghost_iOct(iOct_packed);
+
+      CellIndex iCell_ghost_local(
+        {.iOct=iOct_ghost, .isGhost=true, .isIntermediate=intermediates},
+        iCell,
+        bx, by, bz
+      );
+      
+      for( uint32_t ivar=0; ivar<num_vars; ivar++ )
+        U.at_ivar(iCell_ghost_local, ivar) = recv_buffer( iCell, ivar, iOct_packed );
+    });
+  }
+
+  mpi_pool.MPI_Free_view( recv_buffer );
+}
+
+
+template< typename CellArray_t >
+void reduce_ghosts_aux( const GhostCommunicator_full_blocks::Pdata& pdata, const CellArray_t& U)
+{
+  // To reduce we send the ghosts that we're supposed to recieve in exchange ghosts
+
+  using CellIndex = ForeachCell::CellIndex;
+
+  MpiBufferPool& mpi_pool = DyabloSession::get_MpiBufferPool();
+
+  uint32_t num_vars = U.nbFields(); // number of vars for each cell
+  uint32_t bx=U.getShape().bx, by=U.getShape().by, bz=U.getShape().bz ; // Block size
+  uint32_t nbCellsPerOct = bx*by*bz;
+  
+  bool intermediates = pdata.intermediates;
+
+  // Pack
+  Kokkos::View< real_t***, Kokkos::LayoutLeft > send_buffer;
+  { 
+    const Kokkos::View< uint32_t* >& ghost_iOct = pdata.ghost_iOcts;
+    uint32_t total_iOct_send_count = ghost_iOct.size();
+
+    send_buffer = mpi_pool.MPI_Alloc_view<Kokkos::View< real_t***, Kokkos::LayoutLeft >>( "reduce_ghosts::send_buffer", nbCellsPerOct, num_vars, total_iOct_send_count );
+
+    Kokkos::parallel_for("reduce_ghosts::pack", total_iOct_send_count*nbCellsPerOct,
+      KOKKOS_LAMBDA( uint32_t ipack )
+    {
+      uint32_t iCell = ipack%nbCellsPerOct;
+      uint32_t iOct_packed = ipack/nbCellsPerOct;
+      uint32_t iOct_ghost = ghost_iOct(iOct_packed);
+
+      CellIndex iCell_ghost(
+        {.iOct=iOct_ghost, .isGhost=true, .isIntermediate=intermediates},
+        iCell,
+        bx, by, bz
+      );
+      
+      for( uint32_t ivar=0; ivar<num_vars; ivar++ )
+        send_buffer( iCell, ivar, iOct_packed ) = U.at_ivar(iCell_ghost, ivar);
+    });
+  }
+
+  // MPI comm
+  Kokkos::View< real_t***, Kokkos::LayoutLeft > recv_buffer;
+  {
+    // Number of values to send are cell_count * num_vars 
+    std::vector<int> send_sizes = pdata.ghost_iOct_counts;
+    for( auto& v : send_sizes )
+      v*=num_vars*nbCellsPerOct;
+    std::vector<int> recv_sizes = pdata.local_iOct_counts;  
+    for( auto& v : recv_sizes )
+      v*=num_vars*nbCellsPerOct;
+
+    uint32_t total_iOct_recv_count = pdata.local_iOcts.size();
+
+    recv_buffer = mpi_pool.MPI_Alloc_view<Kokkos::View< real_t***, Kokkos::LayoutLeft >>( "reduce_ghosts::recv_buffer", nbCellsPerOct, num_vars, total_iOct_recv_count );
+#ifdef MPI_IS_CUDA_AWARE 
+    Kokkos::fence();
+    pdata.mpi_comm.MPI_Alltoallv( send_buffer.data(), send_sizes.data(), recv_buffer.data(), recv_sizes.data() );
+    Kokkos::fence();
+#else
+    {
+      // /!\ GPU + non cuda-aware does not use the MPI buffer cache
+      auto send_buffer_host = Kokkos::create_mirror_view(send_buffer);
+      auto recv_buffer_host = Kokkos::create_mirror_view(recv_buffer);
+
+      Kokkos::deep_copy(send_buffer_host, send_buffer);
+      pdata.mpi_comm.MPI_Alltoallv( send_buffer_host.data(), send_sizes.data(), recv_buffer_host.data(), recv_sizes.data() );
+      Kokkos::deep_copy(recv_buffer, recv_buffer_host);
+    }  
+#endif
+  }
+
+  mpi_pool.MPI_Free_view( send_buffer );
+
+  // Unpack (reduce)
+  { 
+    const Kokkos::View< uint32_t* >& local_iOct = pdata.local_iOcts;
+    uint32_t total_iOct_recv_count = local_iOct.size();
+
+    Kokkos::parallel_for("reduce_ghosts::unpack", total_iOct_recv_count*nbCellsPerOct,
+      KOKKOS_LAMBDA( uint32_t ipack )
+    {
+      uint32_t iCell = ipack%nbCellsPerOct;
+      uint32_t iOct_packed = ipack/nbCellsPerOct;
+      uint32_t iOct_local = local_iOct(iOct_packed);
+
+      CellIndex iCell_packed(
+        {.iOct=iOct_local, .isGhost=false, .isIntermediate=intermediates},
+        iCell,
+        bx, by, bz
+      );
+      
+      for( uint32_t ivar=0; ivar<num_vars; ivar++ )
+      {
+        real_t& local = U.at_ivar(iCell_packed, ivar);
+        real_t& ghost = recv_buffer( iCell, ivar, iOct_packed );
+        Kokkos::atomic_add( &local, ghost );
+      }
+    });
+  }
+
+  mpi_pool.MPI_Free_view( recv_buffer );
+}
+
+// End of each rank's range in a list concatenated by rank (inclusive scan of counts)
+Kokkos::View<uint32_t*> rank_ends( const std::vector<int>& counts )
+{
+  Kokkos::View<uint32_t*> res( "rank_ends", counts.size() );
+  auto res_host = Kokkos::create_mirror_view( res );
+  std::inclusive_scan( counts.begin(), counts.end(), res_host.data() );
+  Kokkos::deep_copy( res, res_host );
+  return res;
+}
+
+// Number of subset positions that fall in each rank's range of the full list
+// subset_iOcts : positions in the full list, grouped by rank in rank order
+std::vector<int> subset_counts( const std::vector<int>& counts_full, const Kokkos::View<uint32_t*>& subset_iOcts )
+{
+  int mpi_size = counts_full.size();
+
+  // End of each rank's range in the full list
+  Kokkos::View<uint32_t*> rank_end = rank_ends(counts_full);
+
+  Kokkos::View<int*> counts("subset_counts::counts", mpi_size);
+  Kokkos::parallel_for( "subset_counts", subset_iOcts.size(),
+    KOKKOS_LAMBDA( uint32_t i )
+  {
+    auto rank_of = [&]( uint32_t pos )
+    {
+      DYABLO_ASSERT_KOKKOS_DEBUG( pos < rank_end(mpi_size-1), "subset_iOcts out of range" );
+      int rank = 0;
+      while( pos >= rank_end(rank) )
+        rank++;
+      return rank;
+    };
+    int rank = rank_of( subset_iOcts(i) );
+    DYABLO_ASSERT_KOKKOS_DEBUG( i==0 || rank_of( subset_iOcts(i-1) ) <= rank, "subset_iOcts must be grouped by rank in rank order" );
+    Kokkos::atomic_inc( &counts(rank) );
+  });
+
+  std::vector<int> counts_host( mpi_size );
+  Kokkos::deep_copy( Kokkos::View<int*, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>(counts_host.data(), mpi_size), counts );
+  return counts_host;
+}
+
+// Gather full_iOcts at subset positions
+Kokkos::View<uint32_t*> subset_gather( const Kokkos::View<uint32_t*>& full_iOcts, const Kokkos::View<uint32_t*>& subset_iOcts )
+{
+  std::string name = full_iOcts.label() + "::subset";
+  Kokkos::View<uint32_t*> res( name, subset_iOcts.size() );
+  Kokkos::parallel_for( name, subset_iOcts.size(),
+    KOKKOS_LAMBDA( uint32_t i )
+  {
+    res(i) = full_iOcts( subset_iOcts(i) );
+  });
+  return res;
+}
+
+GhostCommunicator_full_blocks_Pdata init_subset_without_locals(
+  const GhostCommunicator_full_blocks_Pdata& pdata_full, 
+  Kokkos::View<uint32_t*> subset_iOcts_ghosts )
+{
+  auto& mpi_comm = pdata_full.mpi_comm;
+  int mpi_size = mpi_comm.MPI_Comm_size();
+
+  std::vector<int> ghost_iOct_counts = subset_counts( pdata_full.ghost_iOct_counts, subset_iOcts_ghosts );
+
+  // Exchange sizes
+  std::vector<int> local_iOct_counts( mpi_size );
+  mpi_comm.MPI_Alltoall( ghost_iOct_counts.data(), 1,
+                         local_iOct_counts.data(), 1 );
+
+  // Requests : position of each subset ghost in its owner's block of the full ghost list,
+  // which is also its position in the owner's block of local_iOcts for this rank
+  uint32_t nb_ghosts = subset_iOcts_ghosts.size();
+  Kokkos::View<uint32_t*> requests_send( "init_subset::requests_send", nb_ghosts );
+  {
+    Kokkos::View<uint32_t*> ghost_rank_end = rank_ends( pdata_full.ghost_iOct_counts );
+    Kokkos::parallel_for( "init_subset::requests_send", nb_ghosts,
+      KOKKOS_LAMBDA( uint32_t i )
+    {
+      uint32_t iGhost = subset_iOcts_ghosts(i);
+      int rank = 0;
+      while( iGhost >= ghost_rank_end(rank) )
+        rank++;
+      uint32_t ghost_rank_begin = rank==0 ? 0 : ghost_rank_end(rank-1);
+      requests_send(i) = iGhost - ghost_rank_begin;
+    });
+  }
+
+  // Receive requests from other ranks
+  uint32_t nb_locals = std::accumulate( local_iOct_counts.begin(), local_iOct_counts.end(), 0 );
+  Kokkos::View<uint32_t*> requests_recv( "init_subset::requests_recv", nb_locals );
+#ifdef MPI_IS_CUDA_AWARE
+  Kokkos::fence();
+  mpi_comm.MPI_Alltoallv( requests_send.data(), ghost_iOct_counts.data(), 
+                          requests_recv.data(), local_iOct_counts.data() );
+  Kokkos::fence();
+#else
+  {
+    auto requests_send_host = Kokkos::create_mirror_view( requests_send );
+    auto requests_recv_host = Kokkos::create_mirror_view( requests_recv );
+    Kokkos::deep_copy( requests_send_host, requests_send );
+    mpi_comm.MPI_Alltoallv( requests_send_host.data(), ghost_iOct_counts.data(), 
+                            requests_recv_host.data(), local_iOct_counts.data() );
+    Kokkos::deep_copy( requests_recv, requests_recv_host );
+  }
+#endif
+
+  // Convert requests to local octants
+  Kokkos::View<uint32_t*> local_iOcts( "init_subset::local_iOcts", nb_locals );
+  {
+    Kokkos::View<uint32_t*> recv_rank_end = rank_ends( local_iOct_counts );
+    Kokkos::View<uint32_t*> local_full_rank_end = rank_ends( pdata_full.local_iOct_counts );
+    const Kokkos::View<uint32_t*>& local_iOcts_full = pdata_full.local_iOcts;
+    Kokkos::parallel_for( "init_subset::local_iOcts", nb_locals,
+      KOKKOS_LAMBDA( uint32_t i )
+    {
+      int rank = 0;
+      while( i >= recv_rank_end(rank) )
+        rank++;
+      uint32_t local_full_rank_begin = rank==0 ? 0 : local_full_rank_end(rank-1);
+      DYABLO_ASSERT_KOKKOS_DEBUG( local_full_rank_begin + requests_recv(i) < local_full_rank_end(rank), "init_subset : requested octant out of range" );
+      local_iOcts(i) = local_iOcts_full( local_full_rank_begin + requests_recv(i) );
+    });
+  }
+
+  return GhostCommunicator_full_blocks_Pdata{
+    .intermediates     = pdata_full.intermediates,
+    .mpi_comm          = mpi_comm,
+    .local_iOct_counts = local_iOct_counts,
+    .local_iOcts       = local_iOcts,
+    .ghost_iOct_counts = ghost_iOct_counts,
+    .ghost_iOcts       = subset_gather( pdata_full.ghost_iOcts, subset_iOcts_ghosts ),
+  };
+}
+
+// subset_iOcts_locals must select the same local octants, in the same order, as init_subset_without_locals
+// would deduce from the remote subset_iOcts_ghosts
+GhostCommunicator_full_blocks_Pdata init_subset_with_locals(
+  const GhostCommunicator_full_blocks_Pdata& pdata_full,
+  Kokkos::View<uint32_t*> subset_iOcts_locals, /// positions of subset octants in local_iOcts_full
+  Kokkos::View<uint32_t*> subset_iOcts_ghosts )
+{
+  GhostCommunicator_full_blocks_Pdata res{
+    .intermediates     = pdata_full.intermediates,
+    .mpi_comm          = pdata_full.mpi_comm,
+    .local_iOct_counts = subset_counts( pdata_full.local_iOct_counts, subset_iOcts_locals ),
+    .local_iOcts       = subset_gather( pdata_full.local_iOcts, subset_iOcts_locals ),
+    .ghost_iOct_counts = subset_counts( pdata_full.ghost_iOct_counts, subset_iOcts_ghosts ),
+    .ghost_iOcts       = subset_gather( pdata_full.ghost_iOcts, subset_iOcts_ghosts ),
+  };
+
+  // Check local octants against the ones deduced from MPI
+  [[maybe_unused]] auto matches_deduced_locals = [&]()
+  {
+    GhostCommunicator_full_blocks_Pdata expected = init_subset_without_locals( pdata_full, subset_iOcts_ghosts );
+    if( res.local_iOct_counts != expected.local_iOct_counts )
+      return false;
+    const Kokkos::View<uint32_t*>& res_local_iOcts = res.local_iOcts;
+    const Kokkos::View<uint32_t*>& expected_local_iOcts = expected.local_iOcts;
+    uint32_t nb_mismatch = 0;
+    Kokkos::parallel_reduce( "init_subset_with_locals::check_locals", res_local_iOcts.size(),
+      KOKKOS_LAMBDA( uint32_t i, uint32_t& nb_mismatch )
+    {
+      if( res_local_iOcts(i) != expected_local_iOcts(i) )
+        nb_mismatch++;
+    }, nb_mismatch );
+    return nb_mismatch == 0;
+  };
+  DYABLO_ASSERT_HOST_DEBUG( matches_deduced_locals(), "init_subset_with_locals : subset_iOcts_locals don't match remote subset_iOcts_ghosts" );
+
+
+  return res;
+}
+
+} // namespace
+
+struct GhostCommunicator_full_blocks_OctSubset_Pdata
+{
+  GhostCommunicator_full_blocks_Pdata pdata_subset;
+};
+
+GhostCommunicator_full_blocks::GhostCommunicator_full_blocks( const AMRmesh& amr_mesh, const ForeachCell::CellArray_global_ghosted::Shape_t& /*shape*/, uint32_t /*ghost_count*/, bool intermediates, const MpiComm& mpi_comm )
+: pdata( std::make_unique<Pdata>( init( amr_mesh.getGhostMap(), intermediates, mpi_comm ) ) )
+{}
+
+GhostCommunicator_full_blocks::GhostCommunicator_full_blocks( const GhostCommunicator_full_blocks& o )
+: GhostCommunicator_full_blocks( *(o.pdata) )
+{}
+
+GhostCommunicator_full_blocks::GhostCommunicator_full_blocks( const GhostCommunicator_full_blocks::Pdata& o )
+: pdata( std::make_unique<Pdata>( o ) )
+{}
+
+GhostCommunicator_full_blocks::~GhostCommunicator_full_blocks()
+{}
+
+uint32_t GhostCommunicator_full_blocks::getNumGhosts() const
+{
+  return pdata->ghost_iOcts.size();
+}
+
+bool GhostCommunicator_full_blocks::has_intermediates() const
+{
+  return pdata->intermediates;
+}
+
 Kokkos::View<uint32_t*> GhostCommunicator_full_blocks::iOcts_send() const
 {
-  return this->send_iOcts;
+  return pdata->local_iOcts;
 }
 
-void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const
+void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
-  DYABLO_ASSERT_HOST_DEBUG( !this->intermediates, "Trying to echange intermediate ghosts but FieldAccessor don't have intermediates" );
-  auto &fields = U.fields;
-
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),      Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( fields.subview_Ughost(), Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-
-    ViewCommunicator::exchange_ghosts<2>(U_subview, Ughost_subview);
-  }
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(*pdata, U);
 }
 
-void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const
+void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
-  auto &fields = this->intermediates?U.fields_intermediates:U.fields;
-
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = this->intermediates?U.get_index_from_ivar_host_intermediates(i):U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),      Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( fields.subview_Ughost(), Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-
-    ViewCommunicator::exchange_ghosts<2>(U_subview, Ughost_subview);
-  }
+  exchange_ghosts_aux(*pdata, U);
 }
 
-void GhostCommunicator_full_blocks::exchange_ghosts( ForeachCell::CellArray_global_ghosted& U ) const
+void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
-  ViewCommunicator::exchange_ghosts<2>(U.subview_U(), U.subview_Ughost());
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(*pdata, U);
 }
 
-/**
- * Computes sizes to send/recv form/to other processes knowing the sizes of the full communicator and the indices 
- * of the subset octants in the original octant list
- * @param sizes_full sizes to send/recv in full comm
- * @param subset_iOcts indices of subset octs in full comm oct list
- **/
-Kokkos::View<uint32_t*> compute_subset_sizes(
-  const Kokkos::View<uint32_t*>& sizes_full,
-  const Kokkos::View<uint32_t*>& subset_iOcts)
+void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
-  uint32_t mpi_size = sizes_full.size();
-
-  uint32_t niOct_full;
-  Kokkos::View<uint32_t*> rank_begin_full("rank_begin_full", mpi_size);
-  Kokkos::parallel_scan( "OctSubset::compute_rank_begin_full", mpi_size,
-    KOKKOS_LAMBDA( uint32_t i, uint32_t& sum, bool final )
-  {
-    if(final)
-      rank_begin_full(i) = sum;
-    sum += sizes_full(i);
-  }, niOct_full);
-
-  Kokkos::View<uint32_t*> rank_begin_subset("rank_begin_subset", mpi_size);
-  uint32_t niOct_subset = subset_iOcts.size();
-  Kokkos::parallel_for( "OctSubset::count_sizes", niOct_subset,
-    KOKKOS_LAMBDA( uint32_t i )
-  {   
-    // Find start of rank in subset
-    uint32_t next = i < niOct_subset-1 ? subset_iOcts(i+1) : niOct_full;
-    DYABLO_ASSERT_KOKKOS_DEBUG( subset_iOcts(i) < next, "OctSubset_init_with_send : subset_iOcts is not increasing" );
-    for( uint32_t rank=0; rank<mpi_size; rank++ )
-    {
-      if(subset_iOcts(i) < rank_begin_full(rank) && rank_begin_full(rank) <= next )
-        rank_begin_subset(rank) = i+1;
-    }
-  });
-
-  Kokkos::View<uint32_t*> subset_sizes("subset_sizes", mpi_size);
-  Kokkos::parallel_for( "OctSubset::compute_subset_sizes", mpi_size,
-    KOKKOS_LAMBDA( uint32_t i)
-  {
-    uint32_t next = i < mpi_size-1 ? rank_begin_subset(i+1) : niOct_subset;
-    subset_sizes(i) = next - rank_begin_subset(i);
-  });
-
-  return subset_sizes;
+  reduce_ghosts_aux(*pdata, U);
 }
 
+GhostCommunicator_full_blocks_OctSubset::GhostCommunicator_full_blocks_OctSubset( const GhostCommunicator_full_blocks_OctSubset& o )
+: pdata( std::make_unique<Pdata>(*o.pdata) )
+{}
 
-void OctSubset_init_with_send( MpiComm mpi_comm, 
-  const Kokkos::View<uint32_t*>& recv_sizes_full,
-  const Kokkos::View<uint32_t*>& send_iOcts_full,
-  const Kokkos::View<uint32_t*>& send_sizes_full,
-  std::shared_ptr<ViewCommunicator>& partial_comm,
-  Kokkos::View<uint32_t*>& subset_iOcts_send, /// positions of subset octants in send_iOcts_full
-  Kokkos::View<uint32_t*>& subset_iOcts_recv)
-{
-  uint32_t niOct_send = subset_iOcts_send.size();
-  Kokkos::View<uint32_t*> send_iOcts("send_iOcts", niOct_send);
-  Kokkos::parallel_for( "OctSubset::fill_send_iOcts", niOct_send,
-    KOKKOS_LAMBDA( uint32_t i )
-  {
-    uint32_t i_full = subset_iOcts_send(i);
-    send_iOcts(i) = send_iOcts_full(i_full);
-  });
+GhostCommunicator_full_blocks_OctSubset::GhostCommunicator_full_blocks_OctSubset( const GhostCommunicator_full_blocks& comm_full, Kokkos::View<uint32_t*> subset_iOcts_recv )
+: pdata( std::make_unique<Pdata>( Pdata{ init_subset_without_locals(*comm_full.pdata, subset_iOcts_recv) } ) )
+{}
 
-  auto send_iOcts_sizes = compute_subset_sizes(send_sizes_full, subset_iOcts_send);
-  auto recv_iOcts_sizes = compute_subset_sizes(recv_sizes_full, subset_iOcts_recv);
+GhostCommunicator_full_blocks_OctSubset::GhostCommunicator_full_blocks_OctSubset( const GhostCommunicator_full_blocks& comm_full, Kokkos::View<uint32_t*> subset_iOcts_send, Kokkos::View<uint32_t*> subset_iOcts_recv)
+: pdata( std::make_unique<Pdata>( Pdata{ init_subset_with_locals(*comm_full.pdata, subset_iOcts_send, subset_iOcts_recv) } ) )
+{}
 
-  partial_comm = std::make_shared<ViewCommunicator>( send_iOcts_sizes, send_iOcts, recv_iOcts_sizes);
-}
-
-void OctSubset_init( MpiComm mpi_comm, 
-  const Kokkos::View<uint32_t*>& recv_sizes_full,
-  const Kokkos::View<uint32_t*>& send_iOcts_full,
-  const Kokkos::View<uint32_t*>& send_sizes_full,
-  std::shared_ptr<ViewCommunicator>& partial_comm,
-  Kokkos::View<uint32_t*>& subset_iOcts)
-{
-  int nbProc = mpi_comm.MPI_Comm_size();
-
-  uint32_t nbGhosts_subset = subset_iOcts.size();  
-
-  // Number of subset octants requested from each process
-  Kokkos::View<int*> subset_send_request_count_device("subset_send_request_count", nbProc);
-  // Subset Octants requested from remote ranks, position is local to remote rank's local octant list
-  Kokkos::View<uint32_t*> subset_send_request_iOcts_remotelocal("subset_send_request_iOcts_remotelocal",nbGhosts_subset);
-  Kokkos::parallel_for( "OctSubset::convert_subset_to_remote", subset_iOcts.size(),
-    KOKKOS_LAMBDA( uint32_t i )
-  {
-    uint32_t iOct_ghost_subset = subset_iOcts(i);
-
-    uint32_t rank_iOct_end = 0;
-    int rank = 0;
-    for( rank=0; rank < nbProc; rank++ )
-    {
-      rank_iOct_end += recv_sizes_full(rank);
-      if( iOct_ghost_subset < rank_iOct_end )
-        break;        
-    }
-    uint32_t rank_iOct_begin = rank_iOct_end - recv_sizes_full(rank);
-    DYABLO_ASSERT_KOKKOS_DEBUG( rank_iOct_begin <= iOct_ghost_subset && iOct_ghost_subset < rank_iOct_end, "OctSubset error - could not find subset octant rank" );
-    Kokkos::atomic_inc(&subset_send_request_count_device(rank));
-    subset_send_request_iOcts_remotelocal(i) = iOct_ghost_subset-rank_iOct_begin;
-  });
-  
-  auto subset_send_request_count_host = Kokkos::create_mirror_view(subset_send_request_count_device);
-  Kokkos::deep_copy(subset_send_request_count_host, subset_send_request_count_device);
-  // Number of subset octants requested by each proc
-  Kokkos::View<int*>::host_mirror_type subset_recv_request_count_host("subset_recv_request_count", nbProc);
-  mpi_comm.MPI_Alltoall( subset_send_request_count_host.data(), 1, subset_recv_request_count_host.data(), 1 );
-  uint32_t requested_local_total = std::reduce(subset_recv_request_count_host.data(), subset_recv_request_count_host.data()+nbProc);
-  
-  // Subset of local octants to send (index in ghost_comm.send_iOct)
-  Kokkos::View<uint32_t*> subset_recv_request_iOcts_ghosts("subset_recv_request_iOcts_ghosts", requested_local_total);
-  #ifdef MPI_IS_CUDA_AWARE 
-  {
-    mpi_comm.MPI_Alltoallv( subset_send_request_iOcts_remotelocal.data(), subset_send_request_count_host.data(),
-                            subset_recv_request_iOcts_ghosts.data(), subset_recv_request_count_host.data() );
-  }
-  #else
-  {
-    auto subset_send_request_iOcts_remotelocal_host = Kokkos::create_mirror_view(subset_send_request_iOcts_remotelocal);
-    auto subset_recv_request_iOcts_ghosts_host = Kokkos::create_mirror_view(subset_recv_request_iOcts_ghosts);
-    Kokkos::deep_copy(subset_send_request_iOcts_remotelocal_host, subset_send_request_iOcts_remotelocal);
-    mpi_comm.MPI_Alltoallv( subset_send_request_iOcts_remotelocal_host.data(), subset_send_request_count_host.data(),
-                            subset_recv_request_iOcts_ghosts_host.data(), subset_recv_request_count_host.data() );
-    Kokkos::deep_copy(subset_recv_request_iOcts_ghosts, subset_recv_request_iOcts_ghosts_host);
-  }
-  #endif
-  
-  Kokkos::View<uint32_t*> send_iOcts_sizes("send_iOcts_sizes", nbProc);
-  auto send_iOcts_sizes_host = Kokkos::create_mirror_view(send_iOcts_sizes);
-  Kokkos::deep_copy( send_iOcts_sizes_host, subset_recv_request_count_host ); // Cast from int to uint32_t
-  Kokkos::deep_copy( send_iOcts_sizes, send_iOcts_sizes_host );
-  Kokkos::View<uint32_t*> send_iOcts("send_iOcts", requested_local_total);
-
-  auto send_sizes_full_host = Kokkos::create_mirror_view(send_sizes_full);
-  Kokkos::deep_copy(send_sizes_full_host, send_sizes_full);
-  
-  int i_rank_begin = 0;
-  int iGhost_rank_begin = 0;
-  for( int rank=0; rank<nbProc; rank++ )
-  {
-    Kokkos::parallel_for("OctSubset::unpack_requested_octs", send_iOcts_sizes_host(rank),
-      KOKKOS_LAMBDA( int i_rank )
-    {
-      int i = i_rank + i_rank_begin;
-      // Position in full send_buffer
-      uint32_t iGhost = subset_recv_request_iOcts_ghosts(i) + iGhost_rank_begin;
-      // Requested local octant 
-      uint32_t iOct_local = send_iOcts_full( iGhost );
-      send_iOcts(i) = iOct_local;
-    });
-    i_rank_begin += send_iOcts_sizes_host(rank);
-    iGhost_rank_begin += send_sizes_full_host(rank);
-  }
-  partial_comm = std::make_shared<ViewCommunicator>( send_iOcts_sizes, send_iOcts );
-  DYABLO_ASSERT_HOST_RELEASE( partial_comm->getNumGhosts() == subset_iOcts.size(), "GhostCommunicator_full_blocks::OctSubset : ghost count mismatch" );
-}
-
-GhostCommunicator_full_blocks::OctSubset::OctSubset(const GhostCommunicator_full_blocks& comm_full, Kokkos::View<uint32_t*> subset_iOcts_recv )
-  : subset_iOcts( subset_iOcts_recv )
-{
-  // nvcc doesnt like kokkos kernels in constructors
-  OctSubset_init( 
-    comm_full.mpi_comm, 
-    comm_full.recv_sizes,
-    comm_full.send_iOcts,
-    comm_full.send_sizes,
-    this->partial_comm,
-    this->subset_iOcts
-   );
-}
-
-GhostCommunicator_full_blocks::OctSubset::OctSubset(const GhostCommunicator_full_blocks& comm_full, Kokkos::View<uint32_t*> subset_iOcts_send, Kokkos::View<uint32_t*> subset_iOcts_recv)
-  : subset_iOcts( subset_iOcts_recv )
-{
-  // nvcc doesnt like kokkos kernels in constructors
-  OctSubset_init_with_send( 
-    comm_full.mpi_comm, 
-    comm_full.recv_sizes,
-    comm_full.send_iOcts,
-    comm_full.send_sizes,
-    partial_comm,
-    subset_iOcts_send,
-    subset_iOcts_recv
-   );
-}
+GhostCommunicator_full_blocks_OctSubset::~GhostCommunicator_full_blocks_OctSubset()
+{}
 
 void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
 {
-  DYABLO_ASSERT_HOST_DEBUG( !this->intermediates, "Trying to echange intermediate ghosts but FieldAccessor don't have intermediates" );
-  auto &fields = U.fields;
-
-  int nbCells = fields.getShape().bx * fields.getShape().by * fields.getShape().bz;
-  int nbFields = U.nbFields();
-
-  Kokkos::View<real_t***, Kokkos::LayoutLeft> Ughost_subset( "Ughost_subset", nbCells, nbFields, subset.nbGhosts() );
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(), Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( Ughost_subset, Kokkos::ALL(), std::make_pair(i, i+1),       Kokkos::ALL() );
-    
-    subset.partial_comm->exchange_ghosts<2>( U_subview, Ughost_subview );
-  }
-
-  auto subview_Ughost = fields.subview_Ughost();
-  auto& subset_iOcts = subset.subset_iOcts;
-
-  Kokkos::parallel_for( "exchange_ghosts_subset::unpack_ghosts", nbCells*nbFields*subset.nbGhosts(),
-                    KOKKOS_LAMBDA(uint32_t index)
-  {
-    uint32_t iOct_src = index/(nbCells*nbFields);
-    uint32_t iOct_dest = subset_iOcts(iOct_src);
-    uint32_t i = index%(nbCells*nbFields);
-    uint32_t ivar_src = i/nbCells;
-    uint32_t ivar_dest = U.get_index_from_ivar_device(ivar_src);
-    uint32_t iblock = i%nbCells;
-
-    subview_Ughost( iblock, ivar_dest, iOct_dest ) = Ughost_subset( iblock, ivar_src, iOct_src );
-  });      
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
 void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
 {
-  auto &fields = this->intermediates?U.fields_intermediates:U.fields;
-
-  int nbCells = fields.getShape().bx * fields.getShape().by * fields.getShape().bz;
-  int nbFields = U.nbFields();
-  const bool isIntermediate = this->intermediates;
-
-  Kokkos::View<real_t***, Kokkos::LayoutLeft> Ughost_subset( "Ughost_subset", nbCells, nbFields, subset.nbGhosts() );
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = this->intermediates?U.get_index_from_ivar_host_intermediates(i):U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),    Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( Ughost_subset, Kokkos::ALL(), std::make_pair(i, i+1),       Kokkos::ALL() );
-    
-    subset.partial_comm->exchange_ghosts<2>( U_subview, Ughost_subview );
-  }
-
-  auto subview_Ughost = fields.subview_Ughost();
-  auto& subset_iOcts = subset.subset_iOcts;
-
-  Kokkos::parallel_for( "exchange_ghosts_subset::unpack_ghosts", nbCells*nbFields*subset.nbGhosts(),
-                    KOKKOS_LAMBDA(uint32_t index)
-  {
-    uint32_t iOct_src = index/(nbCells*nbFields);
-    uint32_t iOct_dest = subset_iOcts(iOct_src);
-    uint32_t i = index%(nbCells*nbFields);
-    uint32_t ivar_src = i/nbCells;
-    uint32_t ivar_dest = isIntermediate? U.get_index_from_ivar_device_intermediates(ivar_src) : U.get_index_from_ivar_device(ivar_src);
-    uint32_t iblock = i%nbCells;
-
-    subview_Ughost( iblock, ivar_dest, iOct_dest ) = Ughost_subset( iblock, ivar_src, iOct_src );
-  });
-}
-
-
-void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const
-{
-  auto &fields = this->intermediates?U.fields_intermediates:U.fields;
-
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = this->intermediates?U.get_index_from_ivar_host_intermediates(i):U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),      Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( fields.subview_Ughost(), Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-
-    ViewCommunicator::reduce_ghosts<2>(U_subview, Ughost_subview);
-  }
-}
-
-void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const
-{
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( U.fields.subview_U(),      Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( U.fields.subview_Ughost(), Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-
-    ViewCommunicator::reduce_ghosts<2>(U_subview, Ughost_subview);
-  }
-}
-
-void GhostCommunicator_full_blocks::reduce_ghosts( ForeachCell::CellArray_global_ghosted& U ) const
-{
-  ViewCommunicator::reduce_ghosts<2>(U.subview_U(), U.subview_Ughost());
-}  
-
-void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
-{
-  auto &fields = this->intermediates?U.fields_intermediates:U.fields;
-
-  int nbCells = fields.getShape().bx * fields.getShape().by * fields.getShape().bz;
-  int nbFields = U.nbFields();
-  const bool isIntermediate = this->intermediates;
-
-  Kokkos::View<real_t***, Kokkos::LayoutLeft> Ughost_subset( "Ughost_subset", nbCells, nbFields, subset.nbGhosts() );
-  auto subview_Ughost = fields.subview_Ughost();
-
-  auto& subset_iOcts = subset.subset_iOcts;
-  Kokkos::parallel_for( "exchange_ghosts_subset::pack_ghosts", nbCells*nbFields*subset.nbGhosts(),
-                    KOKKOS_LAMBDA(uint32_t index)
-  {
-    uint32_t iOct_src = index/(nbCells*nbFields);
-    uint32_t iOct_dest = subset_iOcts(iOct_src);
-    uint32_t i = index%(nbCells*nbFields);
-    uint32_t ivar_src = i/nbCells;
-    uint32_t ivar_dest = isIntermediate? U.get_index_from_ivar_device_intermediates(ivar_src) : U.get_index_from_ivar_device(ivar_src);
-    uint32_t iblock = i%nbCells;
-
-    Ughost_subset( iblock, ivar_src, iOct_src ) = subview_Ughost( iblock, ivar_dest, iOct_dest );
-  });
-
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = this->intermediates?U.get_index_from_ivar_host_intermediates(i):U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),    Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( Ughost_subset, Kokkos::ALL(), std::make_pair(i, i+1),       Kokkos::ALL() );
-    
-    subset.partial_comm->reduce_ghosts<2>( U_subview, Ughost_subview );
-  }
+  exchange_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
 void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
 {
-  auto &fields = U.fields;
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(subset.pdata->pdata_subset, U);
+}
 
-  int nbCells = fields.getShape().bx * fields.getShape().by * fields.getShape().bz;
-  int nbFields = U.nbFields();
-
-  Kokkos::View<real_t***, Kokkos::LayoutLeft> Ughost_subset( "Ughost_subset", nbCells, nbFields, subset.nbGhosts() );
-  auto subview_Ughost = fields.subview_Ughost();
-
-  auto& subset_iOcts = subset.subset_iOcts;
-  Kokkos::parallel_for( "exchange_ghosts_subset::pack_ghosts", nbCells*nbFields*subset.nbGhosts(),
-                    KOKKOS_LAMBDA(uint32_t index)
-  {
-    uint32_t iOct_src = index/(nbCells*nbFields);
-    uint32_t iOct_dest = subset_iOcts(iOct_src);
-    uint32_t i = index%(nbCells*nbFields);
-    uint32_t ivar_src = i/nbCells;
-    uint32_t ivar_dest = U.get_index_from_ivar_device(ivar_src);
-    uint32_t iblock = i%nbCells;
-
-    Ughost_subset( iblock, ivar_src, iOct_src ) = subview_Ughost( iblock, ivar_dest, iOct_dest );
-  });
-
-  for(int i=0; i<U.nbFields(); i++)
-  {
-    int iVar = U.get_index_from_ivar_host(i);
-    auto U_subview      = Kokkos::subview( fields.subview_U(),    Kokkos::ALL(), std::make_pair(iVar, iVar+1), Kokkos::ALL() );
-    auto Ughost_subview = Kokkos::subview( Ughost_subset, Kokkos::ALL(), std::make_pair(i, i+1),       Kokkos::ALL() );
-    
-    subset.partial_comm->reduce_ghosts<2>( U_subview, Ughost_subview );
-  }
+void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
+{
+  reduce_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
 } // namespace dyablo
