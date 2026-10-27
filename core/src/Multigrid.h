@@ -191,9 +191,26 @@ class MPI_exchange
   using Buffer_t = Kokkos::View<T*>;
   using HostBuffer_t = Kokkos::View<T*, Kokkos::HostSpace>;
 public:
-  MPI_exchange() = default;
+  MPI_exchange(const MPI_exchange&) = delete;
+  MPI_exchange& operator=(const MPI_exchange&) = delete;
+  MPI_exchange(MPI_exchange&& other) noexcept = default;
+  ~MPI_exchange(){clear();} // MPICH doesn't like when we do not free persistent comms
   MPI_exchange(const MpiComm& mpi_comm, const MPI_Comm& node_comm) : mpi_comm(mpi_comm), node_comm(node_comm)
   {}
+  void clear()
+  {
+    for (auto& req : mpi_requests)
+      if (req != MPI_REQUEST_NULL)
+        MPI_Request_free(&req);
+
+    this->mpi_requests.clear();
+    #ifndef MPI_IS_CUDA_AWARE 
+      this->recv_device.clear();
+      this->recv_host.clear();
+      this->send_device.clear();
+      this->send_host.clear();
+    #endif
+  }
   // Core
   void irecv(const Buffer_t& recv_data, int rank, int tag)
   {
@@ -547,17 +564,20 @@ public:
 
   void initialise_persistent_comms()
   {
-    MPI_exchange<real_u_t> exchange_tmp(mpi_comm, node_comm);
-    std::vector<MPI_exchange<real_u_t>> comm_faces(this->level_max + 1, exchange_tmp);
-    std::vector<MPI_exchange<real_u_t>> comm_coloured_faces(this->level_max + 1, exchange_tmp);
-    std::vector<MPI_exchange<real_u_t>> comm_edges_and_corners(this->level_max + 1, exchange_tmp);
-    std::vector<MPI_exchange<real_u_t>> comm_gather(this->level_max + 1, exchange_tmp);
-    std::vector<MPI_exchange<real_u_t>> comm_scatter(this->level_max + 1, exchange_tmp);
-    this->comm_faces = comm_faces;
-    this->comm_coloured_faces = comm_coloured_faces;
-    this->comm_edges_and_corners = comm_edges_and_corners;
-    this->comm_gather = comm_gather;
-    this->comm_scatter = comm_scatter;
+    this->comm_faces.reserve(this->level_max + 1);
+    this->comm_coloured_faces.reserve(this->level_max + 1);
+    this->comm_edges_and_corners.reserve(this->level_max + 1);
+    this->comm_gather.reserve(this->level_max + 1);
+    this->comm_scatter.reserve(this->level_max + 1);
+    for (int level = 0; level <= this->level_max; level++)
+    { 
+      this->comm_faces.emplace_back(mpi_comm, node_comm);
+      this->comm_coloured_faces.emplace_back(mpi_comm, node_comm);
+      this->comm_edges_and_corners.emplace_back(mpi_comm, node_comm);
+      this->comm_gather.emplace_back(mpi_comm, node_comm);
+      this->comm_scatter.emplace_back(mpi_comm, node_comm);
+    }
+
     for (int level = this->level_min; level <= this->level_max; level++)
     {
       this->persistent_faces<false>(level); // Full faces // TODO: Use partitionned for faces ?
@@ -1708,7 +1728,7 @@ public:
   {
     const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
     });
@@ -1720,7 +1740,7 @@ public:
     const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     const size_t M = N - 2; // size of update region
     Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M, M, M}),
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts );
     });
@@ -1906,7 +1926,7 @@ public:
     const int ncells_1d = grid.extent(0);
     constexpr bool communicate_faces = true;
     foreach_cell_exchange<Sol, communicate_faces>("Operator stencil", level,
-      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+      KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
       grid(i, j, k, Res) = operator_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -1934,7 +1954,7 @@ public:
     const int ncells_1d = grid.extent(0);
     constexpr bool communicate_faces = true;
     foreach_cell_exchange<Sol, communicate_faces>("Residual", level,
-      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+      KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
       residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -1942,7 +1962,7 @@ public:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
+  static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic)
   {
     real_u_t mask(0);
     const int i = indices[IX];
@@ -2000,8 +2020,7 @@ public:
 
   template<bool mask_filter, VarIndex_uniform Iparent, VarIndex_uniform Ichildren, bool parent_gather = false, typename ViewCoarse, typename ViewFine>
   KOKKOS_INLINE_FUNCTION
-  void restriction_kernel(ViewCoarse grid_coarse, 
-    const ViewFine grid_fine, const int i, const int j, const int k) const
+  static void restriction_kernel(ViewCoarse grid_coarse, const ViewFine grid_fine, const int i, const int j, const int k)
   {
     if (masked_cell<mask_filter, parent_gather>(grid_coarse, i, j, k))
       return;
@@ -2064,7 +2083,7 @@ public:
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
     Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nc, Nc, Nc}),
-      KOKKOS_CLASS_LAMBDA(const size_t i, const size_t j, const size_t k)
+      KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
       restriction_kernel<mask_filter, Iparent, Ichildren, parent_gather>(grid_coarse, grid_fine, i, j, k);
     });
@@ -2072,8 +2091,7 @@ public:
 
   template<bool mask_filter, bool parent_gather = false, typename Array_t>
   KOKKOS_INLINE_FUNCTION
-  real_u_t injection_kernel(const Array_t grid_coarse, 
-    const int i, const int j, const int k) const
+  static real_u_t injection_kernel(const Array_t grid_coarse, const int i, const int j, const int k)
   {    
     const int ip = i / 2;
     const int jp = j / 2;
@@ -2086,7 +2104,7 @@ public:
 
   template<bool mask_filter>
   KOKKOS_INLINE_FUNCTION
-  real_u_t prolongation_kernel(const UniformView_t grid, const int ncells_1d, const int has_ghosts, const int i, const int j, const int k) const
+  static real_u_t prolongation_kernel(const UniformView_t grid, const int ncells_1d, const int has_ghosts, const int i, const int j, const int k)
   {
     const int shift_x = 2 * ((i-has_ghosts) % 2) - 1;
     const int shift_y = 2 * ((j-has_ghosts) % 2) - 1;
@@ -2155,7 +2173,7 @@ public:
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
     Kokkos::parallel_for("Injection", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nf, Nf, Nf}),
-      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+      KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
       if (masked_cell<mask_filter>(sub_grid_fine, i, j, k))
         return;
@@ -2165,7 +2183,7 @@ public:
     pack_all<Res>(level);
     constexpr bool communicate_all = false;
     foreach_cell_exchange<Res, communicate_all>("Prolongation Unigrid", level,  
-      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+      KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
       if (masked_cell<mask_filter>(grid_fine, i, j, k))
         return;
@@ -2194,7 +2212,7 @@ public:
                                 : -1;
 
     foreach_gauss_seidel_exchange<is_red, zero_initialise, Sol>("Gauss-Seidel", level,
-      KOKKOS_CLASS_LAMBDA(const int i, const int j, const int k)
+      KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
       relax_kernel<kernel_mode, initialiser>(grid, {i,j,k}, ncells_1d, invsize2, boundary, periodic);
     });
@@ -2310,10 +2328,8 @@ public:
     exchange_int.waitall();
     
     // Persistent coarse <-> unigrid comms
-    MPI_exchange<real_u_t> comm_coarse_to_unigrid(mpi_comm, node_comm);
-    MPI_exchange<real_u_t> comm_unigrid_to_coarse(mpi_comm, node_comm);
-    this->comm_unigrid_to_coarse = comm_unigrid_to_coarse;
-    this->comm_coarse_to_unigrid = comm_coarse_to_unigrid;
+    this->comm_unigrid_to_coarse.clear();
+    this->comm_coarse_to_unigrid.clear();
     std::vector<int> send_sizes_offsets(mpi_size+1), recv_sizes_offsets(mpi_size+1);
     std::exclusive_scan(send_sizes.begin(), send_sizes.end(), send_sizes_offsets.begin(), 0);
     std::exclusive_scan(recv_sizes.begin(), recv_sizes.end(), recv_sizes_offsets.begin(), 0);
@@ -2407,19 +2423,19 @@ private:
   // without having to rewrite them for each implementation. 
   // Maybe by having a stencil provider in the theory implementation that can be called in the kernels?
   KOKKOS_INLINE_FUNCTION 
-  constexpr Kokkos::Array<real_u_t,3> uniform_stencil_coeff() const
+  static constexpr Kokkos::Array<real_u_t,3> uniform_stencil_coeff()
   {
     return Kokkos::Array<real_u_t,3>{1.0, -2.0, 1.0};
   };
   template <bool isNonPeriodicOnLeft>
   KOKKOS_INLINE_FUNCTION
-  constexpr Kokkos::Array<real_u_t,3> nonuniform_stencil_coeff() const
+  static constexpr Kokkos::Array<real_u_t,3> nonuniform_stencil_coeff()
   {
     return isNonPeriodicOnLeft ?  Kokkos::Array<real_u_t,3>{8.0/3.0, -4.0, 4.0/3.0}
                                 : Kokkos::Array<real_u_t,3>{4.0/3.0, -4.0, 8.0/3.0};  // Is Dirichlet on right
   };
   KOKKOS_INLINE_FUNCTION
-  const Kokkos::Array<real_u_t,3> asymmetric_stencil_coeff(const real_u_t& a, const real_u_t& b) const
+  static const Kokkos::Array<real_u_t,3> asymmetric_stencil_coeff(const real_u_t& a, const real_u_t& b)
   {
     constexpr real_u_t two = 2.0;
     return Kokkos::Array<real_u_t,3>{ two / (a * (a + b)), 
@@ -2429,7 +2445,7 @@ private:
 
   template<ComponentIndex3D dir, int side, VarIndex_uniform var>
   KOKKOS_INLINE_FUNCTION
-  real_u_t get_value(const UniformView_t grid, const UniformIndices_t& indices) const
+  static real_u_t get_value(const UniformView_t grid, const UniformIndices_t& indices)
   {
     static_assert(dir <= IZ, "dir should be IX, IY or IZ");
     static_assert(abs(side) == 1, "Side should be -1 or 1");
@@ -2444,7 +2460,7 @@ private:
 
   template<ComponentIndex3D dir, int side, VarIndex_uniform var>
   KOKKOS_INLINE_FUNCTION
-  real_u_t get_value_periodic(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d) const
+  static real_u_t get_value_periodic(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d)
   {
     static_assert(dir <= IZ, "dir should be IX, IY or IZ");
     static_assert(abs(side) == 1, "Side should be -1 or 1");
@@ -2465,7 +2481,8 @@ private:
 
   template<ComponentIndex3D dir, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic) const
+  static void stencil_kernel_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, 
+      real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic)
   {
     if (boundary == Boundary::UNIGRID)
     {
@@ -2539,7 +2556,8 @@ private:
   }
   template<ComponentIndex3D dir, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const int boundary, const bool is_periodic) const
+  static void stencil_kernel_masked_uniform(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, 
+    real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const int boundary, const bool is_periodic)
   {
     // TODO: Improve a bit this function
     real_u_t a(1), b(1), neighbor_mask_L(0), neighbor_mask_R(0);
@@ -2605,7 +2623,8 @@ private:
 
   template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic, const real_u_t mask) const
+  static void stencil_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, real_u_t& phi_L, 
+    real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int boundary, const bool is_periodic, const real_u_t mask)
   {
 
     static_assert((kernel_mode == KernelMode::UNIFORM) | (kernel_mode == KernelMode::MASKED_UNIFORM), "Stencil kernel on uniform grid should be 'UNIFORM' or 'MASKED_UNIFORM'");
@@ -2622,7 +2641,7 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0) const
+  static real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
   {
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
     real_u_t result(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
@@ -2639,7 +2658,7 @@ private:
 
   template <KernelMode kernel_mode, bool zero_neighbors = false>
   KOKKOS_INLINE_FUNCTION
-  real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask) const
+  static real_u_t update_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask)
   {
     real_u_t neighbors(0), stencil_diag_coeff(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
 
@@ -2665,7 +2684,7 @@ private:
 
   template <KernelMode kernel_mode, int initialiser = -1>
   KOKKOS_INLINE_FUNCTION
-  void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic) const
+  static void relax_kernel(UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic)
   {
     constexpr real_u_t w_relax(1.25);
 
@@ -3853,7 +3872,7 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
     const int i = b*lc[IX] + iCell.i();
     const int j = b*lc[IY] + iCell.j(); 
     const int k = b*lc[IZ] + iCell.k();
-    const real_t result = uniform_grids.injection_kernel<mask_filter>(grid, i, j, k);
+    const real_t result = UniformGrid::injection_kernel<mask_filter>(grid, i, j, k);
     value = result;
   });
 
