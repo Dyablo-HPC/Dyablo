@@ -135,24 +135,27 @@ public:
     }
 };
 
+/// Wrapper is needed to create Kokkos::View of pointers
+struct FieldManager_ArrayPtr{
+    real_t* ptr;
+    FieldManager_ArrayPtr& operator=(real_t* p)
+    {
+        ptr = p;
+        return *this;
+    }
+};
+
 /// Manage field ids for dynamic FieldAccessor
 template<>
 class FieldAccessor_FieldManager<DYNAMIC_FIELD_COUNT>
 {
-    /// Wrapper is needed to create Kokkos::View of pointers
-    struct ArrayPtr{
-        real_t* ptr;
-        ArrayPtr& operator=(real_t* p)
-        {
-            ptr = p;
-            return *this;
-        }
-    };
+    
 
     template< int > friend class FieldAccessor_FieldManager; // For conversions from/to FieldAccessor_FieldManager<MAX_FIELD_COUNT>
 private:
     static constexpr int MAX_FIELD_COUNT = 3;
     using FieldInfo = UserData_FieldAccessor_FieldInfo;
+    using ArrayPtr = FieldManager_ArrayPtr;
 
     Kokkos::View<ArrayPtr*> var_to_ptr_device; // Index conversion for at()
     Kokkos::View<ArrayPtr*>::host_mirror_type var_to_ptr_host;
@@ -227,6 +230,12 @@ FieldAccessor_FieldManager<MAX_FIELD_COUNT>::FieldAccessor_FieldManager(const Fi
         var_to_ptr[i] = i<_nbFields ?  o.get_ptr_host(i) : nullptr;
     }
 }
+
+struct FieldAccessor_Layout{
+    uint32_t octStride;
+    uint32_t nbOcts;
+    uint32_t nbGhosts;
+};
 
 template< bool has_intermediates, int MAX_FIELD_COUNT >
 class UserData_FieldAccessor_impl
@@ -381,11 +390,7 @@ protected:
 
     Shape_t shape;
     
-    struct Layout{
-        uint32_t octStride;
-        uint32_t nbOcts;
-        uint32_t nbGhosts;
-    };
+    using Layout = FieldAccessor_Layout;
     
     Layout layout_leaves;  
     FieldAccessor_FieldManager<MAX_FIELD_COUNT> fm_leaves;
