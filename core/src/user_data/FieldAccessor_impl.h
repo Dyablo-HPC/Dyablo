@@ -261,6 +261,7 @@ struct FieldAccessor_Layout{
     uint32_t octStride;
     uint32_t nbOcts;
     uint32_t nbGhosts;
+    uint32_t iOct_begin = 0; /// Local octant iOct is stored at iOct-iOct_begin (e.g. first octant of a patch)
 };
 
 template< bool has_intermediates, int MAX_FIELD_COUNT >
@@ -430,8 +431,9 @@ protected:
     {
         uint32_t iOct = iCell.iOct().isGhost 
                         ? iCell.iOct().iOct + layout.nbOcts
-                        : iCell.iOct().iOct;
-        
+                        : iCell.iOct().iOct - layout.iOct_begin;
+        DYABLO_ASSERT_KOKKOS_DEBUG( iCell.iOct().isGhost || iOct < layout.nbOcts, "Octant is outside of array" );
+
         return iOct * layout.octStride + iCell.iCell();
     }
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AMRBlockForeachCell.h"
+#include "user_data/FieldAccessor_impl.h"
 
 #define PATCH_LAMBDA [&]
 #define CELL_LAMBDA KOKKOS_LAMBDA
@@ -14,14 +15,54 @@ using namespace AMRBlockForeachCell_CellArray_impl;
 using CData = AMRBlockForeachCell_CData;
 
 class PatchManager;
+class CellArray_patch_Ref;
 
-class CellArray_patch : public CellArray_global
+/**
+ * FieldAccessor to the temporary array of the current patch
+ * Get it with Patch::allocate_tmp() from the Ref returned by reserve_patch_tmp()
+ **/
+class CellArray_patch : public UserData_Impl::UserData_FieldAccessor_impl<false, DEFAULT_MAX_FIELD_COUNT>
+{
+  friend CellArray_patch_Ref;
+public:
+  using Ref = CellArray_patch_Ref;
+
+  CellArray_patch() = default;
+
+private:
+  /// Accessor to `storage` (nbOctsPerGroup octants) for the group starting at octant iOct_begin
+  CellArray_patch( const CellArray_global& storage, uint32_t iOct_begin )
+  {
+    this->shape = storage.getShape();
+    this->layout_leaves = {
+      .octStride = shape.bx*shape.by*shape.bz*shape.nbFields,
+      .nbOcts = shape.nbOcts,
+      .nbGhosts = 0,
+      .iOct_begin = iOct_begin,
+    };
+    this->fm_leaves = FieldManager( storage._U );
+  }
+};
+
+/**
+ * Temporary array reserved with reserve_patch_tmp(), owns the storage shared by all patches
+ **/
+class CellArray_patch_Ref
 {
 public:
-  using Ref = CellArray_patch;
+  CellArray_patch_Ref() = default;
+  CellArray_patch_Ref( const CellArray_global& storage )
+  : storage(storage)
+  {}
 
-  CellArray_patch(){};
-  CellArray_patch(const CellArray_global& a) : CellArray_global(a) {}
+  /// Accessor for the group starting at octant iOct_begin
+  CellArray_patch get_accessor( uint32_t iOct_begin ) const
+  {
+    return CellArray_patch( storage, iOct_begin );
+  }
+
+private:
+  CellArray_global storage;
 };
 
 /**
@@ -83,10 +124,9 @@ public:
     //_pdata.member.team_barrier();
   }
 
-  KOKKOS_INLINE_FUNCTION
   CellArray_patch allocate_tmp( const CellArray_patch::Ref& array_ref ) const
   {
-    return array_ref;
+    return array_ref.get_accessor( pdata.group_begin );
   }
 };
 
@@ -114,7 +154,7 @@ public:
     DYABLO_ASSERT_HOST_RELEASE( cdata.ndim != 2 || bz==1, "bz should be 1 in 2D" );
 
     // Do not initialize View to improve first-touch behavior
-    return CellArray_patch(CellArray_global(Kokkos::ViewAllocateWithoutInitializing(name), CellArray_patch::Shape_t{ bx, by, bz, (uint32_t)nvars, nbOctsPerGroup }));
+    return CellArray_patch::Ref(CellArray_global(Kokkos::ViewAllocateWithoutInitializing(name), CellArray_patch::Shape_t{ bx, by, bz, (uint32_t)nvars, nbOctsPerGroup }));
   }  
   
   template <typename Function>
