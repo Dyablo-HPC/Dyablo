@@ -5,25 +5,11 @@
 #include "foreach_cell/ForeachCell.h"
 #include "particles/ParticleArray.h"
 #include "mpi/ViewCommunicator.h"
+#include "user_data/FieldAccessor_impl.h"
 
 namespace dyablo {
 
-/**
- * MAX_FIELD_COUNT of FieldAccessors with a dynamic number of fields
- * (e.g. UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>, UserData::getAccessor<DYNAMIC_FIELD_COUNT>())
- * Any number of fields, field indices are stored in Kokkos::Views instead of Kokkos::Arrays
- **/
-inline constexpr int DYNAMIC_FIELD_COUNT = -1;
-
-///Default MAX_FIELD_COUNT of FieldAccessors (UserData::FieldAccessor, UserData::FieldAccessor_fulltree)
-inline constexpr int DEFAULT_MAX_FIELD_COUNT = 20;
-
 namespace UserData_Impl{
-  struct UserData_Fields_Pdata;
-  template< bool has_intermediates, int MAX_FIELD_COUNT >
-  class UserData_FieldAccessor_impl;
-  struct UserData_FieldAccessor_FieldInfo;
-
   struct UserData_Particles_Pdata;
   class UserData_ParticleAccessor;
   struct UserData_ParticleAccessor_AttributeInfo;
@@ -47,8 +33,7 @@ public:
   //########################
 
   using Shape_t = ForeachCell::CellArray_global_ghosted::Shape_t;
-  /// Storage of one field : (cells per octant, octants then ghosts)
-  using FieldView_t = Kokkos::View<real_t**, Kokkos::LayoutLeft>;
+  using FieldView_t = UserData_Impl::FieldView_t;
 
   /***
    * @brief Shape of all fields in current UserData (block size, octant and ghost counts)
