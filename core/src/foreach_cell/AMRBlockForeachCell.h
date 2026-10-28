@@ -2,6 +2,7 @@
 
 #include "utils/config/ConfigMap.h"
 #include "AMRBlockForeachCell_CellArray.h"
+#include "user_data/FieldAccessor_impl.h"
 
 namespace dyablo {
 
@@ -193,6 +194,9 @@ public:
 
   using Patch = typename PatchManager_t::Patch;
   using CellArray_patch = typename PatchManager_t::CellArray_patch;
+  /// Patch temporary accessor returned by Patch::allocate_tmp() for a Ref from reserve_patch_tmp<MAX_FIELD_COUNT>()
+  template< int MAX_FIELD_COUNT >
+  using CellArray_patch_impl = typename PatchManager_t::template CellArray_patch_impl<MAX_FIELD_COUNT>;
 
 private:
   using CData = AMRBlockForeachCell_CData;
@@ -303,10 +307,12 @@ public:
    * Only CellIndexes inside the block (+ ghosts) are allowed for Arrays created with this method : 
    * For CellIndexes outside the block (when iter_space is has more ghosts, or an offset was applied),
    * CellArray::convert_index returns an index with status == invalid (no neighbor search is performed)
+   * @tparam MAX_FIELD_COUNT of the accessors returned by Patch::allocate_tmp() (DYNAMIC_FIELD_COUNT for any number of fields)
    **/
-  typename CellArray_patch::Ref reserve_patch_tmp(std::string name, int gx, int gy, int gz, int nvars)
+  template< int MAX_FIELD_COUNT = DEFAULT_MAX_FIELD_COUNT >
+  typename CellArray_patch_impl<MAX_FIELD_COUNT>::Ref reserve_patch_tmp(std::string name, int gx, int gy, int gz, int nvars)
   {
-    return patchmanager.reserve_patch_tmp(name, gx, gy, gz, nvars);
+    return patchmanager.template reserve_patch_tmp<MAX_FIELD_COUNT>(name, gx, gy, gz, nvars);
   }
 
   /**
