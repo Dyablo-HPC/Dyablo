@@ -139,7 +139,7 @@ public:
       PatchArray Qgroup = patch.allocate_tmp(Qgroup_);
 
       // 1- Copy non ghosted array Uin into temporary ghosted Ugroup with two ghosts
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const CellIndex& iCell_Ugroup)
       {
           copyGhostBlockCellData<ndim, State>(
           Uin, iCell_Ugroup, 
@@ -149,7 +149,7 @@ public:
       });
 
       // 2- Convert to primitives
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const CellIndex& iCell_Ugroup)
       { 
         compute_primitives<ndim, State>(gamma0, Ugroup, iCell_Ugroup, Qgroup);
       });

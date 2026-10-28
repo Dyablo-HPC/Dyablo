@@ -160,7 +160,7 @@ public:
       ForeachCell::CellArray_patch Qgroup = patch.allocate_tmp(Qgroup_);  
 
       // Copy non ghosted array Uin into temporary ghosted Ugroup with two ghosts
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const ForeachCell::CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const ForeachCell::CellIndex& iCell_Ugroup)
       {
           copyGhostBlockCellData<ndim, HydroState>(
           Uin, iCell_Ugroup, 
@@ -169,7 +169,7 @@ public:
           Ugroup);
       });
 
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const CellIndex& iCell_Ugroup)
       { 
         compute_primitives<ndim, PrimState, ConsState>(Ugroup, iCell_Ugroup, Qgroup, gamma0, smallr, smallp);
       });

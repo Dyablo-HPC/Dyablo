@@ -142,7 +142,7 @@ public:
     {
       PatchArray Qpatch = patch.allocate_tmp(Qpatch_);
 
-      patch.foreach_cell( Qpatch, 
+      patch.foreach_cell( Qpatch.getShape(), 
         CELL_LAMBDA( const CellIndex& iCell_Qpatch )
       {
         ForeachCell::SearchMode_neighbor search_neighbor_origin( cellmetadata.getLightOctree(), ForeachCell::SearchMode_neighbor::ORIGIN );
