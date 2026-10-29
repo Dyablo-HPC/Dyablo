@@ -20,7 +20,6 @@ namespace dyablo {
 
 namespace{
 
-using GhostedArray = ForeachCell::CellArray_global_ghosted;
 using CellIndex = ForeachCell::CellIndex;
 using FieldArray = UserData::FieldAccessor;
  
@@ -51,25 +50,29 @@ public:
   {
     real_t dt = scalar_data.get<real_t>("dt");
     int ndim = foreach_cell.getDim();
- 
-    using GhostedArray = ForeachCell::CellArray_global_ghosted;
 
     Policy policy( this->policy_params, scalar_data );
     ForeachCell& foreach_cell = this->foreach_cell;
-    
+
     int nb_ghosts = 1;
     GhostCommunicator ghost_comm(foreach_cell.get_amr_mesh(), U.getShape(), nb_ghosts );
 
     timers.get("HyperbolicUpdate_hancock_oneneighbor").start();
 
+    // Temporary fields
+    int nbFields_prim = State_traits<PrimState>::nvars;
+    auto Q_tmp = U.new_temporary_fields( "hancock_Q", nbFields_prim );
+    auto Slopes_x_tmp = U.new_temporary_fields( "hancock_Slopes_x", nbFields_prim );
+    auto Slopes_y_tmp = U.new_temporary_fields( "hancock_Slopes_y", nbFields_prim );
+    auto Slopes_z_tmp = U.new_temporary_fields( "hancock_Slopes_z", (ndim == 3) ? nbFields_prim : 0 );
+
     UserData::FieldAccessor Uin = policy.getUin(U);
     UserData::FieldAccessor Uout = policy.getUout(U);
-    uint32_t nbFields_prim = State_traits<PrimState>::nvars;
-    
-    GhostedArray Q = foreach_cell.allocate_ghosted_array( "Q", nbFields_prim );
+
+    FieldArray Q = Q_tmp.getAccessor();
 
     // Fill Q with primitive variables
-    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::convertToPrimitives", Q, 
+    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::convertToPrimitives", Q.getShape(),
       KOKKOS_LAMBDA(const CellIndex& iCell_Q)
     { 
       ConsState uLoc = policy.getConsState( Uin, iCell_Q );
@@ -80,16 +83,16 @@ public:
     ghost_comm.exchange_ghosts(Q);
 
     // Create arrays to store slopes
-    GhostedArray Slopes_x = foreach_cell.allocate_ghosted_array( "Slopes_x", nbFields_prim );
-    GhostedArray Slopes_y = foreach_cell.allocate_ghosted_array( "Slopes_Y", nbFields_prim );
-    GhostedArray Slopes_z;
+    FieldArray Slopes_x = Slopes_x_tmp.getAccessor();
+    FieldArray Slopes_y = Slopes_y_tmp.getAccessor();
+    FieldArray Slopes_z;
     if(ndim == 3)
-      Slopes_z = foreach_cell.allocate_ghosted_array( "Slopes_z", nbFields_prim );
+      Slopes_z = Slopes_z_tmp.getAccessor();
 
     ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
 
     // Fill slope arrays
-    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::compute_slopes", Q, 
+    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::compute_slopes", Q.getShape(),
       KOKKOS_LAMBDA(const CellIndex& iCell_Q)
     { 
       const auto& lmesh = cellmetadata.getLightOctree();
@@ -158,7 +161,7 @@ public:
       ghost_comm.exchange_ghosts(Slopes_z);
 
     // Compute flux and update Uout
-    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::flux_and_update", Q, 
+    foreach_cell.foreach_cell("HyperbolicUpdate_hancock_oneneighbor::flux_and_update", Q.getShape(),
       KOKKOS_LAMBDA(const CellIndex& iCell)
     { 
       ForeachCell::SearchMode_neighbor search_neighbor( cellmetadata.getLightOctree(), ForeachCell::SearchMode_neighbor::CLOSEST );
