@@ -21,6 +21,7 @@ namespace UserData_Impl{
  * A backup (backup_and_reshape()) shares the pool of the new UserData : it doesn't allocate,
  * but the old fields it releases (remap, load balancing) are reused for the new fields.
  * Only views that fit the current target size (set by reshape()) are kept, others are deallocated.
+ * Also counts the views in use (acquired and not released yet) and the highwater of this count.
  **/
 class FieldPool
 {
@@ -36,6 +37,9 @@ public:
     /// Get a 0-initialized view with at least nbOcts_tot octants (recycled when possible)
     FieldView_t acquire( const std::string& label, uint32_t nbCellsPerOct, uint32_t nbOcts_tot )
     {
+      nb_in_use++;
+      nb_in_use_highwater = std::max( nb_in_use_highwater, nb_in_use );
+
       auto it = std::find_if( views.begin(), views.end(), [&](const FieldView_t& v){
         return v.extent(0) == nbCellsPerOct
             && v.extent(1) >= nbOcts_tot
@@ -54,11 +58,20 @@ public:
       return res;
     }
 
-    /// Give back a view that is not used anymore. It is deallocated if it doesn't fit the current target.
+    /// Give back a view from acquire() that is not used anymore. It is deallocated if it doesn't fit the current target.
     void release( const FieldView_t& view )
     {
+      DYABLO_ASSERT_HOST_DEBUG( nb_in_use > 0, "FieldPool::release() : more views released than acquired" );
+      nb_in_use--;
+
       if( fits_target(view) )
         views.push_back(view);
+    }
+
+    /// Highest number of views in use at the same time
+    uint32_t get_nb_in_use_highwater() const
+    {
+      return nb_in_use_highwater;
     }
 
 private:
@@ -72,6 +85,8 @@ private:
     uint32_t nbCellsPerOct = 0;
     uint32_t nbOcts_tot = 0;
     std::vector<FieldView_t> views;
+    uint32_t nb_in_use = 0;
+    uint32_t nb_in_use_highwater = 0;
 };
 
 struct UserData_Fields_Pdata
@@ -83,8 +98,19 @@ private:
     using FieldMap_t =  std::map<std::string, FieldView_t>;
 
 public:
-    UserData_Fields_Pdata( const UserData_Fields_Pdata& ) = default;
+    UserData_Fields_Pdata( const UserData_Fields_Pdata& ) = delete; // Copies would share fields and release them twice
     UserData_Fields_Pdata( UserData_Fields_Pdata&& ) = default;
+
+    ~UserData_Fields_Pdata()
+    {
+      // Release remaining fields to keep the pool's count of views in use right (pools are null when moved-from)
+      if( this->pool_leaves )
+        for( const auto& [name, view] : this->fields )
+          this->pool_leaves->release( view );
+      if( this->pool_intermediates )
+        for( const auto& [name, view] : this->fields_intermediate )
+          this->pool_intermediates->release( view );
+    }
 
     UserData_Fields_Pdata( ForeachCell& foreach_cell )
     :   foreach_cell(foreach_cell),
@@ -239,6 +265,11 @@ public:
       return this->fields_intermediate.size();
     }
 
+    uint32_t max_allocated_nbFields() const
+    {
+      return this->pool_leaves->get_nb_in_use_highwater();
+    }
+
     /// Update shape to match updated AMRmesh, clear allocations
     void reshape()
     {
@@ -261,6 +292,9 @@ public:
       DYABLO_ASSERT_HOST_RELEASE( 0 == this->nbFields_intermediates(), "UserData::backup_and_reshape : Keeping intermediates between iterations is not supported yet" );
 
       UserData_Fields_Pdata pdata_old(std::move(*this));
+      // Moved-from maps are unspecified : make sure reshape() doesn't release fields now owned by the backup
+      this->fields.clear();
+      this->fields_intermediate.clear();
       // Backup only releases into the pools : old fields it deletes are recycled for the new fields if they fit the new shape
       this->pool_leaves = pdata_old.pool_leaves;
       this->pool_intermediates = pdata_old.pool_intermediates;
@@ -278,19 +312,25 @@ public:
       Shape_t shape_new = pdata_new.getShape();
 
       // Loadbalance fields one by one to avoid all old and new fields living in memory at the same time
-      for( auto& [name, view_old] : pdata_old.fields )
+      while( !pdata_old.fields.empty() )
       {
+        // Old field is removed from pdata_old so that it is not released again when pdata_old is destroyed
+        auto node_old = pdata_old.fields.extract( pdata_old.fields.begin() );
+        const std::string& name = node_old.key();
+        FieldView_t& view_old = node_old.mapped();
+
         this->new_fields({name});
         FieldView_t& view_new = this->fields.at( name );
 
-        auto Uold = Kokkos::subview( view_old, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_old.nbOcts) );
-        auto Unew = Kokkos::subview( view_new, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_new.nbOcts) );
+        {
+          auto Uold = Kokkos::subview( view_old, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_old.nbOcts) );
+          auto Unew = Kokkos::subview( view_new, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_new.nbOcts) );
 
-        ghost_comm.exchange_ghosts<1>(Uold, Unew);
+          ghost_comm.exchange_ghosts<1>(Uold, Unew);
+        }
 
         // Recycle old view for the next field (or deallocate it if it doesn't fit the new shape)
         pdata_old.pool_leaves->release( view_old );
-        view_old = FieldView_t();
       }
     }
 
@@ -403,6 +443,11 @@ void UserData::exchange_loadbalance( const ViewCommunicator& ghost_comm )
 int UserData::nbFields() const
 {
   return this->fields.pdata->nbFields();
+}
+
+uint32_t UserData::max_allocated_nbFields() const
+{
+  return this->fields.pdata->max_allocated_nbFields();
 }
 
 UserData UserData::backup_and_reshape()

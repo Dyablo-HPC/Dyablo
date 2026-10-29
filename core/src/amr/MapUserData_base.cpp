@@ -1,5 +1,7 @@
 #include "MapUserData_base.h"
 
+#include <algorithm>
+
 #include "amr/CellIndexRemapper.h"
 #include "user_data/UserData.h"
 #include "user_data/FieldAccessor.h"
@@ -102,24 +104,34 @@ void MapUserData_base::remap( UserData& user_data )
   UserData user_data_old = user_data.backup_and_reshape();
   UserData& user_data_new = user_data;
 
-  // Remap fields one by one to avoid having too many old+new fields allocated together at once
-  // TODO : batching
-  for( const std::string& field_name : user_data_old.getEnabledFields() )
+  // Remap fields by batches, as large as possible without exceeding the highest number of fields used so far
+  size_t batch_size = std::clamp<int>( (int)user_data_new.max_allocated_nbFields() - user_data_old.nbFields(), 1, DEFAULT_MAX_FIELD_COUNT );
+  std::set<std::string> fields_to_remap = user_data_old.getEnabledFields();
+  while( !fields_to_remap.empty() )
   {
-    user_data_new.new_fields({field_name});
-    
-    { // Scope is important to release Uold before calling delete_field()
-      enum VarIndex_field {Ifield};
-      auto Uold = user_data_old.getAccessor({{field_name, Ifield}});
-      auto Unew = user_data_new.getAccessor({{field_name, Ifield}});
-      
-      this->ghost_comm_full->exchange_ghosts_subset(Uold, subset);
-      
-      // Actually remap current field
-      remap_aux( Uold, Unew, remapper );
-    } 
+    std::set<std::string> batch;
+    std::vector<UserData::FieldAccessor_FieldInfo> fields_info;
+    while( !fields_to_remap.empty() && batch.size() < batch_size )
+    {
+      std::string field_name = fields_to_remap.extract( fields_to_remap.begin() ).value();
+      fields_info.push_back( {field_name, (VarIndex)batch.size()} );
+      batch.insert( field_name );
+    }
 
-    user_data_old.delete_field(field_name);
+    user_data_new.new_fields(batch);
+
+    { // Scope is important to release Uold before calling delete_field()
+      auto Uold = user_data_old.getAccessor(fields_info);
+      auto Unew = user_data_new.getAccessor(fields_info);
+
+      this->ghost_comm_full->exchange_ghosts_subset(Uold, subset);
+
+      // Actually remap current batch
+      remap_aux( Uold, Unew, remapper );
+    }
+
+    for( const std::string& field_name : batch )
+      user_data_old.delete_field(field_name);
   }
 }
 

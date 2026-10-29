@@ -95,6 +95,12 @@ public:
    ***/
   int nbFields() const;
 
+  /***
+   * @brief Highest number of fields that existed at the same time in this UserData and its backups (backup_and_reshape())
+   * Use it to size batches of new fields : subtract nbFields() of this UserData and of its backups
+   ***/
+  uint32_t max_allocated_nbFields() const;
+
   using FieldAccessor_FieldInfo = UserData_Impl::UserData_FieldAccessor_FieldInfo;
 
   template< int MAX_FIELD_COUNT > 
