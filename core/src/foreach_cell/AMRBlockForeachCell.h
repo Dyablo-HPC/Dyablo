@@ -287,6 +287,7 @@ public:
   //   return CellArray_global{U, bx, by, bz, (uint32_t)U.extent(2), fm};
   // }
 
+  [[deprecated("Use UserData::new_temporary_fields() and its accessor instead")]]
   CellArray_global_ghosted allocate_ghosted_array( const std::string& name, uint32_t nbFields )
   {
     const CData& cdata = this->cdata;
