@@ -63,7 +63,10 @@ void run_test(int ndim)
   
   enum VarIndex_test{S, CX, CY, CZ, COUNT};
 
-  ForeachCell::CellArray_global_ghosted U = foreach_cell.allocate_ghosted_array("U", VarIndex_test::COUNT);
+  using CellArray = ForeachCell::CellArray_global_ghosted;
+  CellArray U( "U", CellArray::Shape_t{
+    foreach_cell.blockSize()[IX], foreach_cell.blockSize()[IY], foreach_cell.blockSize()[IZ],
+    (uint32_t)VarIndex_test::COUNT, (uint32_t)amr_mesh->getNumOctants(), (uint32_t)amr_mesh->getNumGhosts(), 0 } );
   ForeachCell::CellMetaData cmd = foreach_cell.getCellMetaData();
 
   // Initialize U

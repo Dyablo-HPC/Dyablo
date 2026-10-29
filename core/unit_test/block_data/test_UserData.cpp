@@ -237,7 +237,12 @@ void test_accessor_conversions()
 
   // CellArray -> accessor : VarIndex i are field i of the array
   {
-    ForeachCell::CellArray_global_ghosted A = foreach_cell.allocate_ghosted_array( "A", 3 );
+    // This tests CellArray itself : construct it directly instead of using temporary fields
+    ForeachCell::CellArray_global_ghosted::Shape_t A_shape = U.getShape();
+    A_shape.nbFields = 3;
+    A_shape.nbIntermediateOcts = 0;
+    A_shape.nbIntermediateGhosts = 0;
+    ForeachCell::CellArray_global_ghosted A( "A", A_shape );
     foreach_cell.foreach_cell( "Init A", A.getShape(),
       KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell )
     {

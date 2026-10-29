@@ -127,7 +127,9 @@ public:
 
     std::cout << "Initialize User Data..." << std::endl;
     ForeachCell foreach_cell(*amr_mesh, *configMap);
-    U = foreach_cell.allocate_ghosted_array("U", VarIndex_test::COUNT);
+    U = ForeachCell::CellArray_global_ghosted( "U", ForeachCell::CellArray_global_ghosted::Shape_t{
+      foreach_cell.blockSize()[IX], foreach_cell.blockSize()[IY], foreach_cell.blockSize()[IZ],
+      (uint32_t)VarIndex_test::COUNT, nbOcts, (uint32_t)amr_mesh->getNumGhosts(), 0 } );
     int bx = U.getShape().bx;
     int by = U.getShape().by;
     int bz = U.getShape().bz;

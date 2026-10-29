@@ -100,7 +100,12 @@ void run_test()
   std::cout << "Allocate U..." << std::endl;
   
   enum VarIndex_U { IU, IV, IW, COUNT };
-  ForeachCell::CellArray_global_ghosted U = foreach_cell.allocate_ghosted_array("U", VarIndex_U::COUNT);
+  using CellArray = ForeachCell::CellArray_global_ghosted;
+  CellArray::Shape_t U_shape{
+    foreach_cell.blockSize()[IX], foreach_cell.blockSize()[IY], foreach_cell.blockSize()[IZ],
+    (uint32_t)VarIndex_U::COUNT, (uint32_t)amr_mesh->getNumOctants(), (uint32_t)amr_mesh->getNumGhosts(), 0 };
+  CellArray U( "U", U_shape );
+  CellArray U2( "U2", U_shape );
   std::cout << "Fill U..." << std::endl;
   {
     foreach_cell.foreach_cell( "Fill_U", U, 
@@ -114,7 +119,6 @@ void run_test()
   }
 
   std::cout << "Apply stencil..." << std::endl;
-  ForeachCell::CellArray_global_ghosted U2 = foreach_cell.allocate_ghosted_array("U2", VarIndex_U::COUNT);
   foreach_cell.foreach_cell( "Stencil_U2", U, 
     KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell )
   {
