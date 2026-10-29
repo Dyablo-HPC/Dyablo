@@ -15,6 +15,44 @@ namespace UserData_Impl{
   struct UserData_ParticleAccessor_AttributeInfo;
 } //namespace UserData_Impl
 
+class UserData;
+
+namespace UserData_Impl{
+
+/***
+ * @brief Handle to temporary fields created by UserData::new_temporary_fields() : the fields are deleted when it is destroyed
+ * The UserData must outlive the handle, the handle must outlive the accessors created with getAccessor()
+ ***/
+class UserData_TemporaryFields
+{
+public:
+  /// Same as user_data.new_temporary_fields( prefix, nbFields )
+  UserData_TemporaryFields( UserData& user_data, const std::string& prefix, int nbFields );
+  UserData_TemporaryFields( UserData_TemporaryFields&& o );
+  UserData_TemporaryFields( const UserData_TemporaryFields& ) = delete;
+  UserData_TemporaryFields& operator=( const UserData_TemporaryFields& ) = delete;
+  ~UserData_TemporaryFields();
+
+  /// Delete the fields before the handle is destroyed. Accessors to these fields become invalid
+  void free();
+
+  /// Fields info to use with UserData::getAccessor() : field i has VarIndex i
+  const std::vector<UserData_FieldAccessor_FieldInfo>& getFieldsInfo() const
+  {
+    return fields_info;
+  }
+
+  /// Accessor to all the temporary fields : field i has VarIndex i (defined after UserData)
+  template< int MAX_FIELD_COUNT = DEFAULT_MAX_FIELD_COUNT >
+  UserData_FieldAccessor_impl<false, MAX_FIELD_COUNT> getAccessor() const;
+
+private:
+  UserData* user_data;
+  std::vector<UserData_FieldAccessor_FieldInfo> fields_info;
+};
+
+} //namespace UserData_Impl
+
 class UserData
 {
 public:
@@ -34,6 +72,7 @@ public:
 
   using Shape_t = ForeachCell::CellArray_global_ghosted::Shape_t;
   using FieldView_t = UserData_Impl::FieldView_t;
+  using FieldAccessor_FieldInfo = UserData_Impl::UserData_FieldAccessor_FieldInfo;
 
   /***
    * @brief Shape of all fields in current UserData (block size, octant and ghost counts)
@@ -101,8 +140,6 @@ public:
    ***/
   uint32_t max_allocated_nbFields() const;
 
-  using FieldAccessor_FieldInfo = UserData_Impl::UserData_FieldAccessor_FieldInfo;
-
   template< int MAX_FIELD_COUNT > 
   using FieldAccessor_impl = UserData_Impl::UserData_FieldAccessor_impl<false, MAX_FIELD_COUNT>;
   using FieldAccessor = FieldAccessor_impl<DEFAULT_MAX_FIELD_COUNT>; /// FieldAccessor with only leaves
@@ -147,6 +184,13 @@ public:
    * @note Deprecated : replaced by getAccessor_fulltree
    ***/
    [[deprecated]] FieldAccessor_fulltree getAccessor_intermediates( const std::vector<FieldAccessor_FieldInfo>& fields_info ) const;
+
+  using TemporaryFields = UserData_Impl::UserData_TemporaryFields; /// Handle to temporary fields (see UserData_TemporaryFields)
+
+  /***
+   * @brief Add temporary fields named `prefix0`...`prefix<nbFields-1>`, deleted when the returned handle is destroyed
+   ***/
+  TemporaryFields new_temporary_fields( const std::string& prefix, int nbFields );
 
   /***
    * @brief Move all fields to a new UserData, then resize this UserData to the current AMR mesh
@@ -261,6 +305,13 @@ private:
 
   UserData( Fields&& fields, Particles&& particles );
 };
+
+template< int MAX_FIELD_COUNT >
+UserData_Impl::UserData_FieldAccessor_impl<false, MAX_FIELD_COUNT> UserData_Impl::UserData_TemporaryFields::getAccessor() const
+{
+  DYABLO_ASSERT_HOST_RELEASE( user_data, "TemporaryFields::getAccessor() : fields were freed or moved" );
+  return user_data->getAccessor<MAX_FIELD_COUNT>( fields_info );
+}
 
 
 } //namespace dyablo

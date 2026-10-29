@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 #include "misc/Dyablo_assert.h"
@@ -428,6 +429,44 @@ void UserData::move_field( const std::string& dest, const std::string& src )
 void UserData::delete_field( const std::string& name )
 {
   this->fields.pdata->delete_field(name);
+}
+
+UserData_Impl::UserData_TemporaryFields::UserData_TemporaryFields( UserData& user_data, const std::string& prefix, int nbFields )
+  : user_data( &user_data )
+{
+  std::set<std::string> names;
+  for( int i=0; i<nbFields; i++ )
+  {
+    std::string name = prefix + std::to_string(i);
+    fields_info.push_back( {name, i} );
+    names.insert( name );
+  }
+  user_data.new_fields( names );
+}
+
+UserData_Impl::UserData_TemporaryFields::UserData_TemporaryFields( UserData_TemporaryFields&& o )
+  : user_data( std::exchange(o.user_data, nullptr) ),
+    fields_info( std::move(o.fields_info) )
+{}
+
+UserData_Impl::UserData_TemporaryFields::~UserData_TemporaryFields()
+{
+  this->free();
+}
+
+void UserData_Impl::UserData_TemporaryFields::free()
+{
+  if( !user_data )
+    return; // Already freed, or moved
+  for( const auto& [name, id] : fields_info )
+    user_data->delete_field(name);
+  user_data = nullptr;
+  fields_info.clear();
+}
+
+UserData::TemporaryFields UserData::new_temporary_fields( const std::string& prefix, int nbFields )
+{
+  return TemporaryFields( *this, prefix, nbFields );
 }
 
 void UserData::clear_intermediates()
