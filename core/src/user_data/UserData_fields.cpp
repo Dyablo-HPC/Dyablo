@@ -1,10 +1,13 @@
 #include "FieldAccessor.h"
 
+#include <algorithm>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <vector>
 
 #include "misc/Dyablo_assert.h"
+#include "user_data/FieldAccessor_impl.h"
 #include "user_data/UserData.h"
 #include "utils/config/ConfigMap.h"
 #include "foreach_cell/ForeachCell.h"
@@ -13,12 +16,73 @@ namespace dyablo {
 
 namespace UserData_Impl{
 
+/**
+ * Recycles field allocations from deleted fields to new fields.
+ * A backup (backup_and_reshape()) shares the pool of the new UserData : it doesn't allocate,
+ * but the old fields it releases (remap, load balancing) are reused for the new fields.
+ * Only views that fit the current target size (set by reshape()) are kept, others are deallocated.
+ **/
+class FieldPool
+{
+public:
+    /// Set the size of the views to keep, deallocate views that don't fit anymore
+    void set_target( uint32_t nbCellsPerOct, uint32_t nbOcts_tot )
+    {
+      this->nbCellsPerOct = nbCellsPerOct;
+      this->nbOcts_tot = nbOcts_tot;
+      std::erase_if( views, [&](const FieldView_t& v){ return !fits_target(v); } );
+    }
+
+    /// Get a 0-initialized view with at least nbOcts_tot octants (recycled when possible)
+    FieldView_t acquire( const std::string& label, uint32_t nbCellsPerOct, uint32_t nbOcts_tot )
+    {
+      auto it = std::find_if( views.begin(), views.end(), [&](const FieldView_t& v){
+        return v.extent(0) == nbCellsPerOct
+            && v.extent(1) >= nbOcts_tot
+            && v.use_count() == 1; // Don't recycle views still referenced elsewhere
+      });
+
+      if( it == views.end() )
+      {
+        // ~5% overallocation so that views can be recycled when the mesh grows slightly
+        return FieldView_t( label, nbCellsPerOct, nbOcts_tot + nbOcts_tot/20 + 1 );
+      }
+
+      FieldView_t res = *it;
+      views.erase(it);
+      Kokkos::deep_copy(res, 0);
+      return res;
+    }
+
+    /// Give back a view that is not used anymore. It is deallocated if it doesn't fit the current target.
+    void release( const FieldView_t& view )
+    {
+      if( fits_target(view) )
+        views.push_back(view);
+    }
+
+private:
+    bool fits_target( const FieldView_t& v ) const
+    {
+      return v.extent(0) == nbCellsPerOct
+          && v.extent(1) >= nbOcts_tot
+          && v.extent(1) <= nbOcts_tot + nbOcts_tot/4 + 1; // Don't keep views that waste too much memory
+    }
+
+    uint32_t nbCellsPerOct = 0;
+    uint32_t nbOcts_tot = 0;
+    std::vector<FieldView_t> views;
+};
+
 struct UserData_Fields_Pdata
 {
 public:
     using FieldView_t = UserData::FieldView_t;
     using Shape_t = UserData::Shape_t;
+private:
+    using FieldMap_t =  std::map<std::string, FieldView_t>;
 
+public:
     UserData_Fields_Pdata( const UserData_Fields_Pdata& ) = default;
     UserData_Fields_Pdata( UserData_Fields_Pdata&& ) = default;
 
@@ -33,8 +97,12 @@ public:
           .nbGhosts = foreach_cell.get_amr_mesh().getNumGhosts(),
           .nbIntermediateOcts = foreach_cell.get_amr_mesh().getNumIntermediates(),
           .nbIntermediateGhosts = foreach_cell.get_amr_mesh().getNumIntermediateGhosts(),
-        }
-    {}
+        },
+        pool_leaves( std::make_shared<FieldPool>() ),
+        pool_intermediates( std::make_shared<FieldPool>() )
+    {
+      update_pool_targets();
+    }
 
     /// Shape of all fields, nbFields is the number of leaf fields
     const Shape_t getShape() const
@@ -47,7 +115,8 @@ public:
     static void new_fields_aux( const std::set<std::string>& names,
                                 const Shape_t& shape,
                                 bool intermediates,
-                                std::map<std::string, FieldView_t>& fields,
+                                FieldMap_t& fields,
+                                FieldPool& pool,
                                 ForeachCell& foreach_cell)
     {
       {
@@ -69,11 +138,8 @@ public:
       for( const std::string& name : names )
       {
         DYABLO_ASSERT_HOST_RELEASE( !fields.contains(name), "UserData_fields::new_fields() - field already exists : " << name );
-        
-        std::string label = std::string("UserData_field_") + name;
-        FieldView_t field_view(label, nbCellsPerOct, nbOcts_tot);
 
-        fields[name] = field_view;
+        fields[name] = pool.acquire( "UserData_field", nbCellsPerOct, nbOcts_tot );
       }
     }
 
@@ -83,12 +149,12 @@ public:
      **/
     void new_fields( const std::set<std::string>& names)
     {
-      new_fields_aux(names,getShape(),false,this->fields,this->foreach_cell);
+      new_fields_aux(names,getShape(),false,this->fields,*this->pool_leaves,this->foreach_cell);
     }
 
     void new_intermediate_fields( const std::set<std::string>& names)
     {
-      new_fields_aux(names,getShape(),true,this->fields_intermediate,this->foreach_cell);
+      new_fields_aux(names,getShape(),true,this->fields_intermediate,*this->pool_intermediates,this->foreach_cell);
     }
 
     /// Check if field exists
@@ -137,17 +203,28 @@ public:
     {
       DYABLO_ASSERT_HOST_RELEASE( this->has_field(src), "UserData_fields::move_field() - field doesn't exist : " << src);
 
+      if( dest == src )
+        return;
+      if( this->has_field(dest) )
+        this->delete_field(dest);
+
       this->fields[ dest ] = this->fields.at( src );
-      this->fields.erase( src );
+      this->fields.erase(src);
     }
 
     void delete_field( const std::string& name )
     {
-      this->fields.erase( name );
+      DYABLO_ASSERT_HOST_RELEASE( this->has_field(name), "UserData_fields::delete_field() - field doesn't exist : " << name);
+
+      auto& field = this->fields.at(name);
+      this->pool_leaves->release(field);
+      this->fields.erase(name);
     }
 
     void clear_intermediates()
     {
+      for( const auto& [name, view] : this->fields_intermediate )
+        this->pool_intermediates->release( view );
       this->fields_intermediate.clear();
     }
 
@@ -171,6 +248,10 @@ public:
       this->shape.nbGhosts = foreach_cell.get_amr_mesh().getNumGhosts();
       this->shape.nbIntermediateOcts = foreach_cell.get_amr_mesh().getNumIntermediates();
       this->shape.nbIntermediateGhosts = foreach_cell.get_amr_mesh().getNumIntermediateGhosts();
+      update_pool_targets();
+
+      for( const auto& [name, view] : this->fields )
+        this->pool_leaves->release( view );
       this->fields.clear();
       this->fields_intermediate.clear();
     }
@@ -180,6 +261,9 @@ public:
       DYABLO_ASSERT_HOST_RELEASE( 0 == this->nbFields_intermediates(), "UserData::backup_and_reshape : Keeping intermediates between iterations is not supported yet" );
 
       UserData_Fields_Pdata pdata_old(std::move(*this));
+      // Backup only releases into the pools : old fields it deletes are recycled for the new fields if they fit the new shape
+      this->pool_leaves = pdata_old.pool_leaves;
+      this->pool_intermediates = pdata_old.pool_intermediates;
       this->reshape();
 
       return pdata_old;
@@ -193,23 +277,20 @@ public:
       Shape_t shape_old = pdata_old.getShape();   
       Shape_t shape_new = pdata_new.getShape();
 
-      uint32_t nbCellPerOct = shape_new.bx * shape_new.by * shape_new.bz;
-      uint32_t nbOcts_total_new = shape_new.nbOcts + shape_new.nbGhosts;
-
       // Loadbalance fields one by one to avoid all old and new fields living in memory at the same time
-      // TODO : batching
       for( auto& [name, view_old] : pdata_old.fields )
       {
-        FieldView_t view_new( view_old.label(), nbCellPerOct, nbOcts_total_new );
-
-        pdata_new.fields[name] = view_new;
+        this->new_fields({name});
+        FieldView_t& view_new = this->fields.at( name );
 
         auto Uold = Kokkos::subview( view_old, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_old.nbOcts) );
         auto Unew = Kokkos::subview( view_new, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_new.nbOcts) );
 
         ghost_comm.exchange_ghosts<1>(Uold, Unew);
 
-        view_old = FieldView_t(); // Deallocate old view before going to the next.
+        // Recycle old view for the next field (or deallocate it if it doesn't fit the new shape)
+        pdata_old.pool_leaves->release( view_old );
+        view_old = FieldView_t();
       }
     }
 
@@ -230,9 +311,19 @@ public:
 
     Shape_t shape; /// nbFields is not updated, use getShape()
     
-    using FieldMap_t =  std::map<std::string, FieldView_t>;
     FieldMap_t fields;
     FieldMap_t fields_intermediate;
+
+    std::shared_ptr<FieldPool> pool_leaves;
+    std::shared_ptr<FieldPool> pool_intermediates;
+
+private:
+    void update_pool_targets()
+    {
+      uint32_t nbCellsPerOct = shape.bx*shape.by*shape.bz;
+      this->pool_leaves->set_target( nbCellsPerOct, shape.nbOcts + shape.nbGhosts );
+      this->pool_intermediates->set_target( nbCellsPerOct, shape.nbIntermediateOcts + shape.nbIntermediateGhosts );
+    }
 };
 
 } //namespace UserData_Impl
