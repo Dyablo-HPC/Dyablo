@@ -203,7 +203,7 @@ void run_test()
 
   std::cout << "Check U2..." << std::endl;
   auto Udevice = U.subview_U();
-  auto U2device = U.subview_U();
+  auto U2device = U2.subview_U();
   auto Uhost = Kokkos::create_mirror_view(Udevice);
   auto U2host = Kokkos::create_mirror_view(U2device);
   Kokkos::deep_copy( Uhost, Udevice );
