@@ -2754,10 +2754,11 @@ public:
   template <KernelMode kernel_mode> void residual(const level_t level, IterationSpace_levels& iterationspace_levels); 
   template <KernelMode kernel_mode, bool zero_initialise = false> void gauss_seidel(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode, bool zero_initialise, bool is_red> void gauss_seidel_color(const level_t level, IterationSpace_levels& iterationspace_levels);
-  template <KernelMode kernel_mode, int initialiser = -1, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2); 
-  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t rhs, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0);
-  template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const real_t phi_C, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask = 0); 
-  template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const real_t mask = 0); 
+  template <KernelMode kernel_mode, int initialiser = -1, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2, const Kokkos::Array<bool, 3>& periodic); 
+  template <KernelMode kernel_mode, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t rhs, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const Kokkos::Array<bool, 3>& periodic, const real_t mask = 0);
+  template <KernelMode kernel_mode, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static real_t operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const real_t phi_C, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const Kokkos::Array<bool, 3>& periodic, const real_t mask = 0); 
+  template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_old(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const bool periodic, const real_t mask = 0); 
+  template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors = false, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const bool periodic, const real_t mask = 0); 
   template <bool zero_neighbors, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_uniform(const Array_t& Ufulltree, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
   template <ComponentIndex3D dir, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_amr(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const CellIndex& iCell_L, const CellIndex& iCell_R, const CellIndex::Status& status_L, const CellIndex::Status& status_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
   template <bool zero_neighbors = false, typename Array_t> KOKKOS_INLINE_FUNCTION static void stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R); 
@@ -4323,6 +4324,8 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
   constexpr bool without_intermediates_local = false;
   constexpr bool without_leaves_ghost = false;
   constexpr bool without_intermediates_ghost = false;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)}; 
 
   if constexpr (kernel_mode == KernelMode::UNIFORM)
   {
@@ -4334,7 +4337,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t rhs = dyablo_tuple_get<1>(values);
       const real_t phi_C = dyablo_tuple_get<2>(values);
-      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = rhs - operator_value;
     });
   }
@@ -4348,7 +4351,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t rhs = dyablo_tuple_get<1>(values);
       const real_t phi_C = dyablo_tuple_get<2>(values);
-      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = rhs - operator_value;
     });
     const auto iter_space_level_inter = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
@@ -4359,7 +4362,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t rhs = dyablo_tuple_get<1>(values);
       const real_t phi_C = dyablo_tuple_get<2>(values);
-      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = rhs - operator_value;
     });
   }
@@ -4375,7 +4378,7 @@ void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels
       const real_t phi_C = dyablo_tuple_get<2>(values);
       const real_t mask = dyablo_tuple_get<3>(values);
       if (mask <= 0) return;
-      const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, mask);
+      const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic, mask);
       residual = rhs - operator_value;
     });
   }
@@ -4416,6 +4419,8 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
   constexpr bool without_intermediates_local = false;
   constexpr bool without_leaves_ghost = false;
   constexpr bool without_intermediates_ghost = false;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)}; 
 
   if constexpr (kernel_mode == KernelMode::UNIFORM)
   {
@@ -4426,7 +4431,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
       auto values = Ufulltree.at(iCell, Iresidual, Isolution);
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t phi_C = dyablo_tuple_get<1>(values);
-      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = operator_value;
     });
   }
@@ -4439,7 +4444,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
       auto values = U.at(iCell, Iresidual, Isolution);
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t phi_C = dyablo_tuple_get<1>(values);
-      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = operator_value;
     });
     const auto iter_space_level_inter = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
@@ -4449,7 +4454,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
       auto values = Ufulltree.at(iCell, Iresidual, Isolution);
       real_t& residual = dyablo_tuple_get<0>(values);
       const real_t phi_C = dyablo_tuple_get<1>(values);
-      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh);
+      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
       residual = operator_value;
     });
   }
@@ -4464,7 +4469,7 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
       const real_t phi_C = dyablo_tuple_get<1>(values);
       const real_t mask = dyablo_tuple_get<2>(values);
       if (mask <= 0) return;
-      const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, mask);
+      const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic, mask);
       residual = operator_value;
     });
   }
@@ -4488,15 +4493,15 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
 template<class Theory_impl>
 template <KernelMode kernel_mode, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
-real_t Multigrid<Theory_impl>::operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t phi_C, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask) 
+real_t Multigrid<Theory_impl>::operator_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t phi_C, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const Kokkos::Array<bool,3>& periodic, const real_t mask) 
 {
   real_t result(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
 
-  stencil_kernel<kernel_mode, IX>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IX>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IX], mask);
   result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IX];
-  stencil_kernel<kernel_mode, IY>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IY>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IY], mask);
   result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IY];
-  stencil_kernel<kernel_mode, IZ>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IZ>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IZ], mask);
   result += (f_L*phi_L + f_C*phi_C + f_R*phi_R) * invsize2[IZ];
 
   return result;
@@ -4622,6 +4627,8 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level, IterationSp
   constexpr bool with_intermediates = true;
   constexpr bool without_leaves = false;
   constexpr bool without_intermediates = false;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)}; 
 
   if constexpr (KernelMode::UNIFORM == kernel_mode)
   {
@@ -4629,7 +4636,7 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level, IterationSp
     foreach_cell.foreach_cell("Gauss-Seidel", gs_space_level,
       KOKKOS_LAMBDA(const CellIndex& iCell)
     {
-      relax_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, lmesh, invsize2);
+      relax_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, lmesh, invsize2, periodic);
     });
   }
   else if constexpr (KernelMode::AMR == kernel_mode)
@@ -4638,13 +4645,13 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level, IterationSp
     foreach_cell.foreach_cell("Gauss-Seidel", gs_space_level_leaves,
       KOKKOS_LAMBDA(const CellIndex& iCell)
     {
-      relax_kernel<KernelMode::AMR>(U, Ufulltree, iCell, lmesh, invsize2);
+      relax_kernel<KernelMode::AMR>(U, Ufulltree, iCell, lmesh, invsize2, periodic);
     });
     IterationSpace_gauss_seidel_level<is_red, without_leaves, with_intermediates> gs_space_level_intermediates(iterationspace_levels, level, iter_space);
     foreach_cell.foreach_cell("Gauss-Seidel", gs_space_level_intermediates,
       KOKKOS_LAMBDA(const CellIndex& iCell)
     {
-      relax_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, lmesh, invsize2);
+      relax_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, lmesh, invsize2, periodic);
     });
   }
   else if constexpr (KernelMode::MASKED_UNIFORM == kernel_mode)
@@ -4656,7 +4663,7 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level, IterationSp
     foreach_cell.foreach_cell("Gauss-Seidel", gs_space_level,
       KOKKOS_LAMBDA(const CellIndex& iCell)
     {
-      relax_kernel<kernel_mode, initialiser>(U, Ufulltree, iCell, lmesh, invsize2);
+      relax_kernel<kernel_mode, initialiser>(U, Ufulltree, iCell, lmesh, invsize2, periodic);
     });
   }
 }
@@ -4677,7 +4684,7 @@ void Multigrid<Theory_impl>::gauss_seidel_color(const level_t level, IterationSp
 template<class Theory_impl>
 template< KernelMode kernel_mode, int initialiser, typename Array1_t, typename Array2_t > 
 KOKKOS_INLINE_FUNCTION
-void Multigrid<Theory_impl>::relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2) 
+void Multigrid<Theory_impl>::relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2, const Kokkos::Array<bool, 3>& periodic) 
 {
   constexpr bool mask_filter = (KernelMode::MASKED_UNIFORM == kernel_mode);
   constexpr real_t w_relax(1.25);
@@ -4690,12 +4697,12 @@ void Multigrid<Theory_impl>::relax_kernel(Array1_t& U, const Array2_t& Ufulltree
   real_t solution_update(0), solution_diff(0);
   if constexpr (initialiser >= 0)
   {
-    solution_update = update_kernel<kernel_mode, initialiser>(U, Ufulltree, iCell, rhs, invsize2, lmesh, mask);
+    solution_update = update_kernel<kernel_mode, initialiser>(U, Ufulltree, iCell, rhs, invsize2, lmesh, periodic, mask);
     solution = w_relax * solution_update;
   }
   else 
   {
-    solution_update = update_kernel<kernel_mode>(U, Ufulltree, iCell, rhs, invsize2, lmesh, mask);
+    solution_update = update_kernel<kernel_mode>(U, Ufulltree, iCell, rhs, invsize2, lmesh, periodic, mask);
     solution_diff = solution_update - solution;
     solution += w_relax * solution_diff;
   }
@@ -4720,22 +4727,22 @@ void Multigrid<Theory_impl>::relax_kernel(Array1_t& U, const Array2_t& Ufulltree
 template<class Theory_impl>
 template <KernelMode kernel_mode, bool zero_neighbors, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
-real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t rhs, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const real_t mask) 
+real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t rhs, const Kokkos::Array<real_t, 3>& invsize2, const LightOctree& lmesh, const Kokkos::Array<bool, 3>& periodic, const real_t mask) 
 {
   real_t neighbors(0), stencil_diag_coeff(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
 
-  stencil_kernel<kernel_mode, IX, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IX, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IX], mask);
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IX];
   stencil_diag_coeff += f_C * invsize2[IX];
-  stencil_kernel<kernel_mode, IY, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IY, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IY], mask);
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IY];
-  stencil_diag_coeff += f_C * invsize2[IX];
-  stencil_kernel<kernel_mode, IZ, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_diag_coeff += f_C * invsize2[IY];
+  stencil_kernel<kernel_mode, IZ, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, periodic[IZ], mask);
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IZ];
-  stencil_diag_coeff += f_C * invsize2[IX];
+  stencil_diag_coeff += f_C * invsize2[IZ];
 
   if constexpr (zero_neighbors)
     return rhs / stencil_diag_coeff;
@@ -4764,7 +4771,7 @@ real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& 
 template<class Theory_impl>
 template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
-void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const real_t mask) 
+void Multigrid<Theory_impl>::stencil_kernel_old(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const bool periodic, const real_t mask) 
 {
   static_assert(dir <= IZ, "dir should be IX, IY or IZ");
   constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
@@ -4781,14 +4788,24 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     if (iCell.i() == 0)
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_L_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
     }
     else if (iCell.i() == (iCell.bx() - 1))
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_R_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor);
     }
@@ -4798,14 +4815,24 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     if (iCell.j() == 0)
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_L_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
     }
     else if (iCell.j() == (iCell.by() - 1))
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_R_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor);
     }
@@ -4815,22 +4842,32 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     if (iCell.k() == 0)
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_L_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_L_status = lmesh.isBoundary(iCell.iOct(),xm, ym, zm) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_L_status = iCell.getNeighborStatus(xm, ym, zm, search_neighbor);
     }
     else if (iCell.k() == (iCell.bz() - 1))
     {
       if constexpr (kernel_mode == KernelMode::UNIFORM)
-        iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      {
+        if (periodic)
+          iCell_R_status = CellIndex::Status::SAME_SIZE;
+        else
+          iCell_R_status = lmesh.isBoundary(iCell.iOct(),xp, yp, zp) ? CellIndex::Status::BOUNDARY : CellIndex::Status::SAME_SIZE;
+      }
       else
         iCell_R_status = iCell.getNeighborStatus(xp, yp, zp, search_neighbor); 
     }
   }
   DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_L_status) >= 0, "Cannot have smaller neighbor" );
   DYABLO_ASSERT_KOKKOS_DEBUG( CellIndex::level_diff(iCell_R_status) >= 0, "Cannot have smaller neighbor" );
-  bool skip_L = CellIndex::is_boundary(iCell_L_status);
-  bool skip_R = CellIndex::is_boundary(iCell_R_status);
+  bool skip_L = periodic ? CellIndex::is_boundary(iCell_L_status) : false;
+  bool skip_R = periodic ? CellIndex::is_boundary(iCell_R_status) : false;
   if constexpr (kernel_mode == KernelMode::AMR)
   {
     skip_L = skip_L || (BIGGER_CELL == iCell_L_status);
@@ -4888,6 +4925,198 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
       stencil_kernel_masked_uniform<zero_neighbors>(Ufulltree, mask, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
     else // UNIFORM or AMR
       stencil_kernel_uniform<zero_neighbors>(Ufulltree, iCell_L, iCell_R, phi_L, phi_R, f_L, f_C, f_R);
+  }
+}
+
+template<class Theory_impl>
+template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors, typename Array1_t, typename Array2_t>
+KOKKOS_INLINE_FUNCTION
+void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& Ufulltree, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R, const CellIndex& iCell, const LightOctree& lmesh, const bool periodic, const real_t mask) 
+{
+  static_assert(dir <= IZ, "dir should be IX, IY or IZ");
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
+  constexpr int dx = (dir==IX);
+  constexpr int dy = (dir==IY);
+  constexpr int dz = (dir==IZ);
+
+  // Periodic uniform has known coefficients
+  if constexpr (kernel_mode == KernelMode::UNIFORM)
+  {
+    if (periodic)
+    {
+      const auto coeff = Theory_impl::uniform_stencil_coeff();
+      if constexpr (zero_neighbors) 
+      { 
+        f_C = coeff[1];
+        return;
+      }
+      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    }
+  }
+
+  bool is_edge; // External cell
+  int32_t shift; // Shifts toward left, except for the rightmost cell, which shifts towards right. Useful so that neighbour iOcts are read at the same time
+  if constexpr (dir == IX)
+  {
+    is_edge = (iCell.i() == 0) || (iCell.i() == (iCell.bx() - 1));
+    shift = (iCell.i() == iCell.bx() - 1) ? 1 : -1; 
+  }
+  else if constexpr (dir == IY)
+  {
+    is_edge = (iCell.j() == 0) || (iCell.j() == (iCell.by() - 1));
+    shift = (iCell.j() == iCell.by() - 1) ? 1 : -1; 
+  }
+  else //if constexpr (dir == IZ)
+  {
+    is_edge = (iCell.k() == 0) || (iCell.k() == (iCell.bz() - 1)); 
+    shift = (iCell.k() == iCell.bz() - 1) ? 1 : -1; 
+  }
+
+  // Get status of external neighbour
+  CellIndex::Status status_ext;
+  bool skip_ext; 
+  ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+  if (periodic)
+  {
+    if constexpr (kernel_mode == KernelMode::AMR)
+    {
+      status_ext = is_edge ? iCell.getNeighborStatus(shift*dx, shift*dy, shift*dz, search_neighbor) : CellIndex::Status::LOCAL_TO_BLOCK;
+      skip_ext = is_edge ? (status_ext == BIGGER_CELL) : false;
+    }
+    else //if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::MASKED_UNIFORM)
+    {
+      status_ext = is_edge ? CellIndex::Status::SAME_SIZE : CellIndex::Status::LOCAL_TO_BLOCK;
+      skip_ext = false;
+    }
+  }
+  else // Non-periodic
+  {
+    if constexpr (kernel_mode == KernelMode::AMR)
+    {
+      status_ext = is_edge ? lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz) ? CellIndex::Status::BOUNDARY
+                                                                                          : iCell.getNeighborStatus(shift*dx, shift*dy, shift*dz, search_neighbor) 
+                           : CellIndex::Status::LOCAL_TO_BLOCK;
+      skip_ext = is_edge ? ((status_ext == BIGGER_CELL) || CellIndex::is_boundary(status_ext)) : false;
+    }
+    else //if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::MASKED_UNIFORM)
+    {
+      status_ext = is_edge ? lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz) ? CellIndex::Status::BOUNDARY
+                                                                                          : CellIndex::Status::SAME_SIZE 
+                           : CellIndex::Status::LOCAL_TO_BLOCK;
+      skip_ext = is_edge ? CellIndex::is_boundary(status_ext) : false;
+    }
+  }
+
+  // Get coefficients for Uniform (non-periodic) and AMR
+  if constexpr (kernel_mode == KernelMode::UNIFORM)
+  {
+    if (!periodic) // Periodic uniform coeffs are already computed
+    {
+      const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() : Theory_impl::uniform_stencil_coeff();
+      if constexpr (zero_neighbors)
+      {
+        f_C = coeff[1];
+        return;
+      }
+      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    }
+  }
+  if constexpr (kernel_mode == KernelMode::AMR)
+  {
+    const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() : Theory_impl::uniform_stencil_coeff();
+    if constexpr (zero_neighbors)
+    {
+      f_C = coeff[1];
+      return;
+    }
+    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+  }
+
+  // Get external neighbour iOct
+  CellIndex iCell_ext; 
+  LightOctree::OctantIndex iOct_n;     
+  if (!skip_ext)
+  {
+    iOct_n = is_edge ? lmesh.findNeighbor_intermediate(iCell.iOct(), shift*dx, shift*dy, shift*dz) : iCell.iOct();
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      skip_ext = is_edge ? !iOct_n.isIntermediate : false;
+  }
+
+  // Get external neighbour iCell at same level
+  if (!skip_ext)
+  {
+    uint32_t iCell_same;
+    if constexpr (dir == IX)
+      iCell_same = is_edge ? iCell.iCell() - shift * (iCell.bx() - 1)  : iCell.iCell() - 1;
+    else if constexpr (dir == IY)
+      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * (iCell.by() - 1)  : iCell.iCell() - iCell.bx();
+    else //if constexpr (dir == IZ)
+      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * iCell.by() * (iCell.bz() - 1)  : iCell.iCell() - iCell.bx()*iCell.by();
+      
+    iCell_ext = CellIndex{iOct_n, iCell_same, 0,0,0, iCell.bx(), iCell.by(), iCell.bz(), CellIndex::Status::SAME_SIZE};
+  }
+  // For AMR with bigger neighbor, get current iCell
+  if constexpr (kernel_mode == KernelMode::AMR)
+    if (status_ext == BIGGER_CELL)
+      iCell_ext = iCell;
+
+  // Get Internal neighbour iCell
+  CellIndex iCell_int;
+  if constexpr (dir == IX)
+    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift, 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
+  else if constexpr (dir == IY)
+    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift*iCell.bx(), 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
+  else //if constexpr (dir == IZ)
+    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift*iCell.bx()*iCell.by(), 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
+
+  // MASKED UNIFORM
+
+  if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+  {
+    real_t a(1), b(1);
+    real_t neighbor_mask_L(-1), neighbor_mask_R(-1);
+    if (skip_ext) // Non-periodic boundary or Leaf (so out of domain)
+      a = 0.5;
+    else
+      neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
+
+    neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
+
+    if (!skip_ext && neighbor_mask_L <= 0) 
+      a = mask / (mask - neighbor_mask_L);
+    if (neighbor_mask_R <= 0) 
+      b = mask / (mask - neighbor_mask_R);
+
+    const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
+    if constexpr (zero_neighbors)
+    {
+      f_C = coeff[1];
+      return;
+    }
+    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+
+    phi_L = (neighbor_mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
+    phi_R = (neighbor_mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
+  }
+  else if constexpr (kernel_mode == KernelMode::UNIFORM)
+  {
+    if (periodic)
+      phi_L = Ufulltree.at(iCell_ext, Isolution);
+    else
+      phi_L = skip_ext ? 0 : Ufulltree.at(iCell_ext, Isolution);
+    phi_R = Ufulltree.at(iCell_int, Isolution);
+  }
+  else if constexpr (kernel_mode == KernelMode::AMR)
+  {
+    constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
+    if (periodic)
+      phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution)
+                        : U.at(iCell_ext, IP[dir]);
+    else
+      phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution)
+                        : (status_ext == BIGGER_CELL) ? U.at(iCell_ext, IP[dir])
+                                                      : 0; // Boundary
+    phi_R = Ufulltree.at(iCell_int, Isolution);
   }
 }
 
