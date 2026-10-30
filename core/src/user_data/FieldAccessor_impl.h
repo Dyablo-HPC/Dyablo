@@ -362,23 +362,44 @@ public:
         fm_leaves( U._U )
     {}
 
+    /**
+     * Opaque position of a cell, from at(iCell) : resolves the cell once to access many fields with at(cell, var)
+     * Only valid for the accessor that created it
+     **/
+    class CellHandle
+    {
+        friend UserData_FieldAccessor_impl;
+        uint32_t offset = 0;
+        bool is_intermediate = false;
+    };
+
+    KOKKOS_INLINE_FUNCTION
+    CellHandle at( const CellIndex& iCell ) const
+    {
+        DYABLO_ASSERT_KOKKOS_DEBUG( has_intermediates || !iCell.iOct().isIntermediate, "Accessing intermediates in array without intermediates" );
+
+        CellHandle cell;
+        cell.is_intermediate = has_intermediates && iCell.iOct().isIntermediate;
+        cell.offset = this->cell_offset( iCell, cell.is_intermediate ? this->layout_intermediates : this->layout_leaves );
+        return cell;
+    }
+
+    KOKKOS_INLINE_FUNCTION
+    real_t& at( const CellHandle& cell, VarIndex varindex ) const
+    {
+        auto& fm = cell.is_intermediate ? this->fm_intermediates
+                                        : this->fm_leaves;
+        return fm.get_ptr_device(varindex)[cell.offset];
+    }
+
     template< typename ... VarIndex_s >
     KOKKOS_INLINE_FUNCTION
     decltype(auto) at( const CellIndex& iCell, VarIndex varindex_0, VarIndex_s... varindex_s) const
     {
-        bool is_intermediate = has_intermediates && iCell.iOct().isIntermediate;
-        DYABLO_ASSERT_KOKKOS_DEBUG( has_intermediates || !iCell.iOct().isIntermediate, "Accessing intermediates in array without intermediates" );
-
-        auto& fm = is_intermediate  ? this->fm_intermediates
-                                    : this->fm_leaves;
-        auto& layout = is_intermediate  ? this->layout_intermediates
-                                        : this->layout_leaves;
-        
-        uint32_t offset = this->cell_offset( iCell, layout );
+        const CellHandle cell = this->at( iCell );
         auto value = [&]( VarIndex varindex ) -> real_t&
         {
-            real_t* field_ptr = fm.get_ptr_device(varindex);
-            return field_ptr[offset];
+            return this->at( cell, varindex );
         };
 
         if constexpr ( sizeof...(VarIndex_s) == 0 )
