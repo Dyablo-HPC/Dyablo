@@ -35,8 +35,8 @@ public:
       std::erase_if( views, [&](const FieldView_t& v){ return !fits_target(v); } );
     }
 
-    /// Get a 0-initialized view with at least nbOcts_tot octants (recycled when possible)
-    FieldView_t acquire( const std::string& label, uint32_t nbCellsPerOct, uint32_t nbOcts_tot )
+    /// Get a view with at least nbOcts_tot octants (recycled when possible), 0-initialized if zero_init
+    FieldView_t acquire( const std::string& label, uint32_t nbCellsPerOct, uint32_t nbOcts_tot, bool zero_init )
     {
       nb_in_use++;
       nb_in_use_highwater = std::max( nb_in_use_highwater, nb_in_use );
@@ -50,12 +50,17 @@ public:
       if( it == views.end() )
       {
         // ~5% overallocation so that views can be recycled when the mesh grows slightly
-        return FieldView_t( label, nbCellsPerOct, nbOcts_tot + nbOcts_tot/20 + 1 );
+        uint32_t nbOcts_alloc = nbOcts_tot + nbOcts_tot/20 + 1;
+        if( zero_init )
+          return FieldView_t( Kokkos::view_alloc(label, Kokkos::DefaultExecutionSpace()), nbCellsPerOct, nbOcts_alloc );
+        else
+          return FieldView_t( Kokkos::view_alloc(label, Kokkos::WithoutInitializing), nbCellsPerOct, nbOcts_alloc );
       }
 
       FieldView_t res = *it;
       views.erase(it);
-      Kokkos::deep_copy(res, 0);
+      if(zero_init)
+        Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), res, 0);
       return res;
     }
 
@@ -144,7 +149,8 @@ public:
                                 bool intermediates,
                                 FieldMap_t& fields,
                                 FieldPool& pool,
-                                ForeachCell& foreach_cell)
+                                ForeachCell& foreach_cell,
+                                bool zero_init)
     {
       {
         const AMRmesh& mesh = foreach_cell.get_amr_mesh();
@@ -166,7 +172,7 @@ public:
       {
         DYABLO_ASSERT_HOST_RELEASE( !fields.contains(name), "UserData_fields::new_fields() - field already exists : " << name );
 
-        fields[name] = pool.acquire( "UserData_field", nbCellsPerOct, nbOcts_tot );
+        fields[name] = pool.acquire( "UserData_field", nbCellsPerOct, nbOcts_tot, zero_init );
       }
     }
 
@@ -174,14 +180,14 @@ public:
      * Add new fields with unique identifiers 
      * names should not be already present
      **/
-    void new_fields( const std::set<std::string>& names)
+    void new_fields( const std::set<std::string>& names, bool zero_init)
     {
-      new_fields_aux(names,getShape(),false,this->fields,*this->pool_leaves,this->foreach_cell);
+      new_fields_aux(names,getShape(),false,this->fields,*this->pool_leaves,this->foreach_cell, zero_init);
     }
 
-    void new_intermediate_fields( const std::set<std::string>& names)
+    void new_intermediate_fields( const std::set<std::string>& names, bool zero_init)
     {
-      new_fields_aux(names,getShape(),true,this->fields_intermediate,*this->pool_intermediates,this->foreach_cell);
+      new_fields_aux(names,getShape(),true,this->fields_intermediate,*this->pool_intermediates,this->foreach_cell, zero_init);
     }
 
     /// Check if field exists
@@ -320,7 +326,7 @@ public:
         const std::string& name = node_old.key();
         FieldView_t& view_old = node_old.mapped();
 
-        this->new_fields({name});
+        this->new_fields({name}, false);
         FieldView_t& view_new = this->fields.at( name );
 
         {
@@ -396,14 +402,14 @@ const UserData::Shape_t UserData::getShape() const
   return this->fields.pdata->getShape();
 }
 
-void UserData::new_fields( const std::set<std::string>& names)
+void UserData::new_fields( const std::set<std::string>& names, bool zero_init)
 {
-  this->fields.pdata->new_fields(names);
+  this->fields.pdata->new_fields(names, zero_init);
 }
 
-void UserData::new_intermediate_fields( const std::set<std::string>& names)
+void UserData::new_intermediate_fields( const std::set<std::string>& names, bool zero_init)
 {
-  this->fields.pdata->new_intermediate_fields(names);
+  this->fields.pdata->new_intermediate_fields(names, zero_init);
 }
 
 bool UserData::has_field(const std::string& name) const

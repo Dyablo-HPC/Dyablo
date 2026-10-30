@@ -82,15 +82,17 @@ public:
   /***
    * @brief Add new fields with unique identifiers 
    * names should not be already present
+   * If zero_init is false, new fields are left uninitialized
    * WARNING : Invalidates all field accessors
    ***/
-  void new_fields( const std::set<std::string>& names);
+  void new_fields( const std::set<std::string>& names, bool zero_init = true);
 
   /***
    * @brief Allocate intermediate octants for existing field
+   * If zero_init is false, new fields are left uninitialized
    * WARNING : Invalidates all field accessors
    ***/
-  void new_intermediate_fields(const std::set<std::string>& names);
+  void new_intermediate_fields(const std::set<std::string>& names, bool zero_init = true);
 
   /***
    * @brief Check if field exists
