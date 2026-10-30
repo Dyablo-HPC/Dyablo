@@ -4928,6 +4928,20 @@ void Multigrid<Theory_impl>::stencil_kernel_old(const Array1_t& U, const Array2_
   }
 }
 
+// Perform early return if zero neighbors
+template <bool zero_neighbors>
+KOKKOS_INLINE_FUNCTION
+static bool apply_coefficients(const Kokkos::Array<real_t, 3>& coeff, real_t& f_L, real_t& f_C, real_t& f_R)
+{
+  f_C = coeff[1];
+  if constexpr (!zero_neighbors)
+  {
+    f_L = coeff[0];
+    f_R = coeff[2];
+  }
+  return zero_neighbors;
+}
+
 template<class Theory_impl>
 template <KernelMode kernel_mode, ComponentIndex3D dir, bool zero_neighbors, typename Array1_t, typename Array2_t>
 KOKKOS_INLINE_FUNCTION
@@ -4941,72 +4955,36 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
 
   // Periodic uniform has known coefficients
   if constexpr (kernel_mode == KernelMode::UNIFORM)
-  {
-    if (periodic)
-    {
-      const auto coeff = Theory_impl::uniform_stencil_coeff();
-      if constexpr (zero_neighbors) 
-      { 
-        f_C = coeff[1];
-        return;
-      }
-      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-    }
-  }
+  if (periodic)
+  if (apply_coefficients<zero_neighbors>(Theory_impl::uniform_stencil_coeff(), f_L, f_C, f_R)) return;
 
-  bool is_edge; // External cell
-  bool is_right; // Rightmost cell
-  int32_t shift; // Shifts toward left, except for the rightmost cell, which shifts towards right. Useful so that neighbour iOcts are read at the same time
-  if constexpr (dir == IX)
-  {
-    is_right = (iCell.i() == (iCell.bx() - 1));
-    is_edge = (iCell.i() == 0) || is_right;
-  }
-  else if constexpr (dir == IY)
-  {
-    is_right = (iCell.j() == (iCell.by() - 1));
-    is_edge = (iCell.j() == 0) || is_right;
-  }
-  else //if constexpr (dir == IZ)
-  {
-    is_right = (iCell.k() == (iCell.bz() - 1)); 
-    is_edge = (iCell.k() == 0) || is_right;
-  }
-  shift = is_right ? 1 : -1;
+  // iCell location, and directional quantities
+  const uint32_t coord  = (dir == IX) ? iCell.i() : (dir == IY) ? iCell.j() : iCell.k();
+  const uint32_t last_coord = (dir == IX) ? iCell.bx()-1 : (dir == IY) ? iCell.by()-1 : iCell.bz()-1;
+  const uint32_t stride = (dir == IX) ? 1 : (dir == IY) ? iCell.bx() : iCell.bx()*iCell.by();
+  const bool is_right = (coord == last_coord); // Rightmost cell
+  const bool is_edge = (coord == 0) || is_right; // External cell
+  const int32_t shift = is_right ? 1 : -1; // Shifts toward left, except for the rightmost cell, which shifts towards right. Useful so that neighbour iOcts are read at the same time
 
   // Get status of external neighbour
-  CellIndex::Status status_ext;
-  bool skip_ext; 
-  ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-  if (periodic)
+  CellIndex::Status status_ext = CellIndex::Status::LOCAL_TO_BLOCK;
+  bool skip_ext(false); 
+  if (is_edge)
   {
-    if constexpr (kernel_mode == KernelMode::AMR)
+    // At the edge, neighbor is either boundary, bigger or same size
+    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+    if (!periodic && lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz)) // TODO: Check if lmesh.isBoundary is discarded for periodic case
     {
-      status_ext = is_edge ? iCell.getNeighborStatus(shift*dx, shift*dy, shift*dz, search_neighbor) : CellIndex::Status::LOCAL_TO_BLOCK;
-      skip_ext = is_edge ? (status_ext == BIGGER_CELL) : false;
+      status_ext = CellIndex::Status::BOUNDARY;
+      skip_ext = true;
     }
-    else //if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::MASKED_UNIFORM)
+    else if constexpr (kernel_mode == KernelMode::AMR)
     {
-      status_ext = is_edge ? CellIndex::Status::SAME_SIZE : CellIndex::Status::LOCAL_TO_BLOCK;
-      skip_ext = false;
+      status_ext = iCell.getNeighborStatus(shift*dx, shift*dy, shift*dz, search_neighbor);
+      skip_ext = (status_ext == BIGGER_CELL);
     }
-  }
-  else // Non-periodic
-  {
-    if constexpr (kernel_mode == KernelMode::AMR)
-    {
-      status_ext = is_edge ? lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz) ? CellIndex::Status::BOUNDARY
-                                                                                          : iCell.getNeighborStatus(shift*dx, shift*dy, shift*dz, search_neighbor) 
-                           : CellIndex::Status::LOCAL_TO_BLOCK;
-      skip_ext = is_edge ? ((status_ext == BIGGER_CELL) || CellIndex::is_boundary(status_ext)) : false;
-    }
-    else //if constexpr (kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::MASKED_UNIFORM)
-    {
-      status_ext = is_edge ? lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz) ? CellIndex::Status::BOUNDARY
-                                                                                          : CellIndex::Status::SAME_SIZE 
-                           : CellIndex::Status::LOCAL_TO_BLOCK;
-      skip_ext = is_edge ? CellIndex::is_boundary(status_ext) : false;
-    }
+    else // if constexpr (UNIFORM || MASKED_UNIFORM)
+      status_ext = CellIndex::Status::SAME_SIZE;
   }
 
   // Get coefficients for Uniform (non-periodic) and AMR
@@ -5015,27 +4993,16 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     if (!periodic) // Periodic uniform coeffs are already computed
     {
       const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() : Theory_impl::uniform_stencil_coeff();
-      if constexpr (zero_neighbors)
-      {
-        f_C = coeff[1];
-        return;
-      }
-      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      if (apply_coefficients<zero_neighbors>(coeff, f_L, f_C, f_R)) return;
     }
   }
-  if constexpr (kernel_mode == KernelMode::AMR)
+  else if constexpr (kernel_mode == KernelMode::AMR)
   {
     const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() : Theory_impl::uniform_stencil_coeff();
-    if constexpr (zero_neighbors)
-    {
-      f_C = coeff[1];
-      return;
-    }
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+    if (apply_coefficients<zero_neighbors>(coeff, f_L, f_C, f_R)) return;
   }
 
   // Get external neighbour iOct
-  CellIndex iCell_ext; 
   LightOctree::OctantIndex iOct_n;     
   if (!skip_ext)
   {
@@ -5044,87 +5011,53 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
     {
       skip_ext = is_edge ? !iOct_n.isIntermediate : false;
       if (skip_ext)
-      {
-        const auto coeff = Theory_impl::template nonuniform_stencil_coeff<true>();
-        if constexpr (zero_neighbors)
-        {
-          f_C = coeff[1];
-          return;
-        }
-        f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-      }
+      if (apply_coefficients<zero_neighbors>(Theory_impl::template nonuniform_stencil_coeff<true>(), f_L, f_C, f_R)) return;
     }
   }
 
   // Get external neighbour iCell at same level
+  CellIndex iCell_ext; 
   if (!skip_ext)
   {
-    uint32_t iCell_same;
-    if constexpr (dir == IX)
-      iCell_same = is_edge ? iCell.iCell() - shift * (iCell.bx() - 1) : iCell.iCell() - 1;
-    else if constexpr (dir == IY)
-      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * (iCell.by() - 1) : iCell.iCell() - iCell.bx();
-    else //if constexpr (dir == IZ)
-      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * iCell.by() * (iCell.bz() - 1) : iCell.iCell() - iCell.bx()*iCell.by();
-      
+    const uint32_t iCell_same = is_edge ? iCell.iCell() - shift*stride*last_coord : iCell.iCell() - stride;
     iCell_ext = CellIndex{iOct_n, iCell_same, 0,0,0, iCell.bx(), iCell.by(), iCell.bz(), CellIndex::Status::SAME_SIZE};
   }
   // For AMR with bigger neighbor, get current iCell
   if constexpr (kernel_mode == KernelMode::AMR)
-    if (status_ext == BIGGER_CELL)
-      iCell_ext = iCell;
+  if (status_ext == BIGGER_CELL)
+    iCell_ext = iCell;
 
   // Get Internal neighbour iCell
-  CellIndex iCell_int;
-  if constexpr (dir == IX)
-    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift, 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
-  else if constexpr (dir == IY)
-    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift*iCell.bx(), 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
-  else //if constexpr (dir == IZ)
-    iCell_int = CellIndex{iCell.iOct(), iCell.iCell() - shift*iCell.bx()*iCell.by(), 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
-
-  // MASKED UNIFORM
-
+  const CellIndex iCell_int{iCell.iOct(), iCell.iCell() - shift*stride, 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
+  
+  // Finalise: Load neighbour values
   if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
   {
-    real_t neighbor_mask_L(-1), neighbor_mask_R(1);
+    real_t neighbor_mask_L(0), neighbor_mask_R(0);
     if (!skip_ext)
     {
       neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
       neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
       const real_t a = (neighbor_mask_L > 0) ? 1 : mask / (mask - neighbor_mask_L); 
       const real_t b = (neighbor_mask_R > 0) ? 1 : mask / (mask - neighbor_mask_R); 
-      const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() 
-                                : ((neighbor_mask_L > 0) && (neighbor_mask_R > 0)) ? Theory_impl::uniform_stencil_coeff()
-                                                                                   : Theory_impl::asymmetric_stencil_coeff(a, b);
-      if constexpr (zero_neighbors)
-      {
-        f_C = coeff[1];
-        return;
-      }
-      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      const auto coeff = ((neighbor_mask_L > 0) && (neighbor_mask_R > 0)) ? Theory_impl::uniform_stencil_coeff()
+                                                                          : Theory_impl::asymmetric_stencil_coeff(a, b);
+      if (apply_coefficients<zero_neighbors>(coeff, f_L, f_C, f_R)) return;
     }
     phi_L = (!skip_ext && neighbor_mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
     phi_R = ( skip_ext || neighbor_mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
   }
   else if constexpr (kernel_mode == KernelMode::UNIFORM)
   {
-    if (periodic)
-      phi_L = Ufulltree.at(iCell_ext, Isolution);
-    else
-      phi_L = skip_ext ? 0 : Ufulltree.at(iCell_ext, Isolution);
+    phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution) : 0; // skip_ext when nonperiodic AND boundary
     phi_R = Ufulltree.at(iCell_int, Isolution);
   }
   else if constexpr (kernel_mode == KernelMode::AMR)
   {
     constexpr Kokkos::Array< VarIndex, 3 > IP = {Iphix, Iphiy, Iphiz};
-    if (periodic)
-      phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution)
-                        : U.at(iCell_ext, IP[dir]);
-    else
-      phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution)
-                        : (status_ext == BIGGER_CELL) ? U.at(iCell_ext, IP[dir])
-                                                      : 0; // Boundary
+    phi_L = !skip_ext ? Ufulltree.at(iCell_ext, Isolution)
+                      : (status_ext == BIGGER_CELL) ? U.at(iCell_ext, IP[dir])
+                                                    : 0; // Boundary, because skipped and not bigger cell
     phi_R = Ufulltree.at(iCell_int, Isolution);
   }
 }
