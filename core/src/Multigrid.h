@@ -4955,22 +4955,24 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   }
 
   bool is_edge; // External cell
+  bool is_right; // Rightmost cell
   int32_t shift; // Shifts toward left, except for the rightmost cell, which shifts towards right. Useful so that neighbour iOcts are read at the same time
   if constexpr (dir == IX)
   {
-    is_edge = (iCell.i() == 0) || (iCell.i() == (iCell.bx() - 1));
-    shift = (iCell.i() == iCell.bx() - 1) ? 1 : -1; 
+    is_right = (iCell.i() == (iCell.bx() - 1));
+    is_edge = (iCell.i() == 0) || is_right;
   }
   else if constexpr (dir == IY)
   {
-    is_edge = (iCell.j() == 0) || (iCell.j() == (iCell.by() - 1));
-    shift = (iCell.j() == iCell.by() - 1) ? 1 : -1; 
+    is_right = (iCell.j() == (iCell.by() - 1));
+    is_edge = (iCell.j() == 0) || is_right;
   }
   else //if constexpr (dir == IZ)
   {
-    is_edge = (iCell.k() == 0) || (iCell.k() == (iCell.bz() - 1)); 
-    shift = (iCell.k() == iCell.bz() - 1) ? 1 : -1; 
+    is_right = (iCell.k() == (iCell.bz() - 1)); 
+    is_edge = (iCell.k() == 0) || is_right;
   }
+  shift = is_right ? 1 : -1;
 
   // Get status of external neighbour
   CellIndex::Status status_ext;
@@ -5039,7 +5041,19 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   {
     iOct_n = is_edge ? lmesh.findNeighbor_intermediate(iCell.iOct(), shift*dx, shift*dy, shift*dz) : iCell.iOct();
     if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+    {
       skip_ext = is_edge ? !iOct_n.isIntermediate : false;
+      if (skip_ext)
+      {
+        const auto coeff = Theory_impl::template nonuniform_stencil_coeff<true>();
+        if constexpr (zero_neighbors)
+        {
+          f_C = coeff[1];
+          return;
+        }
+        f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
+      }
+    }
   }
 
   // Get external neighbour iCell at same level
@@ -5047,11 +5061,11 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   {
     uint32_t iCell_same;
     if constexpr (dir == IX)
-      iCell_same = is_edge ? iCell.iCell() - shift * (iCell.bx() - 1)  : iCell.iCell() - 1;
+      iCell_same = is_edge ? iCell.iCell() - shift * (iCell.bx() - 1) : iCell.iCell() - 1;
     else if constexpr (dir == IY)
-      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * (iCell.by() - 1)  : iCell.iCell() - iCell.bx();
+      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * (iCell.by() - 1) : iCell.iCell() - iCell.bx();
     else //if constexpr (dir == IZ)
-      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * iCell.by() * (iCell.bz() - 1)  : iCell.iCell() - iCell.bx()*iCell.by();
+      iCell_same = is_edge ? iCell.iCell() - shift * iCell.bx() * iCell.by() * (iCell.bz() - 1) : iCell.iCell() - iCell.bx()*iCell.by();
       
     iCell_ext = CellIndex{iOct_n, iCell_same, 0,0,0, iCell.bx(), iCell.by(), iCell.bz(), CellIndex::Status::SAME_SIZE};
   }
@@ -5073,30 +5087,25 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
 
   if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
   {
-    real_t a(1), b(1);
-    real_t neighbor_mask_L(-1), neighbor_mask_R(-1);
-    if (skip_ext) // Non-periodic boundary or Leaf (so out of domain)
-      a = 0.5;
-    else
-      neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
-
-    neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
-
-    if (!skip_ext && neighbor_mask_L <= 0) 
-      a = mask / (mask - neighbor_mask_L);
-    if (neighbor_mask_R <= 0) 
-      b = mask / (mask - neighbor_mask_R);
-
-    const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
-    if constexpr (zero_neighbors)
+    real_t neighbor_mask_L(-1), neighbor_mask_R(1);
+    if (!skip_ext)
     {
-      f_C = coeff[1];
-      return;
+      neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
+      neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
+      const real_t a = (neighbor_mask_L > 0) ? 1 : mask / (mask - neighbor_mask_L); 
+      const real_t b = (neighbor_mask_R > 0) ? 1 : mask / (mask - neighbor_mask_R); 
+      const auto coeff = skip_ext ? Theory_impl::template nonuniform_stencil_coeff<true>() 
+                                : ((neighbor_mask_L > 0) && (neighbor_mask_R > 0)) ? Theory_impl::uniform_stencil_coeff()
+                                                                                   : Theory_impl::asymmetric_stencil_coeff(a, b);
+      if constexpr (zero_neighbors)
+      {
+        f_C = coeff[1];
+        return;
+      }
+      f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
     }
-    f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
-
-    phi_L = (neighbor_mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
-    phi_R = (neighbor_mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
+    phi_L = (!skip_ext && neighbor_mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
+    phi_R = ( skip_ext || neighbor_mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
   }
   else if constexpr (kernel_mode == KernelMode::UNIFORM)
   {
