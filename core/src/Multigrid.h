@@ -1928,7 +1928,9 @@ public:
     foreach_cell_exchange<Sol, communicate_faces>("Operator stencil", level,
       KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
-      grid(i, j, k, Res) = operator_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
+      const real_t phi_C = grid(i, j, k, Sol);
+      real_u_t& res = grid(i, j, k, Res);
+      res = operator_kernel<kernel_mode>(grid, {i, j, k}, phi_C, ncells_1d, invsize2, boundary, periodic);
     });
   }
 
@@ -1956,25 +1958,25 @@ public:
     foreach_cell_exchange<Sol, communicate_faces>("Residual", level,
       KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
-      residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
+      real_u_t mask(0);
+      if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+      {
+        mask = grid(i, j, k, Mask);
+        if (mask <= 0) return;
+      }
+      residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic, mask);
     });
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic)
+  static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
   {
-    real_u_t mask(0);
-    const int i = indices[IX];
-    const int j = indices[IY];
-    const int k = indices[IZ];
-    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
-    {
-      mask = grid(i, j, k, Mask);
-      if (mask <= 0) return;
-    }
-    const real_u_t operator_value = operator_kernel<kernel_mode>(grid, indices, ncells_1d, invsize2, boundary, periodic, mask);
-    grid(i, j, k, Res) = grid(i, j, k, Rhs) - operator_value;
+    const real_u_t phi_C = grid(i, j, k, Sol);
+    real_u_t& res = grid(i, j, k, Res);
+    const real_u_t rhs = grid(i, j, k, Rhs);
+    const real_u_t operator_value = operator_kernel<kernel_mode>(grid, indices, phi_C, ncells_1d, invsize2, boundary, periodic, mask);
+    res = rhs - operator_value;
   }
 
   real_u_t truncation_norm(const level_t level)
@@ -2022,9 +2024,6 @@ public:
   KOKKOS_INLINE_FUNCTION
   static void restriction_kernel(ViewCoarse grid_coarse, const ViewFine grid_fine, const int i, const int j, const int k)
   {
-    if (masked_cell<mask_filter, parent_gather>(grid_coarse, i, j, k))
-      return;
-    
     constexpr real_u_t inv_ns = 1./8.;
 
     // Find children indices
@@ -2085,6 +2084,8 @@ public:
     Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nc, Nc, Nc}),
       KOKKOS_LAMBDA(const size_t i, const size_t j, const size_t k)
     { 
+      if (masked_cell<mask_filter, parent_gather>(grid_coarse, i, j, k))
+        return;
       restriction_kernel<mask_filter, Iparent, Ichildren, parent_gather>(grid_coarse, grid_fine, i, j, k);
     });
   }
@@ -2641,9 +2642,8 @@ private:
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  static real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
+  static real_u_t operator_kernel(const UniformView_t grid, const UniformIndices_t& indices, const real_u_t phi_C, const int ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
   {
-    const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
     real_u_t result(0), phi_L(0), phi_R(0), f_L(0), f_C(0), f_R(0);
 
     stencil_kernel<kernel_mode, IX>(grid, indices, ncells_1d, phi_L, phi_R, f_L, f_C, f_R, boundary[IX], periodic[IX], mask);
