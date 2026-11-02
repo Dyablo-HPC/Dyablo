@@ -1600,14 +1600,14 @@ public:
     return Kokkos::subview(this->buffer_data, std::make_pair(0u, count));
   }
 
-  template <typename Function, typename... Reducer_t>
-  void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  template <typename Function>
+  void reduce_cell(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
   {
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
-      reduce_cell<false>(kernel_name, level, f, reducer...);
+      reduce_cell<false>(kernel_name, level, f, result);
     else
-      reduce_cell<true>(kernel_name, level, f, reducer...);
+      reduce_cell<true>(kernel_name, level, f, result);
   }
 
   template <typename Function>
@@ -1629,6 +1629,15 @@ public:
     else
       foreach_cell_interior<true>(kernel_name, level, f);
   }
+  template <typename Function, typename... Reducer_t>
+  void reduce_cell_interior(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1)
+      reduce_cell_interior<false>(kernel_name, level, f, reducer...);
+    else
+      reduce_cell_interior<true>(kernel_name, level, f, reducer...);
+  }
 
   template <typename Function>
   void foreach_cell_exterior(const std::string& kernel_name, const int level, const Function& f) const
@@ -1638,6 +1647,15 @@ public:
       foreach_cell_exterior<false>(kernel_name, level, f);
     else
       foreach_cell_exterior<true>(kernel_name, level, f);
+  }
+  template <typename Function, typename... Reducer_t>
+  void reduce_cell_exterior(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1)
+      reduce_cell_exterior<false>(kernel_name, level, f, reducer...);
+    else
+      reduce_cell_exterior<true>(kernel_name, level, f, reducer...);
   }
 
   template <int Index, bool faces_only, typename Function>
@@ -1661,6 +1679,31 @@ public:
         unpack_all<Index>(level);
       }
       foreach_cell_exterior(kernel_name, level, f);
+    }
+  }
+  template <int Index, bool faces_only = true, typename Function>
+  void reduce_cell_exchange(const std::string& kernel_name, const int level, const Function& f, real_u_t& result)
+  {
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks == 1) 
+      reduce_cell(kernel_name, level, f, result);
+    else
+    {
+      real_u_t result_interior(0), result_exterior(0);
+      Kokkos::fence();
+      reduce_cell_interior(kernel_name, level, f, result_interior);  
+      if constexpr (faces_only)
+      {
+        exchange_faces(level);
+        unpack_faces<Index>(level);
+      }
+      else
+      {
+        exchange_all(level);
+        unpack_all<Index>(level);
+      }
+      reduce_cell_exterior(kernel_name, level, f, result_exterior);
+      result = result_interior + result_exterior;
     }
   }
 
@@ -1712,15 +1755,15 @@ public:
       foreach_gauss_seidel_exterior<is_red, true>(kernel_name, level, f);
   }
 
-  template <bool has_ghosts, typename Function, typename... Reducer_t>
-  void reduce_cell(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  template <bool has_ghosts, typename Function>
+  void reduce_cell(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
   {
     const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     Kokkos::parallel_reduce( kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
-      KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, typename Reducer_t::value_type&... update )
+      KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, real_u_t& update )
     {
-      f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update... );
-    }, reducer...);
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update );
+    }, Kokkos::Sum<real_u_t>(result));
   }
 
   template <bool has_ghosts, typename Function>
@@ -1744,6 +1787,17 @@ public:
     { 
       f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts );
     });
+  }
+  template <bool has_ghosts, typename Function>
+  void reduce_cell_interior(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
+  {
+    const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
+    const size_t M = N - 2; // size of update region
+    Kokkos::parallel_reduce( kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M, M, M}),
+      KOKKOS_LAMBDA( const size_t i, const size_t j, const size_t k, real_u_t& update )
+    {
+      f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts, update );
+    }, Kokkos::Sum<real_u_t>(result));
   }
 
   template <bool has_ghosts, typename Function>
@@ -1791,6 +1845,52 @@ public:
       }
       f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
     });
+  }
+
+  template <bool has_ghosts, typename Function>
+  void reduce_cell_exterior(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
+  {
+    const size_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
+    const int M = N - 2; // size of interior region
+    const int n_xfaces = 2*M*M;
+    const int n_yfaces = 2*N*M;
+    const int n_zfaces = 2*N*N;
+    const int n_tot = n_xfaces + n_yfaces + n_zfaces;
+    Kokkos::parallel_reduce(kernel_name, n_tot,
+      KOKKOS_LAMBDA(int index, real_u_t& update)
+    { 
+      int i,j,k;
+      
+      if (index < n_xfaces) // X face
+      {
+        const int face = index / (M*M);
+        index = index % (M*M);
+        i = face*(N-1);
+        k = index / M;
+        j = index - k*M + 1;
+        k += 1;
+      }
+      else if (index < (n_xfaces + n_yfaces)) // Y face
+      {
+        index -= n_xfaces;
+        const int face = index / (N*M);
+        index = index % (N*M);
+        j = face*(N-1);
+        k = (index / N);
+        i = index - k*N;
+        k += 1;
+      }
+      else // Z face
+      {
+        index -= n_xfaces + n_yfaces;
+        const int face = index / (N*N);
+        index = index % (N*N);
+        k = face*(N-1);
+        j = (index / N);
+        i = index - j*N;
+      }
+      f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update );
+    }, Kokkos::Sum<real_u_t>(result));
   }
 
   template <bool is_red, bool has_ghosts, typename Function>
@@ -1972,9 +2072,9 @@ public:
   KOKKOS_INLINE_FUNCTION
   static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
   {
-    const real_u_t phi_C = grid(i, j, k, Sol);
-    real_u_t& res = grid(i, j, k, Res);
-    const real_u_t rhs = grid(i, j, k, Rhs);
+    const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
+    real_u_t& res = grid(indices[IX], indices[IY], indices[IZ], Res);
+    const real_u_t rhs = grid(indices[IX], indices[IY], indices[IZ], Rhs);
     const real_u_t operator_value = operator_kernel<kernel_mode>(grid, indices, phi_C, ncells_1d, invsize2, boundary, periodic, mask);
     res = rhs - operator_value;
   }
@@ -1990,7 +2090,7 @@ public:
     { 
       const real_u_t truncation_tmp = grid(i, j, k, Rhs) - grid(i, j, k, Res);
       update_truncation_sqr += truncation_tmp * truncation_tmp;
-    }, Kokkos::Sum<real_u_t>(truncation_sqr));
+    }, truncation_sqr);
 
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks != 1)
@@ -2011,7 +2111,7 @@ public:
     { 
       const real_u_t tmp = grid(i, j, k, var_index);
       update_tmp_sqr += tmp * tmp;
-    }, Kokkos::Sum<real_u_t>(tmp_sqr));
+    }, tmp_sqr);
 
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks != 1)
