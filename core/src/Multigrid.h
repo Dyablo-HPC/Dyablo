@@ -2058,20 +2058,20 @@ public:
     foreach_cell_exchange<Sol, communicate_faces>("Residual", level,
       KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
-      real_u_t mask(0);
-      if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
-      {
-        mask = grid(i, j, k, Mask);
-        if (mask <= 0) return;
-      }
-      residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic, mask);
+      residual_kernel<kernel_mode>(grid, {i, j, k}, ncells_1d, invsize2, boundary, periodic);
     });
   }
 
   template <KernelMode kernel_mode>
   KOKKOS_INLINE_FUNCTION
-  static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic, const real_u_t mask = 0)
+  static void residual_kernel(UniformView_t grid, const UniformIndices_t& indices, const size_t ncells_1d, const Kokkos::Array<real_u_t, 3>& invsize2, const Kokkos::Array<int, 3>& boundary, const Kokkos::Array<bool, 3>& periodic)
   {
+    real_u_t mask(0);
+    if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
+    {
+      mask = grid(indices[IX], indices[IY], indices[IZ], Mask);
+      if (mask <= 0) return;
+    }
     const real_u_t phi_C = grid(indices[IX], indices[IY], indices[IZ], Sol);
     real_u_t& res = grid(indices[IX], indices[IY], indices[IZ], Res);
     const real_u_t rhs = grid(indices[IX], indices[IY], indices[IZ], Rhs);
