@@ -2009,13 +2009,12 @@ public:
     }
   }
 
-  template <KernelMode kernel_mode>
   real_u_t truncation_and_norm(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
     DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
     const auto grid = this->uniform_grids[level];
-    real_u_t truncation_sqr(0);
+    real_u_t trunc_sqr(0);
     const size_t N = 1 << level;
     const real_u_t size_x = (this->xmax-this->xmin)/N; 
     const real_u_t size_y = (this->ymax-this->ymin)/N; 
@@ -2026,21 +2025,21 @@ public:
     const Kokkos::Array<bool, 3> periodic = this->getPeriodic();
     const int ncells_1d = grid.extent(0);
     constexpr bool communicate_faces = true;
-    reduce_cell_exchange<Sol, communicate_faces>("Truncation", level,
-      KOKKOS_LAMBDA(const int i, const int j, const int k, real_u_t & update_truncation_sqr)
+    reduce_cell_exchange<Sol, communicate_faces>("Truncation and norm", level,
+      KOKKOS_LAMBDA(const int i, const int j, const int k, real_u_t & update_trunc_sqr)
     { 
       const real_u_t phi_C = grid(i, j, k, Sol);
       const real_u_t rhs = grid(i, j, k, Rhs);
-      const real_u_t op = operator_kernel<kernel_mode>(grid, {i, j, k}, phi_C, ncells_1d, invsize2, boundary, periodic);
-      const real_u_t truncation_tmp = rhs - op;
-      update_truncation_sqr += truncation_tmp * truncation_tmp;
-    }, truncation_sqr);
+      const real_u_t op = operator_kernel<KernelMode::UNIFORM>(grid, {i, j, k}, phi_C, ncells_1d, invsize2, boundary, periodic);
+      const real_u_t tmp = rhs - op;
+      update_trunc_sqr += tmp * tmp;
+    }, trunc_sqr);
 
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks != 1)
-      this->mpi_comm.MPI_Allreduce( &truncation_sqr, &truncation_sqr, 1, MpiComm::MPI_Op_t::SUM );
+      this->mpi_comm.MPI_Allreduce( &trunc_sqr, &trunc_sqr, 1, MpiComm::MPI_Op_t::SUM );
 
-    return Kokkos::sqrt(truncation_sqr);
+    return Kokkos::sqrt(trunc_sqr);
   }
 
   template <KernelMode kernel_mode>
@@ -2885,7 +2884,9 @@ public:
   template <Target target, bool mask_filter, size_t N> void restrict_to_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <KernelMode kernel_mode, bool zero_initialise = false> void smoothing(const uint32_t nIterations, const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);                 
   template <KernelMode kernel_mode> void operator_stencil(const level_t level, IterationSpace_levels& iterationspace_levels);
+  real_t truncation_and_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode> void residual(const level_t level, IterationSpace_levels& iterationspace_levels); 
+  template <KernelMode kernel_mode> real_t residual_and_norm(const level_t level, IterationSpace_levels& iterationspace_levels); 
   template <KernelMode kernel_mode, bool zero_initialise = false> void gauss_seidel(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode, bool zero_initialise, bool is_red> void gauss_seidel_color(const level_t level, IterationSpace_levels& iterationspace_levels);
   template <KernelMode kernel_mode, int initialiser = -1, typename Array1_t, typename Array2_t> KOKKOS_INLINE_FUNCTION static void relax_kernel(Array1_t& U, const Array2_t& Ufulltree, const ForeachCell::CellIndex& iCell, const LightOctree& lmesh, const Kokkos::Array<real_t, 3>& invsize2, const Kokkos::Array<bool, 3>& periodic); 
@@ -3497,13 +3498,12 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
   restrict_to_uniform_grid<Target::LOCALS, without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
   uniform_grid.pack_faces<Sol>(uniform_grid.get_level_max());
-  real_t truncation = uniform_grid.truncation_and_norm<KernelMode::UNIFORM>(uniform_grid.get_level_max());
+  real_t truncation = uniform_grid.truncation_and_norm(uniform_grid.get_level_max());
   const real_t threshold = epsilon * truncation;
   do
   {   
     V_cycle_uniform<KernelMode::UNIFORM>(uniform_grid, iterationspace_levels, ghost_comms, subset_levels);
-    residual<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
-    residual_value = L2_norm<Iresidual>(level_coarse, iterationspace_levels);
+    residual_value = residual_and_norm<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
     if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
   multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
@@ -3525,15 +3525,13 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Uresidual, ilevel, ghost_comms, subset_levels, mpi_comm);
     multigrid_utils::restriction_from_parents<Target::INTERMEDIATES_LOCAL, without_mask_filter>(foreach_cell, pdata->Ufulltree, ilevel - 1, iterationspace_levels, kokkos_array<int>(Isolution, Irhs), kokkos_array<int>(Isolution, Iresidual));
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, ilevel - 1, ghost_comms, subset_levels, mpi_comm);
-    operator_stencil<KernelMode::MASKED_UNIFORM>(ilevel - 1, iterationspace_levels);
-    const real_t truncation = truncation_norm(ilevel - 1, iterationspace_levels);
+    const real_t truncation = truncation_and_norm(ilevel - 1, iterationspace_levels);
     const real_t threshold = epsilon * truncation;
     
     do
     { 
       V_cycle_amr(uniform_grid, ilevel, coarsest_amr_level, iterationspace_levels, ghost_comms, subset_levels);
-      residual<KernelMode::AMR>(ilevel, iterationspace_levels);
-      residual_value = L2_norm<Iresidual>(ilevel, iterationspace_levels);
+      residual_value = residual_and_norm<KernelMode::AMR>(ilevel, iterationspace_levels);
       if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
     } while (residual_value > threshold);
 
@@ -4436,6 +4434,81 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
  */
 template<class Theory_impl>
 template<KernelMode kernel_mode>
+real_t Multigrid<Theory_impl>::residual_and_norm(const level_t level, IterationSpace_levels& iterationspace_levels) 
+{
+  static_assert(kernel_mode == KernelMode::UNIFORM || kernel_mode == KernelMode::AMR, "Residual_and_norm only supports 'UNIFORM' and 'AMR' kernel modes");
+
+  auto& U = pdata->U;
+  auto& Ufulltree = pdata->Ufulltree;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const LightOctree& lmesh = amr_mesh.getLightOctree();
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
+  const auto iter_space = Ufulltree.getShape();
+  const uint32_t nocts1d = 1u << level;
+  const real_t size_x = (pdata->xmax-pdata->xmin)/(nocts1d * iter_space.bx);
+  const real_t size_y = (pdata->ymax-pdata->ymin)/(nocts1d * iter_space.by);
+  const real_t size_z = (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz);
+  constexpr real_t one = 1;
+  const Kokkos::Array<real_t, 3> invsize2 = {one/(size_x*size_x), one/(size_y*size_y), one/(size_z*size_z)};
+  constexpr bool with_leaves_local = true;
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_local = false;
+  constexpr bool without_intermediates_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)};
+  real_t res_sqr(0); 
+
+  if constexpr (kernel_mode == KernelMode::UNIFORM)
+  {
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
+    foreach_cell.reduce_cell( "Residual and norm", iter_space_level,
+      KOKKOS_LAMBDA(const CellIndex& iCell, real_t& update_res_sqr)
+    {
+      auto values = Ufulltree.at(iCell, Isolution, Irhs);
+      const real_t phi_C = dyablo_tuple_get<0>(values);
+      const real_t rhs = dyablo_tuple_get<1>(values);
+      const real_t operator_value = operator_kernel<KernelMode::UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
+      const real_t res = rhs - operator_value;
+      update_res_sqr += res*res;
+    }, Kokkos::Sum<real_t>(res_sqr));
+  }
+  else //if constexpr (kernel_mode == KernelMode::AMR)
+  {
+    real_t res_sqr_leaves(0), res_sqr_inter(0);
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level, iter_space);
+    foreach_cell.reduce_cell( "Residual and norm", iter_space_level,
+      KOKKOS_LAMBDA(const CellIndex& iCell, real_t& update_res_sqr)
+    {
+      auto values = U.at(iCell, Isolution, Irhs);
+      const real_t phi_C = dyablo_tuple_get<0>(values);
+      const real_t rhs = dyablo_tuple_get<1>(values);
+      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
+      const real_t res = rhs - operator_value;
+      update_res_sqr += res*res;
+    }, Kokkos::Sum<real_t>(res_sqr_leaves));
+    const auto iter_space_level_inter = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
+    foreach_cell.reduce_cell( "Residual and norm", iter_space_level_inter,
+      KOKKOS_LAMBDA(const CellIndex & iCell, real_t& update_res_sqr)
+    {
+      auto values = Ufulltree.at(iCell, Isolution, Irhs);
+      const real_t phi_C = dyablo_tuple_get<0>(values);
+      const real_t rhs = dyablo_tuple_get<1>(values);
+      const real_t operator_value = operator_kernel<KernelMode::AMR>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic);
+      const real_t res = rhs - operator_value;
+      update_res_sqr += res*res;
+    }, Kokkos::Sum<real_t>(res_sqr_inter));
+    res_sqr = res_sqr_leaves + res_sqr_inter;
+  }
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+  if (has_MPI)
+    mpi_comm.MPI_Allreduce( &res_sqr, &res_sqr, 1, MpiComm::MPI_Op_t::SUM );
+  return Kokkos::sqrt(res_sqr);
+}
+
+template<class Theory_impl>
+template<KernelMode kernel_mode>
 void Multigrid<Theory_impl>::residual(const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   static_assert(kernel_mode < KernelMode::COUNT, "KernelMode only supports 'UNIFORM', 'AMR' or 'MASKED_UNIFORM'");
@@ -4606,6 +4679,47 @@ void Multigrid<Theory_impl>::operator_stencil(const level_t level, IterationSpac
       residual = operator_value;
     });
   }
+}
+
+template<class Theory_impl>
+real_t Multigrid<Theory_impl>::truncation_and_norm(const level_t level, IterationSpace_levels& iterationspace_levels) 
+{  
+  //TODO: Maybe simplify masked_uniform because no need to check for mask values, just if neighbour is leaf  
+  auto& U = pdata->U;
+  auto& Ufulltree = pdata->Ufulltree;
+  const auto iter_space = Ufulltree.getShape();
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  auto& amr_mesh = foreach_cell.get_amr_mesh();
+  const LightOctree& lmesh = amr_mesh.getLightOctree();
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
+  const uint32_t nocts1d = 1u << level;
+  const real_t size_x = (pdata->xmax-pdata->xmin)/(nocts1d * iter_space.bx);
+  const real_t size_y = (pdata->ymax-pdata->ymin)/(nocts1d * iter_space.by);
+  const real_t size_z = (pdata->zmax-pdata->zmin)/(nocts1d * iter_space.bz);
+  constexpr real_t one = 1;
+  const Kokkos::Array<real_t, 3> invsize2 = {one/(size_x*size_x), one/(size_y*size_y), one/(size_z*size_z)};
+  constexpr bool with_intermediates_local = true;
+  constexpr bool without_leaves_local = false;
+  constexpr bool without_leaves_ghost = false;
+  constexpr bool without_intermediates_ghost = false;
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)};
+  real_t trunc_sqr(0); 
+
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, iter_space);
+  foreach_cell.reduce_cell( "Truncation and norm", iter_space_level,
+    KOKKOS_LAMBDA(const CellIndex& iCell, real_t& update_trunc_sqr)
+  {
+    auto values = Ufulltree.at(iCell, Isolution, Irhs);
+    const real_t phi_C = dyablo_tuple_get<0>(values);
+    const real_t rhs = dyablo_tuple_get<1>(values);
+    const real_t operator_value = operator_kernel<KernelMode::MASKED_UNIFORM>(U, Ufulltree, iCell, phi_C, invsize2, lmesh, periodic, 0);
+    const real_t tmp = rhs - operator_value;
+    update_trunc_sqr += tmp*tmp;
+  }, Kokkos::Sum<real_t>(trunc_sqr));
+  const bool has_MPI = mpi_comm.MPI_Comm_size() > 1;
+  if (has_MPI)
+    mpi_comm.MPI_Allreduce( &trunc_sqr, &trunc_sqr, 1, MpiComm::MPI_Op_t::SUM );
+  return Kokkos::sqrt(trunc_sqr);
 }
 /**
   * @brief Compute the discrete Laplacian at a given cell and level.
