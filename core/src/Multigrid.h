@@ -180,7 +180,7 @@ struct GhostCommPair {
 using level_t = uint8_t;
 using Shape_t = UserData::Shape_t;
 using CellIndex = typename ForeachCell::CellIndex;
-using UniformIndices_t = Kokkos::Array<int, 3>; // TODO: merge with offset type?
+using UniformIndices_t = Kokkos::Array<int, 3>;
 using real_u_t = real_t; // Floating point type for the uniform grid.
 using UniformView_t = Kokkos::View<real_u_t****, Kokkos::LayoutLeft>;
 using MPI_Request_t = MpiComm::MPI_Request_t;
@@ -1629,14 +1629,14 @@ public:
     else
       foreach_cell_interior<true>(kernel_name, level, f);
   }
-  template <typename Function, typename... Reducer_t>
-  void reduce_cell_interior(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  template <typename Function>
+  void reduce_cell_interior(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
   {
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
-      reduce_cell_interior<false>(kernel_name, level, f, reducer...);
+      reduce_cell_interior<false>(kernel_name, level, f, result);
     else
-      reduce_cell_interior<true>(kernel_name, level, f, reducer...);
+      reduce_cell_interior<true>(kernel_name, level, f, result);
   }
 
   template <typename Function>
@@ -1649,13 +1649,13 @@ public:
       foreach_cell_exterior<true>(kernel_name, level, f);
   }
   template <typename Function, typename... Reducer_t>
-  void reduce_cell_exterior(const std::string& kernel_name, const int level, const Function& f, const Reducer_t&... reducer) const
+  void reduce_cell_exterior(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
   {
     const int ntasks = this->ntasks_at_level(level);
     if (ntasks == 1)
-      reduce_cell_exterior<false>(kernel_name, level, f, reducer...);
+      reduce_cell_exterior<false>(kernel_name, level, f, result);
     else
-      reduce_cell_exterior<true>(kernel_name, level, f, reducer...);
+      reduce_cell_exterior<true>(kernel_name, level, f, result);
   }
 
   template <int Index, bool faces_only, typename Function>
@@ -2010,6 +2010,40 @@ public:
   }
 
   template <KernelMode kernel_mode>
+  real_u_t truncation_and_norm(const level_t level)
+  {
+    DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
+    DYABLO_ASSERT_HOST_DEBUG( level <= level_max, "Requesting uniform grid fields at level higher than level_max");
+    const auto grid = this->uniform_grids[level];
+    real_u_t truncation_sqr(0);
+    const size_t N = 1 << level;
+    const real_u_t size_x = (this->xmax-this->xmin)/N; 
+    const real_u_t size_y = (this->ymax-this->ymin)/N; 
+    const real_u_t size_z = (this->zmax-this->zmin)/N; 
+    constexpr real_u_t one = 1;
+    const Kokkos::Array<real_u_t, 3> invsize2 = {one/(size_x * size_x), one/(size_y * size_y), one/(size_z * size_z)};
+    const Kokkos::Array<int, 3> boundary = this->getBoundary(level);
+    const Kokkos::Array<bool, 3> periodic = this->getPeriodic();
+    const int ncells_1d = grid.extent(0);
+    constexpr bool communicate_faces = true;
+    reduce_cell_exchange<Sol, communicate_faces>("Truncation", level,
+      KOKKOS_LAMBDA(const int i, const int j, const int k, real_u_t & update_truncation_sqr)
+    { 
+      const real_u_t phi_C = grid(i, j, k, Sol);
+      const real_u_t rhs = grid(i, j, k, Rhs);
+      const real_u_t op = operator_kernel<kernel_mode>(grid, {i, j, k}, phi_C, ncells_1d, invsize2, boundary, periodic);
+      const real_u_t truncation_tmp = rhs - op;
+      update_truncation_sqr += truncation_tmp * truncation_tmp;
+    }, truncation_sqr);
+
+    const int ntasks = this->ntasks_at_level(level);
+    if (ntasks != 1)
+      this->mpi_comm.MPI_Allreduce( &truncation_sqr, &truncation_sqr, 1, MpiComm::MPI_Op_t::SUM );
+
+    return Kokkos::sqrt(truncation_sqr);
+  }
+
+  template <KernelMode kernel_mode>
   void operator_stencil(const level_t level)
   {
     DYABLO_ASSERT_HOST_DEBUG( level >= level_min, "Requesting uniform grid fields at level lower than level_min");
@@ -2028,7 +2062,7 @@ public:
     foreach_cell_exchange<Sol, communicate_faces>("Operator stencil", level,
       KOKKOS_LAMBDA(const int i, const int j, const int k)
     { 
-      const real_t phi_C = grid(i, j, k, Sol);
+      const real_u_t phi_C = grid(i, j, k, Sol);
       real_u_t& res = grid(i, j, k, Res);
       res = operator_kernel<kernel_mode>(grid, {i, j, k}, phi_C, ncells_1d, invsize2, boundary, periodic);
     });
@@ -3463,8 +3497,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   operator_stencil<KernelMode::UNIFORM>(level_coarse, iterationspace_levels); // Operator stored in residual
   restrict_to_uniform_grid<Target::LOCALS, without_mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Sol, Rhs), kokkos_array<int>(Isolution, Iresidual));
   uniform_grid.pack_faces<Sol>(uniform_grid.get_level_max());
-  uniform_grid.operator_stencil<KernelMode::UNIFORM>(uniform_grid.get_level_max());
-  real_t truncation = uniform_grid.truncation_norm(uniform_grid.get_level_max());
+  real_t truncation = uniform_grid.truncation_and_norm<KernelMode::UNIFORM>(uniform_grid.get_level_max());
   const real_t threshold = epsilon * truncation;
   do
   {   
