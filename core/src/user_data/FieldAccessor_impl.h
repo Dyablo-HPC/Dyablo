@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -311,6 +313,31 @@ public:
             };
             fm_intermediates = FieldManager( user_data, fields_info, true );
         }
+
+        DYABLO_ASSERT_HOST_RELEASE( [&]()
+        {
+            // Offset of the last cell of the last octant (0 if there is no octant)
+            auto compute_max_offset = [&]( const Layout& layout, bool isGhost, bool isIntermediate ) -> uint64_t
+            {
+                uint32_t nbOcts = isGhost ? layout.nbGhosts : layout.nbOcts;
+                if( nbOcts == 0 )
+                    return 0;
+                uint32_t iOct_last = isGhost ? nbOcts-1 : layout.iOct_begin + nbOcts-1;
+                uint32_t iCell_last = shape.bx*shape.by*shape.bz - 1;
+                CellIndex iCell_max( {.iOct=iOct_last, .isGhost=isGhost, .isIntermediate=isIntermediate}, iCell_last, shape.bx, shape.by, shape.bz );
+                return cell_offset<uint64_t>( iCell_max, layout );
+            };
+
+            uint64_t max_offset_locts   = compute_max_offset( layout_leaves, false, false );
+            uint64_t max_offset_lghosts = compute_max_offset( layout_leaves, true,  false );
+            uint64_t max_offset_iocts   = has_intermediates ? compute_max_offset( layout_intermediates, false, true ) : 0;
+            uint64_t max_offset_ighosts = has_intermediates ? compute_max_offset( layout_intermediates, true,  true ) : 0;
+            
+            uint64_t max_offset = std::max( {max_offset_locts, max_offset_lghosts, max_offset_iocts, max_offset_ighosts} );
+            
+            return max_offset <= (uint64_t)std::numeric_limits<uint32_t>::max();
+        }(), 
+        "FieldAccessor uint32_t computation will overflow!" ); 
     }
 
     /**
@@ -447,15 +474,16 @@ protected:
     FieldAccessor_FieldManager<MAX_FIELD_COUNT> fm_intermediates;   
 
     /// Offset of iCell from the start of a field with this layout (ghosts are stored after local octants)
+    template< typename index_t = uint32_t >
     KOKKOS_INLINE_FUNCTION
-    static uint32_t cell_offset( const CellIndex& iCell, const Layout& layout )
+    static index_t cell_offset( const CellIndex& iCell, const Layout& layout )
     {
         uint32_t iOct = iCell.iOct().isGhost 
                         ? iCell.iOct().iOct + layout.nbOcts
                         : iCell.iOct().iOct - layout.iOct_begin;
         DYABLO_ASSERT_KOKKOS_DEBUG( iCell.iOct().isGhost || iOct < layout.nbOcts, "Octant is outside of array" );
 
-        return iOct * layout.octStride + iCell.iCell();
+        return (index_t)iOct * (index_t)layout.octStride + (index_t)iCell.iCell();
     }
 };
 
