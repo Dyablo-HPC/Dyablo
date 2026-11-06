@@ -164,11 +164,16 @@ template <Target target>
 constexpr bool has_intermediates_ghost()
 {return (target == Target::INTERMEDIATES_GHOST || target == Target::GHOSTS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
+constexpr int nLeaves_MG = 13;
+constexpr int nIntermediates_MG = 7;
 enum VarIndex_MG
 {
   Irho, Iphi, Ifield, Isolution, Irhs, Iresidual, Imask, // leaves + inter
   Igx, Igy, Igz, Iphix, Iphiy, Iphiz // Only on leaves
 };
+
+using FieldAccessor_MG = typename UserData_Impl::UserData_FieldAccessor_impl<false, nLeaves_MG>;
+using FieldAccessor_fulltree_MG = typename UserData_Impl::UserData_FieldAccessor_impl<true, nIntermediates_MG>;
 
 enum Boundary{UNIGRID, INTERIOR, LEFT, RIGHT};
 
