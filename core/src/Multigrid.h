@@ -166,8 +166,8 @@ constexpr bool has_intermediates_ghost()
 
 enum VarIndex_MG
 {
-  Irho, Igx, Igy, Igz, Iphi,
-  Ifield, Isolution, Irhs, Iresidual, Imask, Iphix, Iphiy, Iphiz,
+  Irho, Iphi, Ifield, Isolution, Irhs, Iresidual, Imask, // leaves + inter
+  Igx, Igy, Igz, Iphix, Iphiy, Iphiz // Only on leaves
 };
 
 enum Boundary{UNIGRID, INTERIOR, LEFT, RIGHT};
@@ -3301,9 +3301,9 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const level_t level_max = amr_mesh.get_level_max();
   const real_t epsilon = pdata->MG_eps;
   // Pre-compute accessors for MPI ghost exchanges
-  this->Usolution = U_.getAccessor_fulltree({{"solution",Isolution}});
-  this->Uresidual = U_.getAccessor_fulltree({{"res",Iresidual}});
-  this->Umask = U_.getAccessor_fulltree({{"mask",Imask}});
+  this->Usolution = U_.getAccessor_fulltree({{"solution",0}});
+  this->Uresidual = U_.getAccessor_fulltree({{"res",0}});
+  this->Umask = U_.getAccessor_fulltree({{"mask",0}});
   // Create uniform grid
   if (!pdata->uniform_grid)
   {

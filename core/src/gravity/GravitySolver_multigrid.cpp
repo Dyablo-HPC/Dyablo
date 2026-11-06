@@ -805,7 +805,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   {
     GhostCommunicator_full_blocks ghost_comm_leaves_full(amr_mesh, U.getShape(), -1, false);
     GhostCommunicator_full_blocks ghost_comm_inter_full(amr_mesh, Ufulltree.getShape(), -1, true);
-    auto Uexchange = U_.getAccessor_fulltree({{"gphi", Iphi}});
+    auto Uexchange = U_.getAccessor_fulltree({{"gphi", 0}});
     ghost_comm_leaves_full.exchange_ghosts(Uexchange);
     ghost_comm_inter_full.exchange_ghosts(Uexchange);
   }
