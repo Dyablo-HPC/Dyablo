@@ -31,8 +31,8 @@ struct GravitySolver_multigrid::Data{
   int mg_amr_level_range;
   uint32_t Npre, Npost;
 
-  FieldAccessor_MG U;
-  FieldAccessor_fulltree_MG Ufulltree;
+  UserData::FieldAccessor U;
+  UserData::FieldAccessor_fulltree Ufulltree;
   std::unique_ptr<UniformGrid> uniform_grid;
 };
 
@@ -770,8 +770,8 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   fields_info_leaves.push_back({"phiy", Iphiy});
   fields_info_leaves.push_back({"phiz", Iphiz});
 
-  FieldAccessor_MG U = U_.getAccessor<nLeaves_MG>(fields_info_leaves);
-  FieldAccessor_fulltree_MG Ufulltree = U_.getAccessor_fulltree<nIntermediates_MG>(fields_info);
+  UserData::FieldAccessor U = U_.getAccessor(fields_info_leaves);
+  UserData::FieldAccessor_fulltree Ufulltree = U_.getAccessor_fulltree(fields_info);
   pdata->U = U;
   pdata->Ufulltree = Ufulltree;
 
@@ -819,8 +819,8 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
     U_.delete_field(name);
     
   U_.clear_intermediates();
-  pdata->U = FieldAccessor_MG();
-  pdata->Ufulltree = FieldAccessor_fulltree_MG();
+  pdata->U = UserData::FieldAccessor();
+  pdata->Ufulltree = UserData::FieldAccessor_fulltree();
 
 
   if (mpi_rank == 0) printf("Out of multigrid\n");

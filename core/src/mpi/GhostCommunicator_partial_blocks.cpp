@@ -894,4 +894,5 @@ void GhostCommunicator_partial_blocks::reduce_ghosts_subset( UserData::FieldAcce
   subset.pdata->comm_subset.reduce_ghosts(U);
 }
 
+
 } // namespace dyablo

@@ -85,18 +85,18 @@ decltype(auto) dyablo_tupleify(const Kokkos::Array<T,N>& array)
     return dyablo_tupleify_impl(array, std::make_index_sequence<N>{});
 }
 
-template <std::size_t... I>
+template <typename T, std::size_t... I>
 KOKKOS_INLINE_FUNCTION
-void accumulate(Kokkos::Array<real_t, sizeof...(I)>& result,
-                const Kokkos::Array<real_t, sizeof...(I)>& tmp,
+void accumulate(Kokkos::Array<T, sizeof...(I)>& result,
+                const Kokkos::Array<T, sizeof...(I)>& tmp,
                 std::index_sequence<I...>)
 {
-    ((result[I] += tmp[I]), ...);
+  ((result[I] += tmp[I]), ...);
 }
 
-template <std::size_t N>
+template <typename T, std::size_t N>
 KOKKOS_INLINE_FUNCTION
-void accumulate(Kokkos::Array<real_t, N>& result, const Kokkos::Array<real_t, N>& tmp)
+void accumulate(Kokkos::Array<T, N>& result, const Kokkos::Array<T, N>& tmp)
 {
   accumulate(result, tmp, std::make_index_sequence<N>{});
 }
@@ -172,8 +172,8 @@ enum VarIndex_MG
   Igx, Igy, Igz, Iphix, Iphiy, Iphiz // Only on leaves
 };
 
-using FieldAccessor_MG = typename UserData_Impl::UserData_FieldAccessor_impl<false, nLeaves_MG>;
-using FieldAccessor_fulltree_MG = typename UserData_Impl::UserData_FieldAccessor_impl<true, nIntermediates_MG>;
+//using FieldAccessor_MG = typename UserData_Impl::UserData_FieldAccessor_impl<false, nLeaves_MG>;
+//using FieldAccessor_fulltree_MG = typename UserData_Impl::UserData_FieldAccessor_impl<true, nIntermediates_MG>;
 
 enum Boundary{UNIGRID, INTERIOR, LEFT, RIGHT};
 
@@ -3713,7 +3713,7 @@ void Multigrid<Theory_impl>::restrict_to_uniform_grid(
 
 template<bool mask_filter, typename Array_t, size_t N>
 KOKKOS_INLINE_FUNCTION
-void restriction_kernel(const Array_t& U, Kokkos::Array<real_t, N>& result, const CellIndex& iCell, const Kokkos::Array<int, N>& iFields_children)
+void restriction_kernel(const Array_t& U, Kokkos::Array<real_u_t, N>& result, const CellIndex& iCell, const Kokkos::Array<int, N>& iFields_children)
 {
   const ForeachCell::SearchMode_local search_local(ForeachCell::SearchMode_local::ASSERT);
   Kokkos::Array<real_u_t,N> tmp;
