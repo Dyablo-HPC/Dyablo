@@ -3165,9 +3165,9 @@ real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, cons
   constexpr real_t f001 = 9./64.;
   constexpr real_t f011 = 3./64.;
   constexpr real_t f111 = 1./64.;
-  const int32_t dx = 2 * (iCell.i() % 2) - 1;
-  const int32_t dy = 2 * (iCell.j() % 2) - 1;
-  const int32_t dz = 2 * (iCell.k() % 2) - 1;
+  const int32_t dx = (iCell.i() % 2) ? 1 : -1;
+  const int32_t dy = (iCell.j() % 2) ? 1 : -1;
+  const int32_t dz = (iCell.k() % 2) ? 1 : -1;
   ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
   real_t result = f000 * U.at( iCell, Ifield_parent);
@@ -3209,9 +3209,9 @@ real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& 
   constexpr real_t f001 = 9./64.;
   constexpr real_t f011 = 3./64.;
   constexpr real_t f111 = 1./64.;
-  const int32_t dx = 2 * (iCell.i() % 2) - 1;
-  const int32_t dy = 2 * (iCell.j() % 2) - 1;
-  const int32_t dz = 2 * (iCell.k() % 2) - 1;
+  const int32_t dx = (iCell.i() % 2) ? 1 : -1;
+  const int32_t dy = (iCell.j() % 2) ? 1 : -1;
+  const int32_t dz = (iCell.k() % 2) ? 1 : -1;
   const ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
   real_t result = f000 * U.at( iCell, Ifield_parent);
@@ -4367,6 +4367,21 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
   }
 }
 
+template< int Ifield_parent, int Ifield_child, typename Array_t >
+KOKKOS_INLINE_FUNCTION
+void accumulate_cic_transition(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
+                      const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor, bool* bigger = nullptr)
+{
+  auto iCell_n_status = iCell.getNeighborStatus( dx, dy, dz, search_neighbor);
+  bool is_bigger = (iCell_n_status == CellIndex::Status::BIGGER);
+  auto Ifield_neighbour = is_bigger ? Ifield_child : Ifield_parent;
+  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
+  const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, iCell_n_status);
+  result = U.at( iCell_n, Ifield_neighbour );
+  if (bigger)
+    *bigger = is_bigger;
+}
+
 template<class Theory_impl>
 template<VarIndex_MG Ifield_parent, const VarIndex_MG Ifield_child>
 void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t level, IterationSpace_levels& iterationspace_levels)
@@ -4384,36 +4399,22 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
   foreach_cell.foreach_cell( "Prolongation and coarse-fine", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    ForeachCell::SearchMode_intermediates search_neighbor_intermediate(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
-
-    const int shift_x = (iCell.i() & 1) ? 1 : -1;
-    const int shift_y = (iCell.j() & 1) ? 1 : -1;
-    const int shift_z = (iCell.k() & 1) ? 1 : -1;
-
+    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::GETLEAF);
+    const int32_t dx = (iCell.i() % 2) ? 1 : -1;
+    const int32_t dy = (iCell.j() % 2) ? 1 : -1;
+    const int32_t dz = (iCell.k() % 2) ? 1 : -1;
     Kokkos::Array<real_t, 8> neighbour_values;
     // Get neighbour values
     bool bigger_x(false), bigger_y(false), bigger_z(false);
-    for (int dz(0); dz <= 1; dz++)
-    for (int dy(0); dy <= 1; dy++)
-    for (int dx(0); dx <= 1; dx++)
-    {
-      const int idx = dx + 2 * (dy + 2* dz);
-      const int offset_x = dx*shift_x;
-      const int offset_y = dy*shift_y;
-      const int offset_z = dz*shift_z;
-      auto iCell_n_status = iCell.getNeighborStatus( offset_x, offset_y, offset_z, search_neighbor_intermediate);
-      bool is_bigger = (iCell_n_status == CellIndex::Status::BIGGER);
-      auto Ifield_neighbour = is_bigger ? Ifield_child : Ifield_parent;
-      using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-      const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(offset_x, offset_y, offset_z, search_neighbor_intermediate, iCell_n_status);
-      neighbour_values[idx] = Ufulltree.at( iCell_n, Ifield_neighbour );
-      if (idx == 1)
-        bigger_x = is_bigger;
-      else if (idx == 2)
-        bigger_y = is_bigger;
-      else if (idx == 4)
-        bigger_z = is_bigger;
-    }
+
+    neighbour_values[0] = Ufulltree.at( iCell, Ifield_parent );
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[1], dx, 0, 0, Ufulltree, iCell, search_neighbor, &bigger_x);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[2], 0, dy, 0, Ufulltree, iCell, search_neighbor, &bigger_y);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[3], dx, dy, 0, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[4], 0, 0, dz, Ufulltree, iCell, search_neighbor, &bigger_z);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[5], dx, 0, dz, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[6], 0, dy, dz, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[7], dx, dy, dz, Ufulltree, iCell, search_neighbor);
 
     auto values = U.at(iCell, Ifield_child, Iphix, Iphiy, Iphiz);
     real_t& result = dyablo_tuple_get<0>(values);
