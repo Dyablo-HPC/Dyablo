@@ -56,6 +56,8 @@ public:
     void exchange_ghosts( const UserData::FieldAccessor_fulltree& U ) const;
     void exchange_ghosts( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const;
     void exchange_ghosts( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const;
+    void exchange_ghosts( const UserData::FieldAccessor& U ) const;
+    void exchange_ghosts( const UserData::FieldAccessor_fulltree& U ) const;
 
     using OctSubset = GhostCommunicator_partial_blocks_OctSubset;
 
@@ -80,6 +82,8 @@ public:
     void reduce_ghosts( UserData::FieldAccessor_fulltree& U ) const;
     void reduce_ghosts( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const;
     void reduce_ghosts( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const;
+    void reduce_ghosts( UserData::FieldAccessor& U ) const;
+    void reduce_ghosts( UserData::FieldAccessor_fulltree& U ) const;
 
     template< FieldAccessor_dynamic_convertible Array_t >
     void reduce_ghosts_subset( Array_t& U, const OctSubset& subset ) const
