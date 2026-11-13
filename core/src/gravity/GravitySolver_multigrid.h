@@ -18,7 +18,7 @@ namespace dyablo {
  * @brief Class solving the poisson equation for gravity using
  * a multigrid scheme 
  */
-
+enum class Stencil{ThreePoint, FivePoint, SevenPoint};
 
 class GravitySolver_multigrid : public GravitySolver{
 public: 
@@ -33,6 +33,8 @@ public:
   void gradient_3pt();
   void gradient_5pt();
   void gradient_7pt();
+  template<Stencil stencil> void gradient();
+  template<Stencil stencil, ComponentIndex3D dir> void gradient();
 
   // Laplacian specifics for Multigrid
   void initialise_solution(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, ScalarSimulationData& scalar_data);

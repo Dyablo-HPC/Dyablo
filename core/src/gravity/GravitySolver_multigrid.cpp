@@ -449,7 +449,24 @@ void GravitySolver_multigrid::gradient_5pt()
 /**
  * @brief Computes the seven-point finite-difference gradient over the entire domain.
  */
-void GravitySolver_multigrid::gradient_7pt()
+
+template<Stencil stencil, ComponentIndex3D dir, typename Array1_t, typename Array2_t>
+KOKKOS_INLINE_FUNCTION
+real_t gradient_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellIndex& iCell, const real_t phi_C, const real_t phi_face, const ForeachCell::SearchMode_intermediates& search_neighbor)
+{
+  static_assert(stencil == Stencil::ThreePoint
+              ||stencil == Stencil::FivePoint
+              ||stencil == Stencil::SevenPoint, "stencil must be 3, 5 or 7 points");
+  if constexpr (stencil == Stencil::ThreePoint)
+    return gradient_3pt_kernel<dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
+  else if constexpr (stencil == Stencil::FivePoint)
+    return gradient_5pt_kernel<dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
+  else //if constexpr (stencil == Stencil::SevenPoint)
+    return gradient_7pt_kernel<dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
+}
+
+template<Stencil stencil> 
+void GravitySolver_multigrid::gradient()
 {
   auto& U = pdata->U;
   const auto& Ufulltree = pdata->Ufulltree;
@@ -485,12 +502,46 @@ void GravitySolver_multigrid::gradient_7pt()
     const real_t phiz = dyablo_tuple_get<6>(values);
     real_t stencil_num(0);
 
-    stencil_num = gradient_7pt_kernel<IX>(U, Ufulltree, iCell, phi_C, phix, search_neighbor);
+    stencil_num = gradient_kernel<stencil, IX>(U, Ufulltree, iCell, phi_C, phix, search_neighbor);
     gx = stencil_num * invh[IX];
-    stencil_num = gradient_7pt_kernel<IY>(U, Ufulltree, iCell, phi_C, phiy, search_neighbor);
+    stencil_num = gradient_kernel<stencil, IY>(U, Ufulltree, iCell, phi_C, phiy, search_neighbor);
     gy = stencil_num * invh[IY];
-    stencil_num = gradient_7pt_kernel<IZ>(U, Ufulltree, iCell, phi_C, phiz, search_neighbor);
+    stencil_num = gradient_kernel<stencil, IZ>(U, Ufulltree, iCell, phi_C, phiz, search_neighbor);
     gz = stencil_num * invh[IZ];
+  });
+}
+
+template<Stencil stencil, ComponentIndex3D dir>
+void GravitySolver_multigrid::gradient()
+{
+  auto& U = pdata->U;
+  const auto& Ufulltree = pdata->Ufulltree;
+  const auto iter_space = U.getShape();
+  const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
+  const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
+  ForeachCell& foreach_cell = pdata->foreach_cell;
+  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
+  const real_t inv_size = (dir == IX) ? (iter_space.bx)/(xmax-xmin)
+                        : (dir == IY) ? (iter_space.by)/(ymax-ymin)
+                        : /*(dir == IZ) ?*/ (iter_space.bz)/(zmax-zmin);
+
+  const std::string name = (dir == IX) ? "Force_x"
+                         : (dir == IY) ? "Force_y"
+                         : /*(dir == IZ) ?*/ "Force_z";
+  foreach_cell.foreach_cell(name, iter_space, 
+    KOKKOS_LAMBDA(const CellIndex& iCell)
+  { 
+    const level_t level = lmesh.getLevel(iCell.iOct());
+    const uint32_t nocts1d = 1u << level;
+    auto values = (dir == IX) ? U.at(iCell, Iphi, Igx, Iphix)
+                : (dir == IY) ? U.at(iCell, Iphi, Igy, Iphiy)
+                : /*(dir == IZ) ?*/ U.at(iCell, Iphi, Igz, Iphiz);
+    const real_t phi_C = dyablo_tuple_get<0>(values);
+    real_t& force = dyablo_tuple_get<1>(values);
+    const real_t phi_face = dyablo_tuple_get<2>(values);
+    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
+    const real_t stencil_num = gradient_kernel<stencil, dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
+    force = stencil_num * nocts1d * inv_size;
   });
 }
 
@@ -811,7 +862,10 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   }
 
   pdata->timers.get("Force").start();
-  gradient_5pt(); 
+  gradient<Stencil::FivePoint>(); 
+  gradient<Stencil::FivePoint,IX>();
+  gradient<Stencil::FivePoint,IY>();
+  gradient<Stencil::FivePoint,IZ>(); 
   pdata->timers.get("Force").stop();
 
   //FIXME: Keep fields between steps?
