@@ -354,98 +354,6 @@ real_t gradient_7pt_kernel(const Array1_t& U, const Array2_t& Ufulltree, const C
   }
 }
 
-void GravitySolver_multigrid::gradient_3pt()
-{
-  auto& U = pdata->U;
-  const auto& Ufulltree = pdata->Ufulltree;
-  const auto iter_space = U.getShape();
-  const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
-  const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const Kokkos::Array<real_t, 3> inv_size = {
-          (iter_space.bx)/(xmax-xmin), 
-          (iter_space.by)/(ymax-ymin), 
-          (iter_space.bz)/(zmax-zmin)
-    };
-
-  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
-    KOKKOS_LAMBDA(const CellIndex& iCell)
-  { 
-    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct());
-    const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> invh = {
-          nocts1d * inv_size[IX], 
-          nocts1d * inv_size[IY], 
-          nocts1d * inv_size[IZ]
-    };
-    auto values = U.at(iCell, Iphi, Igx, Igy, Igz, Iphix, Iphiy, Iphiz);
-    const real_t phi_C = dyablo_tuple_get<0>(values);
-    real_t& gx = dyablo_tuple_get<1>(values);
-    real_t& gy = dyablo_tuple_get<2>(values);
-    real_t& gz = dyablo_tuple_get<3>(values);
-    const real_t phix = dyablo_tuple_get<4>(values);
-    const real_t phiy = dyablo_tuple_get<5>(values);
-    const real_t phiz = dyablo_tuple_get<6>(values);
-    real_t stencil_num(0);
-
-    stencil_num = gradient_3pt_kernel<IX>(Ufulltree, iCell, phi_C, phix, search_neighbor);
-    gx = stencil_num * invh[IX];
-    stencil_num = gradient_3pt_kernel<IY>(Ufulltree, iCell, phi_C, phiy, search_neighbor);
-    gy = stencil_num * invh[IY];
-    stencil_num = gradient_3pt_kernel<IZ>(Ufulltree, iCell, phi_C, phiz, search_neighbor);
-    gz = stencil_num * invh[IZ];
-  });
-}
-/**
- * @brief Computes the five-point finite-difference gradient over the entire domain.
- */
-void GravitySolver_multigrid::gradient_5pt()
-{
-  auto& U = pdata->U;
-  const auto& Ufulltree = pdata->Ufulltree;
-  const auto iter_space = U.getShape();
-  const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
-  const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const Kokkos::Array<real_t, 3> inv_size = {
-          (iter_space.bx)/(xmax-xmin), 
-          (iter_space.by)/(ymax-ymin), 
-          (iter_space.bz)/(zmax-zmin)
-    };
-
-  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
-    KOKKOS_LAMBDA(const CellIndex& iCell)
-  { 
-    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct());
-    const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> invh = {
-          nocts1d * inv_size[IX], 
-          nocts1d * inv_size[IY], 
-          nocts1d * inv_size[IZ]
-    };
-    auto values = U.at(iCell, Iphi, Igx, Igy, Igz, Iphix, Iphiy, Iphiz);
-    const real_t phi_C = dyablo_tuple_get<0>(values);
-    real_t& gx = dyablo_tuple_get<1>(values);
-    real_t& gy = dyablo_tuple_get<2>(values);
-    real_t& gz = dyablo_tuple_get<3>(values);
-    const real_t phix = dyablo_tuple_get<4>(values);
-    const real_t phiy = dyablo_tuple_get<5>(values);
-    const real_t phiz = dyablo_tuple_get<6>(values);
-    real_t stencil_num(0);
-
-    stencil_num = gradient_5pt_kernel<IX>(U, Ufulltree, iCell, phi_C, phix, search_neighbor);
-    gx = stencil_num * invh[IX];
-    stencil_num = gradient_5pt_kernel<IY>(U, Ufulltree, iCell, phi_C, phiy, search_neighbor);
-    gy = stencil_num * invh[IY];
-    stencil_num = gradient_5pt_kernel<IZ>(U, Ufulltree, iCell, phi_C, phiz, search_neighbor);
-    gz = stencil_num * invh[IZ];
-  });
-}
-
 /**
  * @brief Computes the seven-point finite-difference gradient over the entire domain.
  */
@@ -463,52 +371,6 @@ real_t gradient_kernel(const Array1_t& U, const Array2_t& Ufulltree, const CellI
     return gradient_5pt_kernel<dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
   else //if constexpr (stencil == Stencil::SevenPoint)
     return gradient_7pt_kernel<dir>(U, Ufulltree, iCell, phi_C, phi_face, search_neighbor);
-}
-
-template<Stencil stencil> 
-void GravitySolver_multigrid::gradient()
-{
-  auto& U = pdata->U;
-  const auto& Ufulltree = pdata->Ufulltree;
-  const auto iter_space = U.getShape();
-  const real_t xmin = pdata->xmin, ymin = pdata->ymin, zmin = pdata->zmin;
-  const real_t xmax = pdata->xmax, ymax = pdata->ymax, zmax = pdata->zmax;
-  ForeachCell& foreach_cell = pdata->foreach_cell;
-  const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
-  const Kokkos::Array<real_t, 3> inv_size = {
-          (iter_space.bx)/(xmax-xmin), 
-          (iter_space.by)/(ymax-ymin), 
-          (iter_space.bz)/(zmax-zmin)
-    };
-
-  foreach_cell.foreach_cell("Gravity_mg::construct_force_field", iter_space, 
-    KOKKOS_LAMBDA(const CellIndex& iCell)
-  { 
-    ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
-    const level_t level = lmesh.getLevel(iCell.iOct());
-    const uint32_t nocts1d = 1u << level;
-    const Kokkos::Array<real_t, 3> invh = {
-          nocts1d * inv_size[IX], 
-          nocts1d * inv_size[IY], 
-          nocts1d * inv_size[IZ]
-    };
-    auto values = U.at(iCell, Iphi, Igx, Igy, Igz, Iphix, Iphiy, Iphiz);
-    const real_t phi_C = dyablo_tuple_get<0>(values);
-    real_t& gx = dyablo_tuple_get<1>(values);
-    real_t& gy = dyablo_tuple_get<2>(values);
-    real_t& gz = dyablo_tuple_get<3>(values);
-    const real_t phix = dyablo_tuple_get<4>(values);
-    const real_t phiy = dyablo_tuple_get<5>(values);
-    const real_t phiz = dyablo_tuple_get<6>(values);
-    real_t stencil_num(0);
-
-    stencil_num = gradient_kernel<stencil, IX>(U, Ufulltree, iCell, phi_C, phix, search_neighbor);
-    gx = stencil_num * invh[IX];
-    stencil_num = gradient_kernel<stencil, IY>(U, Ufulltree, iCell, phi_C, phiy, search_neighbor);
-    gy = stencil_num * invh[IY];
-    stencil_num = gradient_kernel<stencil, IZ>(U, Ufulltree, iCell, phi_C, phiz, search_neighbor);
-    gz = stencil_num * invh[IZ];
-  });
 }
 
 template<Stencil stencil, ComponentIndex3D dir>
@@ -862,7 +724,6 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   }
 
   pdata->timers.get("Force").start();
-  gradient<Stencil::FivePoint>(); 
   gradient<Stencil::FivePoint,IX>();
   gradient<Stencil::FivePoint,IY>();
   gradient<Stencil::FivePoint,IZ>(); 

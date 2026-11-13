@@ -30,10 +30,6 @@ public:
   void update_gravity_field( UserData& U, ScalarSimulationData& scalar_data);
 
   // Force
-  void gradient_3pt();
-  void gradient_5pt();
-  void gradient_7pt();
-  template<Stencil stencil> void gradient();
   template<Stencil stencil, ComponentIndex3D dir> void gradient();
 
   // Laplacian specifics for Multigrid
