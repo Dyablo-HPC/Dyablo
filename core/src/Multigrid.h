@@ -200,7 +200,7 @@ public:
   MPI_exchange& operator=(const MPI_exchange&) = delete;
   MPI_exchange(MPI_exchange&& other) noexcept = default;
   ~MPI_exchange(){clear();} // MPICH doesn't like when we do not free persistent comms
-  MPI_exchange(const MpiComm& mpi_comm, const MPI_Comm& node_comm) : mpi_comm(mpi_comm), node_comm(node_comm)
+  MPI_exchange(const MpiComm& mpi_comm) : mpi_comm(mpi_comm)
   {}
   void clear()
   {
@@ -270,24 +270,6 @@ public:
     #endif
   }
   //
-  template<int Comm>
-  bool skip_rank(const int rank)
-  {
-    if constexpr (Comm == -1)
-      return false;
-    
-    const int mpi_rank = this->mpi_comm.MPI_Comm_rank();
-    int local_rank, local_size;
-    MPI_Comm_rank(this->node_comm, &local_rank);
-    MPI_Comm_size(this->node_comm, &local_size);
-    const int local_rank_anchor = mpi_rank - local_rank; // Assume contiguous world ranks within a node
-    const bool same_node = (rank >= local_rank_anchor && rank < (local_rank_anchor + local_size));
-    if constexpr (Comm == 1)
-      return same_node; // Skips ranks in same node
-    else // Comm == 0
-      return !same_node; // Skips ranks outside this node
-  }
-  template<int Comm = -1> // -1 is all, 0 is intra-node, 1 is inter-node
   void begin_exchange(
     const Buffer_t& send_data, const std::vector<int>& send_sizes, 
     const Buffer_t& recv_data, const std::vector<int>& recv_sizes, 
@@ -301,8 +283,8 @@ public:
     send_sizes_offsets.back() = send_sizes_offsets[mpi_size - 1] + send_sizes.back();
     recv_sizes_offsets.back() = recv_sizes_offsets[mpi_size - 1] + recv_sizes.back();
 
-    this->irecv<Comm>(recv_data, recv_sizes_offsets, tag);
-    this->isend<Comm>(send_data, send_sizes_offsets, tag);
+    this->irecv(recv_data, recv_sizes_offsets, tag);
+    this->isend(send_data, send_sizes_offsets, tag);
   }
 
   void persistent_exchange(const Buffer_t& send_buffer, const Buffer_t& recv_buffer, int rank, int tag = 0)
@@ -317,14 +299,12 @@ public:
     this->isend(send_buffer, rank, tag);
   }
 
-  template<int Comm = -1>
   void irecv(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if (skip_rank<Comm>(rank)) continue;
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
       {
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
@@ -333,14 +313,12 @@ public:
     }
   }
 
-  template<int Comm = -1>
   void irecv_persist(const Buffer_t& recv_data, const std::vector<int>& recv_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "irecv should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if (skip_rank<Comm>(rank)) continue;
       if( recv_sizes_offsets[rank] < recv_sizes_offsets[rank+1] )
       {
         auto recv_buffer = Kokkos::subview(recv_data, std::make_pair(recv_sizes_offsets[rank], recv_sizes_offsets[rank+1]));
@@ -349,14 +327,12 @@ public:
     }
   }
 
-  template<int Comm = -1>
   void isend(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if (skip_rank<Comm>(rank)) continue;
       if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
       {
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
@@ -364,14 +340,12 @@ public:
       }
     }
   }
-  template<int Comm = -1>
   void isend_persist(const Buffer_t& send_data, const std::vector<int>& send_sizes_offsets, int tag = 0)
   {
     const int mpi_size = this->mpi_comm.MPI_Comm_size();
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "isend should not be called for single rank");
     for(int rank = 0; rank < mpi_size; rank++)
     {
-      if (skip_rank<Comm>(rank)) continue;
       if( send_sizes_offsets[rank] < send_sizes_offsets[rank+1] )
       {
         auto send_buffer = Kokkos::subview(send_data, std::make_pair(send_sizes_offsets[rank], send_sizes_offsets[rank+1]));
@@ -422,7 +396,6 @@ private:
   std::vector<HostBuffer_t> send_host, recv_host;
   std::vector<MPI_Request_t> mpi_requests;
   MpiComm mpi_comm;
-  MPI_Comm node_comm;
 };
 
 
@@ -472,9 +445,9 @@ public:
   UniformGrid() = default;
   UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const level_t level_nompi, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, 
     const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, 
-    const MpiComm& mpi_comm, const MPI_Comm& node_comm)
+    const MpiComm& mpi_comm)
    :  periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), level_nompi(level_nompi),
-      mpi_comm(mpi_comm), node_comm(node_comm), comm_coarse_to_unigrid(mpi_comm, node_comm), comm_unigrid_to_coarse(mpi_comm, node_comm)
+      mpi_comm(mpi_comm), comm_coarse_to_unigrid(mpi_comm), comm_unigrid_to_coarse(mpi_comm)
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -576,11 +549,11 @@ public:
     this->comm_scatter.reserve(this->level_max + 1);
     for (int level = 0; level <= this->level_max; level++)
     { 
-      this->comm_faces.emplace_back(mpi_comm, node_comm);
-      this->comm_coloured_faces.emplace_back(mpi_comm, node_comm);
-      this->comm_edges_and_corners.emplace_back(mpi_comm, node_comm);
-      this->comm_gather.emplace_back(mpi_comm, node_comm);
-      this->comm_scatter.emplace_back(mpi_comm, node_comm);
+      this->comm_faces.emplace_back(mpi_comm);
+      this->comm_coloured_faces.emplace_back(mpi_comm);
+      this->comm_edges_and_corners.emplace_back(mpi_comm);
+      this->comm_gather.emplace_back(mpi_comm);
+      this->comm_scatter.emplace_back(mpi_comm);
     }
 
     for (int level = this->level_min; level <= this->level_max; level++)
@@ -2461,8 +2434,7 @@ public:
       const int iz = (b*lc[IZ] + k) % ncells_1d;
       send_indices(index) = ix + ncells_1d*(iy + ncells_1d*iz);
     });
-    auto node_comm = this->get_node_comm();
-    MPI_exchange<int> exchange_int(mpi_comm, node_comm);
+    MPI_exchange<int> exchange_int(mpi_comm);
     Kokkos::fence();
     exchange_int.begin_exchange(send_indices, send_sizes, recv_indices, recv_sizes);
     exchange_int.waitall();
@@ -2538,7 +2510,6 @@ public:
     DYABLO_ASSERT_HOST_RELEASE(mpi_size > 1, "get_send_octs should not be called for single rank");
     return this->send_octs;
   };
-  MPI_Comm get_node_comm(){return this->node_comm;};
 private:
   std::vector<UniformView_t> uniform_grids;
   std::vector<int> ntasks_per_level;
@@ -2547,7 +2518,6 @@ private:
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_nompi;
   MpiComm mpi_comm;
-  MPI_Comm node_comm;
   level_t level_max; // Max cell level
   // MPI
   MPI_exchange<real_u_t> comm_coarse_to_unigrid, comm_unigrid_to_coarse;
@@ -3148,7 +3118,9 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   const int32_t dz = (iCell.k() % 2) ? 1 : -1;
   ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
-  real_t result = f000 * U.at( iCell, Ifield_parent);
+  auto values = U.at(iCell, Ifield_child, Ifield_parent);
+  real_t& out = dyablo_tuple_get<0>(values);
+  real_t result = f000 * dyablo_tuple_get<1>(values);
   accumulate_cic<f001, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
   accumulate_cic<f001, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
   accumulate_cic<f001, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
@@ -3156,8 +3128,7 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   accumulate_cic<f011, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
   accumulate_cic<f011, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic<f111, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
-  
-  U.at(iCell, Ifield_child) += result;
+  out += result;
 }
 
 /**
@@ -3221,7 +3192,9 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   const int32_t dz = (iCell.k() % 2) ? 1 : -1;
   const ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::INVALID);
 
-  real_t result = f000 * U.at( iCell, Ifield_parent);
+  auto values = U.at( iCell, Ifield_child, Ifield_parent);
+  real_t& out = dyablo_tuple_get<0>(values);
+  real_t result = f000 * dyablo_tuple_get<1>(values);
   accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
   accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
   accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
@@ -3229,8 +3202,7 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
   accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic_correction<f111, mask_filter, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
-
-  U.at( iCell, Ifield_child ) += result;
+  out += result;
 }
 
 /**
@@ -3287,47 +3259,47 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
   * @param Ifield Field index to interpolate.
   */
 
-template <bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t>
+template <int Ifield_parent, int Ifield_child, typename Array_t>
 KOKKOS_INLINE_FUNCTION
-void injection_correction_from_children_kernel(Array_t& U, const CellIndex& iCell, const LightOctree& lmesh)
+void injection_masked_from_children_kernel(Array_t& U, const CellIndex& iCell, const LightOctree& lmesh)
 {
   auto values_child = U.at(iCell, Ifield_child, Imask);
   const real_t mask = dyablo_tuple_get<1>(values_child);
-  if (masked_cell<mask_filter>(mask))
+  if (mask <= 0)
     return;
-
   const CellIndex iCell_p = iCell.getParent(lmesh);
   real_t& value_child = dyablo_tuple_get<0>(values_child);
   auto values_parent = U.at(iCell_p, Ifield_parent, Imask);
   const real_t value_parent = dyablo_tuple_get<0>(values_parent);
   const real_t mask_p = dyablo_tuple_get<1>(values_parent);
-
-  if constexpr(mask_filter)
-  {
-    if (mask_p <= 0)
-      value_child = 0;
-    else
-      value_child = value_parent;
-  }
+  if (mask_p <= 0)
+    value_child = 0;
   else
     value_child = value_parent;
-
 }
 
-template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
-void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
+template <Target target, int Ifield_parent, int Ifield_child, typename Array>
+void injection_masked_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
   constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
   constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
-  // Straight injection from parent (Zeroth order prolongation)
   const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Injection", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
   {
-    injection_correction_from_children_kernel<mask_filter, Ifield_parent, Ifield_child>(U, iCell, lmesh);
+    injection_masked_from_children_kernel<Ifield_parent, Ifield_child>(U, iCell, lmesh);
   });
+}
+
+template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
+void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
+{
+  if (mask_filter)
+    injection_masked_from_children<target, Ifield_parent, Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
+  else
+    injection_from_children<target, Ifield_parent, Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
 }
 
 /**
@@ -3506,10 +3478,8 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const bool periodic_y = amr_mesh.getPeriodic(IY);
     const bool periodic_z = amr_mesh.getPeriodic(IZ);
     const Kokkos::Array<bool, 3> periodic{periodic_x, periodic_y, periodic_z};
-    MPI_Comm node_comm;
-    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm); // Put mpi_rank instead of 0 if order is important
     pdata->uniform_grid = std::make_unique<UniformGrid>(iterationspace_levels, level_coarse, pdata->level_nompi, pdata->U.getShape(), periodic, 
-              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm, node_comm);
+              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm);
   }
   UniformGrid& uniform_grid = *pdata->uniform_grid;
   uniform_grid.reset_mask();
@@ -3712,7 +3682,7 @@ void restriction_kernel(const Array_t& U, Kokkos::Array<real_u_t, N>& result, co
   }
 }
 
-template<bool mask_filter, typename Array_t>
+/* template<bool mask_filter, typename Array_t>
 KOKKOS_INLINE_FUNCTION
 real_t inject_restriction_kernel(real_u_t& sol, real_u_t& rhs, 
   const int32_t dx, const int32_t dy, const int32_t dz, const Array_t& U, const CellIndex& iCell)
@@ -3825,7 +3795,7 @@ real_t residual_and_restriction_kernel(const Array_t& U, const CellIndex& iCell,
   }
   result -= sol * invh2;
   return result;
-}
+} */
 
 template<class Theory_impl> 
 template< Target target, bool mask_filter, size_t N >
@@ -4128,27 +4098,24 @@ void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   Kokkos::parallel_for("Injection", nbOcts*nbCellsPerBlock,
     KOKKOS_LAMBDA (int index)
   {
-    const int iOct_raw = index / nbCellsPerBlock;
+    const size_t iOct_raw = index / nbCellsPerBlock;
     index  = index % nbCellsPerBlock;
-    const uint32_t k = index / (b*b);
-    const uint32_t j = (index - k*b*b) / b;
-    const uint32_t i = index - k*b*b - j*b;
     const auto iOct = iter_space_level.getOct(send_octs(iOct_raw));  
-    const CellIndex iCell = {iOct, i, j, k, b, b, b};
+    uint32_t k = index / (b*b);
+    uint32_t j = (index - k*b*b) / b;
+    uint32_t i = index - k*b*b - j*b;
+    const CellIndex iCell(iOct, i, j, k, b, b, b);
     
     auto values = Ufulltree.at(iCell, Iresidual, Imask);
     const real_t mask = dyablo_tuple_get<1>(values);
     if (masked_cell<mask_filter>(mask)) // TODO: no need when filtering is enabled
       return;
     real_t& value = dyablo_tuple_get<0>(values);
-
-    const uint32_t ic = i / 2;
-    const uint32_t jc = j / 2;
-    const uint32_t kc = k / 2;
-
-    const int idx_coarse_local = ic + b_coarse * (jc + b_coarse * kc);
-    const int index_coarse = iOct_raw * nbCoarseCellsPerBlock + idx_coarse_local;
-
+    i /= 2;
+    j /= 2;
+    k /= 2;
+    const uint32_t idx_coarse_local = i + b_coarse * (j + b_coarse * k);
+    const uint32_t index_coarse = iOct_raw * nbCoarseCellsPerBlock + idx_coarse_local;
     value = recv_data(index_coarse); 
   });
 }
