@@ -3135,31 +3135,9 @@ void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const in
   result += coeff * U.at(iCell_n, Ifield_neighbour);
 }
 
-template< real_t coeff, bool mask_filter, int Ifield_parent, typename Array_t >
-KOKKOS_INLINE_FUNCTION
-void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
-                      const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
-{
-  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
-  const auto status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
-  if (status == BIGGER_CELL) return;
-  
-  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-  CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
-  if constexpr (mask_filter)
-  {
-    auto values = U.at(iCell_n, Ifield_parent, Imask);
-    const real_t mask = dyablo_tuple_get<1>(values);
-    if (mask > 0)
-      result += coeff * dyablo_tuple_get<0>(values);
-  }
-  else
-    result += coeff * U.at(iCell_n, Ifield_parent);
-}
-
 template< int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
-real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
+void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
   constexpr real_t f000 = 27./64;
   constexpr real_t f001 = 9./64.;
@@ -3178,7 +3156,8 @@ real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, cons
   accumulate_cic<f011, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
   accumulate_cic<f011, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic<f111, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
-  return result;
+  
+  U.at(iCell, Ifield_child) += result;
 }
 
 /**
@@ -3201,10 +3180,38 @@ real_t cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, cons
   * @param Ifield Field index being interpolated.
   * @return Interpolated value for the fine cell.
   */
-template< bool mask_filter, int Ifield_parent, typename Array_t >
+
+template< real_t coeff, bool mask_filter, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
-real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
+void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
+                      const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
+  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
+  const auto status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+  if (status == BIGGER_CELL) return;
+  
+  using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
+  CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
+  if constexpr (mask_filter)
+  {
+    auto values = U.at(iCell_n, Ifield_parent, Imask);
+    const real_t mask = dyablo_tuple_get<1>(values);
+    if (mask > 0)
+      result += coeff * dyablo_tuple_get<0>(values);
+  }
+  else
+    result += coeff * U.at(iCell_n, Ifield_parent);
+}
+
+template< bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t >
+KOKKOS_INLINE_FUNCTION
+void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
+{
+  if constexpr (mask_filter)
+  {
+    const real_t mask = U.at( iCell, Imask );
+    if (mask <= 0) return;
+  }
   constexpr real_t f000 = 27./64;
   constexpr real_t f001 = 9./64.;
   constexpr real_t f011 = 3./64.;
@@ -3222,7 +3229,8 @@ real_t cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& 
   accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
   accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic_correction<f111, mask_filter, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
-  return result;
+
+  U.at( iCell, Ifield_child ) += result;
 }
 
 /**
@@ -3339,8 +3347,7 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    const real_t result = cic_interpolation_kernel<Ifield_parent, Ifield_child>(U, lmesh, iCell);
-    U.at(iCell, Ifield_child) += result;
+    cic_interpolation_kernel<Ifield_parent, Ifield_child>(U, lmesh, iCell);
   });
 }
 
@@ -3358,12 +3365,7 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    auto values = U.at( iCell, Ifield_child, Imask );
-    const real_t mask = dyablo_tuple_get<1>(values);
-    if (masked_cell<mask_filter>(mask)) return;
-    real_t& value = dyablo_tuple_get<0>(values);
-    const real_t result = cic_interpolation_correction_kernel<mask_filter, Ifield_parent>(U, lmesh, iCell);
-    value += result;
+    cic_interpolation_correction_kernel<mask_filter, Ifield_parent, Ifield_child>(U, lmesh, iCell);
   });
 }
 
@@ -3712,29 +3714,50 @@ void restriction_kernel(const Array_t& U, Kokkos::Array<real_u_t, N>& result, co
 
 template<bool mask_filter, typename Array_t>
 KOKKOS_INLINE_FUNCTION
+real_t inject_restriction_kernel(real_u_t& sol, real_u_t& rhs, 
+  const int32_t dx, const int32_t dy, const int32_t dz, const Array_t& U, const CellIndex& iCell)
+{
+  const ForeachCell::SearchMode_local search_local(ForeachCell::SearchMode_local::ASSERT);
+  const CellIndex iCell_n = iCell.getNeighbor(dx,dy,dz, search_local, CellIndex::Status::LOCAL_TO_BLOCK);
+  if constexpr (mask_filter)
+  {
+    const real_t mask = U.at(iCell_n, Imask);
+    if (mask <= 0) continue;
+  }
+  auto values  = U.at(iCell_n, Isolution, Irhs);
+  sol = dyablo_tuple_get<0>(values);
+  rhs = dyablo_tuple_get<1>(values);
+}
+
+// FIXME: CURRENTLY ONLY USED FOR COARSE TO UNIGRID
+template<bool mask_filter, typename Array_t>
+KOKKOS_INLINE_FUNCTION
 real_t residual_and_restriction_kernel(const Array_t& U, const CellIndex& iCell, const real_t invh2, const LightOctree& lmesh)
 {
   constexpr real_t three = 3;
-  const ForeachCell::SearchMode_local search_local(ForeachCell::SearchMode_local::ASSERT);
   const ForeachCell::SearchMode_intermediates search_neighbor(lmesh, ForeachCell::SearchMode_intermediates::BiggerNeighborMode::ASSERT);
   real_t result(0), sol(0);
-
-  for (int16_t dz = 0; dz < 2; dz++)
-  for (int16_t dy = 0; dy < 2; dy++)
-  for (int16_t dx = 0; dx < 2; dx++)
-  {
-    using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::LOCAL_TO_BLOCK>;
-    const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx,dy,dz, search_local);
-    auto values = U.at(iCell_n, Irhs, Isolution, Imask);
-    const real_t mask = dyablo_tuple_get<2>(values);
-    if (masked_cell<mask_filter>(mask)) continue;
-    result += dyablo_tuple_get<0>(values);
-    sol += dyablo_tuple_get<1>(values);
-  }
-  result += three * invh2 * sol;
-  sol = 0;
+  Kokkos::Array<real_u_t, 8> sol, rhs;
+  // Get interior sol/rhs values
+  inject_restriction_kernel<mask_fitler>(sol[0], rhs[0], 0, 0, 0, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[1], rhs[1], dx, 0, 0, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[2], rhs[2], 0, dy, 0, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[3], rhs[3], dx, dy, 0, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[4], rhs[4], 0, 0, dz, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[5], rhs[5], dx, 0, dz, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[6], rhs[6], 0, dy, dz, U, iCell);
+  inject_restriction_kernel<mask_fitler>(sol[7], rhs[7], dx, dz, dz, U, iCell);
+  // Get exterior stencil sol values
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
   // -IX
+  uint32_t coord  = iCell.i();
+  uint32_t last_coord = iCell.bx()-2;
+  bool is_right = (coord == last_coord); // Rightmost cell
+  bool is_edge = (coord == 0) || is_right; // External cell
+  const int32_t shift = is_right ? 1 : -1; // Shifts toward left, except for the rightmost cell, which shifts towards right. Useful so that neighbour iOcts are read at the same time
+  OctantIndex iOct_n = is_edge ? lmesh.findNeighbor_intermediate(iCell.iOct(), shift, 0, 0) : iCell.iOct();
+
+  // Neighbor oct
   auto iCell_n_status = iCell.getNeighborStatus(-1,0,0, search_neighbor);
   for (int16_t dj = 0; dj < 2; dj++)
   for (int16_t di = 0; di < 2; di++)
