@@ -5213,9 +5213,9 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
 {
   static_assert(dir <= IZ, "dir should be IX, IY or IZ");
   constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
-  constexpr int dx = (dir==IX);
-  constexpr int dy = (dir==IY);
-  constexpr int dz = (dir==IZ);
+  constexpr int32_t dx = (dir==IX);
+  constexpr int32_t dy = (dir==IY);
+  constexpr int32_t dz = (dir==IZ);
 
   // Periodic uniform has known coefficients
   if constexpr (kernel_mode == KernelMode::UNIFORM && periodic)
