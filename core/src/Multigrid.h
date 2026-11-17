@@ -3093,19 +3093,37 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, int Ifield_parent, int Ifield_child, typename Array_t >
+template< real_t coeff, bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
-  const auto status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
-  const auto Ifield_neighbour = (status == CellIndex::Status::BIGGER) ? Ifield_child : Ifield_parent;
+  CellIndex::Status status;
+  auto Ifield_neighbour = Ifield_parent;
+  if constexpr (is_intermediate)
+  {
+    if (   (dx && (iCell.i() == 0 || iCell.i() == iCell.bx() - 1) )
+        || (dy && (iCell.j() == 0 || iCell.j() == iCell.by() - 1) ) 
+        || (dz && (iCell.k() == 0 || iCell.k() == iCell.bz() - 1) )
+       ) 
+    {
+      status = CellIndex::Status::SAME_SIZE;
+    }
+    else
+      status = CellIndex::Status::LOCAL_TO_BLOCK;
+  }
+  else
+  {
+    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+    if (status == CellIndex::Status::BIGGER)
+      Ifield_neighbour = Ifield_child;
+  }
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
   CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
   result += coeff * U.at(iCell_n, Ifield_neighbour);
 }
 
-template< int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3121,13 +3139,13 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   auto values = U.at(iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic<f001, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f011, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic<f111, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f111, is_intermediate, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3152,14 +3170,30 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, bool mask_filter, int Ifield_parent, typename Array_t >
+template< real_t coeff, bool mask_filter, bool is_intermediate, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
-  constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
-  const auto status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
-  if (status == BIGGER_CELL) return;
+  CellIndex::Status status;
+  if constexpr (is_intermediate)
+  {
+    if (   (dx && (iCell.i() == 0 || iCell.i() == iCell.bx() - 1) )
+        || (dy && (iCell.j() == 0 || iCell.j() == iCell.by() - 1) ) 
+        || (dz && (iCell.k() == 0 || iCell.k() == iCell.bz() - 1) )
+       ) 
+    {
+      status = CellIndex::Status::SAME_SIZE;
+    }
+    else
+      status = CellIndex::Status::LOCAL_TO_BLOCK;
+  }
+  else
+  {
+    constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
+    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+    if (status == BIGGER_CELL) return;
+  }
   
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
   CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
@@ -3174,7 +3208,7 @@ void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t d
     result += coeff * U.at(iCell_n, Ifield_parent);
 }
 
-template< bool mask_filter, int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool mask_filter, bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3195,13 +3229,13 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   auto values = U.at( iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f111, mask_filter, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f111, mask_filter, is_intermediate, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3310,17 +3344,32 @@ template <Target target, int Ifield_parent, int Ifield_child, typename Array>
 void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
-  constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
-  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  constexpr bool without_leaves = false;
+  constexpr bool without_ghosts = false;
+  constexpr bool without_intermediates = false;
+  constexpr bool with_leaves = true;
+  constexpr bool with_intermediates = true;
 
   // First-order prolongation
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
-  foreach_cell.foreach_cell( "Interpolation", iter_space_level,
-    KOKKOS_LAMBDA( const CellIndex& iCell )
+  if (leaves_local)
   {
-    cic_interpolation_kernel<Ifield_parent, Ifield_child>(U, lmesh, iCell);
-  });
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves, without_ghosts, without_intermediates, without_ghosts>(level, U.getShape());
+    foreach_cell.foreach_cell( "Interpolation", iter_space_level,
+      KOKKOS_LAMBDA( const CellIndex& iCell )
+    {
+      cic_interpolation_kernel<false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+    });
+  }
+  if (intermediates_local)
+  {
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves, without_ghosts, with_intermediates, without_ghosts>(level, U.getShape());
+    foreach_cell.foreach_cell( "Interpolation", iter_space_level,
+      KOKKOS_LAMBDA( const CellIndex& iCell )
+    {
+      cic_interpolation_kernel<true, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+    });
+  }
 }
 
 
@@ -3328,17 +3377,34 @@ template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, 
 void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
-  constexpr bool leaves_ghost = has_leaves_ghost<target>();
   constexpr bool intermediates_local = has_intermediates_local<target>();
-  constexpr bool intermediates_ghost = has_intermediates_ghost<target>();
+  constexpr bool without_leaves = false;
+  constexpr bool without_ghosts = false;
+  constexpr bool without_intermediates = false;
+  constexpr bool with_leaves = true;
+  constexpr bool with_intermediates = true;
 
   // First-order prolongation
-  const auto iter_space_level = iterationspace_levels.getIterationSpace<leaves_local, leaves_ghost, intermediates_local, intermediates_ghost>(level, U.getShape());
-  foreach_cell.foreach_cell( "Interpolation", iter_space_level,
-    KOKKOS_LAMBDA( const CellIndex& iCell )
+  // On leaves
+  if (leaves_local)
   {
-    cic_interpolation_correction_kernel<mask_filter, Ifield_parent, Ifield_child>(U, lmesh, iCell);
-  });
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves, without_ghosts, without_intermediates, without_ghosts>(level, U.getShape());
+    foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
+      KOKKOS_LAMBDA( const CellIndex& iCell )
+    {
+      cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+    });
+  }
+  // On intermediates (no bigger neighbour)
+  if (intermediates_local)
+  {
+    const auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves, without_ghosts, with_intermediates, without_ghosts>(level, U.getShape());
+    foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
+      KOKKOS_LAMBDA( const CellIndex& iCell )
+    {
+      cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+    });
+  }
 }
 
 /**
@@ -4359,7 +4425,7 @@ void Multigrid<Theory_impl>::compute_mask(UniformGrid& uniform_grids, const int 
 
 template< int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
-void accumulate_cic_transition(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
+void accumulate_cic_leaves(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor, bool* bigger = nullptr)
 {
   auto iCell_n_status = iCell.getNeighborStatus( dx, dy, dz, search_neighbor);
@@ -4398,13 +4464,13 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
     bool bigger_x(false), bigger_y(false), bigger_z(false);
 
     neighbour_values[0] = Ufulltree.at( iCell, Ifield_parent );
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[1], dx, 0, 0, Ufulltree, iCell, search_neighbor, &bigger_x);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[2], 0, dy, 0, Ufulltree, iCell, search_neighbor, &bigger_y);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[3], dx, dy, 0, Ufulltree, iCell, search_neighbor);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[4], 0, 0, dz, Ufulltree, iCell, search_neighbor, &bigger_z);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[5], dx, 0, dz, Ufulltree, iCell, search_neighbor);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[6], 0, dy, dz, Ufulltree, iCell, search_neighbor);
-    accumulate_cic_transition<Ifield_parent, Ifield_child>(neighbour_values[7], dx, dy, dz, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[1], dx, 0, 0, Ufulltree, iCell, search_neighbor, &bigger_x);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[2], 0, dy, 0, Ufulltree, iCell, search_neighbor, &bigger_y);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[3], dx, dy, 0, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[4], 0, 0, dz, Ufulltree, iCell, search_neighbor, &bigger_z);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[5], dx, 0, dz, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[6], 0, dy, dz, Ufulltree, iCell, search_neighbor);
+    accumulate_cic_leaves<Ifield_parent, Ifield_child>(neighbour_values[7], dx, dy, dz, Ufulltree, iCell, search_neighbor);
 
     auto values = U.at(iCell, Ifield_child, Iphix, Iphiy, Iphiz);
     real_t& result = dyablo_tuple_get<0>(values);
