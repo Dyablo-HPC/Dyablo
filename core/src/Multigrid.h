@@ -5177,11 +5177,11 @@ real_t Multigrid<Theory_impl>::update_kernel(const Array1_t& U, const Array2_t& 
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IX];
   stencil_diag_coeff += f_C * invsize2[IX];
-  stencil_kernel<kernel_mode, IY, periodic_x, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IY, periodic_y, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IY];
   stencil_diag_coeff += f_C * invsize2[IY];
-  stencil_kernel<kernel_mode, IZ, periodic_x, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
+  stencil_kernel<kernel_mode, IZ, periodic_z, zero_neighbors>(U, Ufulltree, phi_L, phi_R, f_L, f_C, f_R, iCell, lmesh, mask);
   if constexpr (!zero_neighbors)
     neighbors += (f_L*phi_L + f_R*phi_R) * invsize2[IZ];
   stencil_diag_coeff += f_C * invsize2[IZ];
