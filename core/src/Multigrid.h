@@ -5235,13 +5235,14 @@ void Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array2_t& U
   if (is_edge)
   {
     // At the edge, neighbor is either boundary, bigger or same size
+    bool is_boundary = false;
     if constexpr (!periodic) 
+      is_boundary = lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz);
+
+    if (is_boundary) 
     {
-      if (lmesh.isBoundary(iCell.iOct(), shift*dx, shift*dy, shift*dz))
-      {
-        status_ext = CellIndex::Status::BOUNDARY;
-        skip_ext = true;
-      }
+      status_ext = CellIndex::Status::BOUNDARY;
+      skip_ext = true;
     }
     else if constexpr (kernel_mode == KernelMode::AMR)
     {
