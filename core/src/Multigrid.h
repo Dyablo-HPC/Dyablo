@@ -2847,14 +2847,14 @@ public:
   void solve(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template <KernelMode kernel_mode, bool output_residual = false> real_t V_cycle_uniform(UniformGrid& uniform_grid, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, const int level_diff = 0);
   template <bool output_residual = false> real_t V_cycle_amr(UniformGrid& uniform_grid, const int level, const int coarsest_level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
-  template<Target target, bool mask_filter> void Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
+  template<KernelMode kernel_mode> void Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels);
   template<VarIndex var_index, bool mask_filter = false> real_t L2_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   real_t truncation_norm(const level_t level, IterationSpace_levels& iterationspace_levels);
   bool check_parents();
   bool check_neighbors();
-  template <Target target, bool mask_filter> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
-  template <Target target, bool mask_filter> void injection_from_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
-  template <Target target, bool mask_filter> void injection_from_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
+  template <KernelMode kernel_mode> void prolongation_from_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
+  template <KernelMode kernel_mode> void injection_from_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels);
+  template <KernelMode kernel_mode> void injection_from_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comm, Subset_levels& subset_levels);
   template <Target target, bool mask_filter, size_t N> void restrict_to_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <Target target, bool mask_filter, size_t N> void restrict_to_single_rank_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
   template <Target target, bool mask_filter, size_t N> void restrict_to_distributed_uniform_grid(UniformGrid& uniform_grids, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children);
@@ -3093,14 +3093,20 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
+template< real_t coeff, bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
   CellIndex::Status status;
   auto Ifield_neighbour = Ifield_parent;
-  if constexpr (is_intermediate)
+  if constexpr (has_bigger_neighbors)
+  {
+    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+    if (status == CellIndex::Status::BIGGER)
+      Ifield_neighbour = Ifield_child;
+  }
+  else
   {
     if (   (dx && (iCell.i() == 0 || iCell.i() == iCell.bx() - 1) )
         || (dy && (iCell.j() == 0 || iCell.j() == iCell.by() - 1) ) 
@@ -3112,18 +3118,12 @@ void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const in
     else
       status = CellIndex::Status::LOCAL_TO_BLOCK;
   }
-  else
-  {
-    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
-    if (status == CellIndex::Status::BIGGER)
-      Ifield_neighbour = Ifield_child;
-  }
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
   CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
   result += coeff * U.at(iCell_n, Ifield_neighbour);
 }
 
-template< bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3139,13 +3139,13 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   auto values = U.at(iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, is_intermediate, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, is_intermediate, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic<f111, is_intermediate, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f111, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3170,13 +3170,19 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, bool mask_filter, bool is_intermediate, int Ifield_parent, typename Array_t >
+template< real_t coeff, bool mask_filter, bool has_bigger_neighbors, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
   CellIndex::Status status;
-  if constexpr (is_intermediate)
+  if constexpr (has_bigger_neighbors)
+  {
+    constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
+    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+    if (status == BIGGER_CELL) return;
+  }
+  else
   {
     if (   (dx && (iCell.i() == 0 || iCell.i() == iCell.bx() - 1) )
         || (dy && (iCell.j() == 0 || iCell.j() == iCell.by() - 1) ) 
@@ -3187,12 +3193,6 @@ void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t d
     }
     else
       status = CellIndex::Status::LOCAL_TO_BLOCK;
-  }
-  else
-  {
-    constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
-    status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
-    if (status == BIGGER_CELL) return;
   }
   
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
@@ -3208,7 +3208,7 @@ void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t d
     result += coeff * U.at(iCell_n, Ifield_parent);
 }
 
-template< bool mask_filter, bool is_intermediate, int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool mask_filter, bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3229,13 +3229,13 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   auto values = U.at( iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, is_intermediate, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, is_intermediate, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f111, mask_filter, is_intermediate, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f111, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3327,9 +3327,12 @@ void injection_masked_from_children(const ForeachCell& foreach_cell, Array& U, c
   });
 }
 
-template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
+template <KernelMode kernel_mode, int Ifield_parent, int Ifield_child, typename Array>
 void injection_correction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
+  constexpr Target target = (kernel_mode == KernelMode::MASKED_UNIFORM) ?
+                            Target::INTERMEDIATES_LOCAL : Target::LOCALS;
+  constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
   if (mask_filter)
     injection_masked_from_children<target, Ifield_parent, Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
   else
@@ -3358,7 +3361,7 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
     foreach_cell.foreach_cell( "Interpolation", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_kernel<false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_kernel<true, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
   if (intermediates_local)
@@ -3367,44 +3370,41 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
     foreach_cell.foreach_cell( "Interpolation", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_kernel<true, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_kernel<false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
 }
 
 
-template <Target target, bool mask_filter, int Ifield_parent, int Ifield_child, typename Array>
+template <KernelMode kernel_mode, int Ifield_parent, int Ifield_child, typename Array>
 void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
-  constexpr bool leaves_local = has_leaves_local<target>();
-  constexpr bool intermediates_local = has_intermediates_local<target>();
+  constexpr bool leaves_local = (kernel_mode != KernelMode::MASKED_UNIFORM);
+  constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
   constexpr bool without_leaves = false;
   constexpr bool without_ghosts = false;
   constexpr bool without_intermediates = false;
   constexpr bool with_leaves = true;
   constexpr bool with_intermediates = true;
-
   // First-order prolongation
   // On leaves
   if (leaves_local)
   {
+    constexpr bool has_bigger_neighbors = (kernel_mode == KernelMode::AMR);
     const auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves, without_ghosts, without_intermediates, without_ghosts>(level, U.getShape());
     foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_correction_kernel<false, has_bigger_neighbors, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
   // On intermediates (no bigger neighbour)
-  if (intermediates_local)
+  const auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves, without_ghosts, with_intermediates, without_ghosts>(level, U.getShape());
+  foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
+    KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    const auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves, without_ghosts, with_intermediates, without_ghosts>(level, U.getShape());
-    foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
-      KOKKOS_LAMBDA( const CellIndex& iCell )
-    {
-      cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
-    });
-  }
+    cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+  });
 }
 
 /**
@@ -3630,7 +3630,7 @@ real_t Multigrid<Theory_impl>::V_cycle_uniform(UniformGrid& uniform_grid, Iterat
   
   restrict_to_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels, kokkos_array<int>(Rhs), kokkos_array<int>(Iresidual));
   uniform_grid.V_cycle<kernel_mode>(pdata->Npre, pdata->Npost, level_diff);
-  prolongation_from_uniform_grid<target, mask_filter>(uniform_grid, iterationspace_levels, ghost_comms, subset_levels);
+  prolongation_from_uniform_grid<kernel_mode>(uniform_grid, iterationspace_levels, ghost_comms, subset_levels);
 
   multigrid_utils::exchange_ghosts_at_level<target>(this->Usolution, level_coarse, ghost_comms, subset_levels, mpi_comm);
   const real_t residual_sqr_black = smoothing<kernel_mode, output_residual>(pdata->Npost, level_coarse, iterationspace_levels, ghost_comms, subset_levels);
@@ -3647,7 +3647,6 @@ real_t Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int 
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const level_t level_min = (level_coarse > coarsest_level) ? level_coarse : coarsest_level;
   constexpr bool with_mask_filter = true;
-  constexpr bool without_mask_filter = false;
   constexpr bool zero_initialise = true;
 
   // Fine Pre-smoothing + restriction of residual
@@ -3683,14 +3682,14 @@ real_t Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int 
   // Coarse to fine sweep
   for (level_t level = level_min + 1; level < level_max; level++)
   {
-    Prolongation_correction<Target::INTERMEDIATES_LOCAL, with_mask_filter>(level, iterationspace_levels, ghost_comms, subset_levels);
+    Prolongation_correction<KernelMode::MASKED_UNIFORM>(level, iterationspace_levels, ghost_comms, subset_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
     smoothing<KernelMode::MASKED_UNIFORM>(pdata->Npost, level, iterationspace_levels, ghost_comms, subset_levels);
     multigrid_utils::exchange_ghosts_at_level<Target::INTERMEDIATES_LOCAL>(this->Usolution, level, ghost_comms, subset_levels, mpi_comm);
   }
 
   // Fine correction + Post smoothing
-  Prolongation_correction<Target::LOCALS, without_mask_filter>(level_max, iterationspace_levels, ghost_comms, subset_levels);
+  Prolongation_correction<KernelMode::AMR>(level_max, iterationspace_levels, ghost_comms, subset_levels);
   multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, level_max, ghost_comms, subset_levels, mpi_comm);
   const real_t residual_sqr_black = smoothing<KernelMode::AMR, output_residual>(pdata->Npost, level_max, iterationspace_levels, ghost_comms, subset_levels);
   multigrid_utils::exchange_ghosts_at_level<Target::LOCALS>(this->Usolution, level_max, ghost_comms, subset_levels, mpi_comm);
@@ -3700,16 +3699,18 @@ real_t Multigrid<Theory_impl>::V_cycle_amr(UniformGrid& uniform_grid, const int 
 
 
 template<class Theory_impl> 
-template<Target target, bool mask_filter> 
+template<KernelMode kernel_mode> 
 void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels)
 {
+  constexpr Target target = (kernel_mode == KernelMode::MASKED_UNIFORM) ? 
+                            Target::INTERMEDIATES_LOCAL : Target::LOCALS;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   
-  multigrid_utils::injection_correction_from_children<target, mask_filter, Isolution, Iresidual>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
+  multigrid_utils::injection_correction_from_children<kernel_mode, Isolution, Iresidual>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter, Iresidual, Isolution>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
+  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
 }
 
 template<class Theory_impl> 
@@ -4049,13 +4050,15 @@ void Multigrid<Theory_impl>::restrict_to_distributed_uniform_grid(
 }
 
 template<class Theory_impl>
-template<Target target, bool mask_filter>
+template<KernelMode kernel_mode>
 void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels,
   const GhostCommPair& ghost_comm, 
   Subset_levels& subset_levels)
 {
+  constexpr Target target = (kernel_mode == KernelMode::MASKED_UNIFORM) ?
+                            Target::INTERMEDIATES_LOCAL : Target::LOCALS;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const int level_coarse = foreach_cell.get_amr_mesh().get_level_min();
   MpiComm mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
@@ -4063,20 +4066,23 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   auto Ufulltree = pdata->Ufulltree;
   const int ntasks = uniform_grids.ntasks_at_level(uniform_grids.get_level_max());
   if (ntasks == 1)
-    injection_from_single_rank_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels);
+    injection_from_single_rank_uniform_grid<kernel_mode>(uniform_grids, iterationspace_levels);
   else
-    injection_from_distributed_uniform_grid<target, mask_filter>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
+    injection_from_distributed_uniform_grid<kernel_mode>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
 
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comm, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<target, mask_filter, Iresidual, Isolution>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels);
+  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels);
 }
 
 template<class Theory_impl>
-template<Target target, bool mask_filter>
+template<KernelMode kernel_mode>
 void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels)
 {
+  constexpr Target target = (kernel_mode == KernelMode::MASKED_UNIFORM) ?
+                            Target::INTERMEDIATES_LOCAL : Target::LOCALS; 
+  constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
   const auto& U = pdata->Ufulltree;
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
@@ -4104,17 +4110,19 @@ void Multigrid<Theory_impl>::injection_from_single_rank_uniform_grid(
     const real_t result = UniformGrid::injection_kernel<mask_filter>(grid, i, j, k);
     value = result;
   });
-
 }
 
 template<class Theory_impl>
-template<Target target, bool mask_filter>
+template<KernelMode kernel_mode>
 void Multigrid<Theory_impl>::injection_from_distributed_uniform_grid(
   UniformGrid& uniform_grids,
   IterationSpace_levels& iterationspace_levels,
   const GhostCommPair& ghost_comms, 
   Subset_levels& subset_levels)
 {
+  constexpr Target target = (kernel_mode == KernelMode::MASKED_UNIFORM) ?
+                            Target::INTERMEDIATES_LOCAL : Target::LOCALS;
+  constexpr bool mask_filter = (kernel_mode == KernelMode::MASKED_UNIFORM);
   ForeachCell& foreach_cell = pdata->foreach_cell;
   MpiComm mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
