@@ -4999,7 +4999,7 @@ real_t Multigrid<Theory_impl>::smoothing(const uint32_t nIterations, const level
     if (zero_initialise && i == 0) // First red sweep with zero initialisation
       gauss_seidel<kernel_mode, ResidualMode::NONE, zero_initialise>(level, iterationspace_levels, ghost_comm, subset_levels);
     else if ((residual_mode == ResidualMode::WRITE) && nIterations == 1) // For only one iteration, with zero initialisation and black residual write
-      residual_sqr_black = gauss_seidel<kernel_mode, ResidualMode::WRITE, zero_initialise>(level, iterationspace_levels, ghost_comm, subset_levels);
+      gauss_seidel<kernel_mode, ResidualMode::WRITE, zero_initialise>(level, iterationspace_levels, ghost_comm, subset_levels);
     else if ((residual_mode != ResidualMode::NONE) && i == (nIterations - 1)) // Last black sweep with either write or reduce residual
       residual_sqr_black = gauss_seidel<kernel_mode, residual_mode, compute_neighbors>(level, iterationspace_levels, ghost_comm, subset_levels);
     else // Regular GS with no residual computation
