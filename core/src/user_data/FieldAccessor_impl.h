@@ -185,6 +185,11 @@ private:
     Kokkos::View<ArrayPtr*> var_to_ptr_device; // Index conversion for at()
     Kokkos::View<ArrayPtr*>::host_mirror_type var_to_ptr_host;
 
+    explicit FieldAccessor_FieldManager(size_t size)
+    : var_to_ptr_device(Kokkos::ViewAllocateWithoutInitializing("FieldAccessor_ptrs"), size),
+      var_to_ptr_host(Kokkos::create_mirror_view(var_to_ptr_device))
+    {}
+
 public:
     FieldAccessor_FieldManager() = default;
     FieldAccessor_FieldManager(const FieldAccessor_FieldManager& ) = default;
@@ -194,34 +199,62 @@ public:
 
     /// @param fields_info must contain all VarIndex in [0,size] (no gaps)
     FieldAccessor_FieldManager(const UserData_Fields_Pdata& user_data, const std::vector<FieldInfo>& fields_info, bool has_intermediates)
-    : var_to_ptr_device("FieldAccessor_ptrs", fields_info.size()),
-      var_to_ptr_host(Kokkos::create_mirror_view(var_to_ptr_device))
+    : FieldAccessor_FieldManager(fields_info.size())
     {
         fill_ptr_list(user_data, fields_info, has_intermediates, var_to_ptr_host.data());
 
-        Kokkos::deep_copy( var_to_ptr_device, var_to_ptr_host );
+        Kokkos::deep_copy( Kokkos::DefaultExecutionSpace(), var_to_ptr_device, var_to_ptr_host );
+    }
+
+    /// Body of the conversion constructor from a static FieldAccessor_FieldManager
+    /// (nvcc forbids extended lambdas in constructors and in non-public member functions)
+    template< int MAX_FIELD_COUNT_o >
+    requires ( MAX_FIELD_COUNT_o >= 0 )
+    void init_static_to_dynamic(const FieldAccessor_FieldManager<MAX_FIELD_COUNT_o>& o)
+    {
+        auto& var_to_ptr_device = this->var_to_ptr_device;
+
+        Kokkos::parallel_for( "FieldManager::init_var_to_ptr", o.nbFields(),
+            KOKKOS_LAMBDA(int i)
+        {
+            var_to_ptr_device(i).ptr = o.get_ptr_device(i);
+        });
+
+        for( int i=0; i<o.nbFields(); i++ )
+            var_to_ptr_host(i).ptr = o.get_ptr_host(i);
+    }
+
+    /// Body of the constructor from a CellArray
+    /// (nvcc forbids extended lambdas in constructors and in non-public member functions)
+    void init_array_to_dynamic(const CellArray_global_ghosted::View_t& U)
+    {
+        int nb_fields = (int)U.extent(1);
+
+        auto& var_to_ptr_device = this->var_to_ptr_device;
+        Kokkos::parallel_for( "FieldManager::init_var_to_ptr", nb_fields,
+            KOKKOS_LAMBDA(int i)
+        {
+            var_to_ptr_device(i).ptr = U.data() + i*U.stride(1);
+        });
+
+        for( int i=0; i<nb_fields; i++ )
+            var_to_ptr_host(i).ptr = U.data() + i*U.stride(1);
     }
 
     /// Conversion from a FieldAccessor_FieldManager with a static number of fields
     template< int MAX_FIELD_COUNT_o >
     requires ( MAX_FIELD_COUNT_o >= 0 )
     FieldAccessor_FieldManager(const FieldAccessor_FieldManager<MAX_FIELD_COUNT_o>& o)
-      : var_to_ptr_device("FieldAccessor_ptrs", o.nbFields()),
-        var_to_ptr_host(Kokkos::create_mirror_view(var_to_ptr_device))
+    : FieldAccessor_FieldManager(o.nbFields())
     {
-        for( int i=0; i<o.nbFields(); i++ )
-            var_to_ptr_host(i).ptr = o.get_ptr_host(i);
-        Kokkos::deep_copy( var_to_ptr_device, var_to_ptr_host );
+        init_static_to_dynamic(o);
     }
 
     /// Fields of a CellArray : VarIndex i is field i of the array
     explicit FieldAccessor_FieldManager(const CellArray_global_ghosted::View_t& U)
-      : var_to_ptr_device("FieldAccessor_ptrs", U.extent(1)),
-        var_to_ptr_host(Kokkos::create_mirror_view(var_to_ptr_device))
+      : FieldAccessor_FieldManager( U.extent(1) )
     {
-        for( int i=0; i<(int)U.extent(1); i++ )
-            var_to_ptr_host(i).ptr = U.data() + i*U.stride(1);
-        Kokkos::deep_copy( var_to_ptr_device, var_to_ptr_host );
+        init_array_to_dynamic(U);
     }
 
     KOKKOS_INLINE_FUNCTION
