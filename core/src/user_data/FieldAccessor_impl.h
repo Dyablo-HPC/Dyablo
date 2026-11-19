@@ -131,6 +131,16 @@ public:
      **/
     explicit FieldAccessor_FieldManager(const FieldAccessor_FieldManager<DYNAMIC_FIELD_COUNT>& o);
 
+    /// Conversion from a FieldAccessor_FieldManager with a smaller static number of fields
+    template< int MAX_FIELD_COUNT_o >
+    requires ( MAX_FIELD_COUNT_o >= 0 && MAX_FIELD_COUNT_o < MAX_FIELD_COUNT )
+    FieldAccessor_FieldManager(const FieldAccessor_FieldManager<MAX_FIELD_COUNT_o>& o)
+      : _nbFields( o.nbFields() )
+    {
+        for( int i=0; i<_nbFields; i++ )
+            var_to_ptr[i] = o.get_ptr_host(i);
+    }
+
     /**
      * Fields of a CellArray : VarIndex i is field i of the array
      * Checks (DYABLO_ASSERT_HOST_RELEASE) that the fields fit in MAX_FIELD_COUNT
@@ -372,11 +382,11 @@ public:
 
     /**
      * Conversion from an accessor with a static number of fields to an accessor with a dynamic
-     * number of fields (MAX_FIELD_COUNT == DYNAMIC_FIELD_COUNT)
-     * Copies field pointers to device : avoid in performance-critical loops
+     * number of fields (MAX_FIELD_COUNT == DYNAMIC_FIELD_COUNT) or a larger static MAX_FIELD_COUNT
+     * To dynamic, copies field pointers to device : avoid in performance-critical loops
      **/
     template< int MAX_FIELD_COUNT_o >
-    requires ( MAX_FIELD_COUNT == DYNAMIC_FIELD_COUNT && MAX_FIELD_COUNT_o >= 0 )
+    requires ( MAX_FIELD_COUNT_o >= 0 && ( MAX_FIELD_COUNT == DYNAMIC_FIELD_COUNT || MAX_FIELD_COUNT_o < MAX_FIELD_COUNT ) )
     UserData_FieldAccessor_impl(const UserData_FieldAccessor_impl<has_intermediates, MAX_FIELD_COUNT_o>& o)
         : shape( o.shape ),
           layout_leaves( o.layout_leaves ),
