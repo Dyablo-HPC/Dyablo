@@ -46,13 +46,15 @@ public:
     uint32_t getNumGhosts() const;
 
     // Arrays convertible to an accessor with a dynamic number of fields (FieldAccessor_dynamic_convertible)
-    // are converted to FieldAccessor_dynamic_t and communicated by the non-template overloads
+    // are converted to FieldAccessor_default_or_dynamic_t and communicated by the non-template overloads
 
     template< FieldAccessor_dynamic_convertible Array_t >
     void exchange_ghosts( const Array_t& U ) const
     {
-      exchange_ghosts( FieldAccessor_dynamic_t<Array_t>( U ) );
+      exchange_ghosts( FieldAccessor_default_or_dynamic_t<Array_t>( U ) );
     }
+    void exchange_ghosts( const UserData::FieldAccessor& U ) const;
+    void exchange_ghosts( const UserData::FieldAccessor_fulltree& U ) const;
     void exchange_ghosts( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const;
     void exchange_ghosts( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const;
 
@@ -61,26 +63,32 @@ public:
     template< FieldAccessor_dynamic_convertible Array_t >
     void exchange_ghosts_subset( const Array_t& U, const OctSubset& subset ) const
     {
-      exchange_ghosts_subset( FieldAccessor_dynamic_t<Array_t>( U ), subset );
+      exchange_ghosts_subset( FieldAccessor_default_or_dynamic_t<Array_t>( U ), subset );
     }
+    void exchange_ghosts_subset( const UserData::FieldAccessor& U, const OctSubset& subset ) const;
+    void exchange_ghosts_subset( const UserData::FieldAccessor_fulltree& U, const OctSubset& subset ) const;
     void exchange_ghosts_subset( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const;
     void exchange_ghosts_subset( const UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const;
 
     template< FieldAccessor_dynamic_convertible Array_t >
     void reduce_ghosts( Array_t& U ) const
     {
-      FieldAccessor_dynamic_t<Array_t> U_dynamic( U );
-      reduce_ghosts( U_dynamic );
+      FieldAccessor_default_or_dynamic_t<Array_t> U_converted( U );
+      reduce_ghosts( U_converted );
     }
+    void reduce_ghosts( UserData::FieldAccessor& U ) const;
+    void reduce_ghosts( UserData::FieldAccessor_fulltree& U ) const;
     void reduce_ghosts( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U ) const;
     void reduce_ghosts( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U ) const;
 
     template< FieldAccessor_dynamic_convertible Array_t >
     void reduce_ghosts_subset( Array_t& U, const OctSubset& subset ) const
     {
-      FieldAccessor_dynamic_t<Array_t> U_dynamic( U );
-      reduce_ghosts_subset( U_dynamic, subset );
+      FieldAccessor_default_or_dynamic_t<Array_t> U_converted( U );
+      reduce_ghosts_subset( U_converted, subset );
     }
+    void reduce_ghosts_subset( UserData::FieldAccessor& U, const OctSubset& subset ) const;
+    void reduce_ghosts_subset( UserData::FieldAccessor_fulltree& U, const OctSubset& subset ) const;
     void reduce_ghosts_subset( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const;
     void reduce_ghosts_subset( UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const;
 

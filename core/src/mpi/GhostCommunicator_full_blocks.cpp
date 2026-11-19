@@ -473,9 +473,20 @@ Kokkos::View<uint32_t*> GhostCommunicator_full_blocks::iOcts_send() const
   return pdata->local_iOcts;
 }
 
+void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor& U) const
+{
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(*pdata, U);
+}
+
 void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
   DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(*pdata, U);
+}
+
+void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccessor_fulltree& U) const
+{
   exchange_ghosts_aux(*pdata, U);
 }
 
@@ -484,9 +495,20 @@ void GhostCommunicator_full_blocks::exchange_ghosts( const UserData::FieldAccess
   exchange_ghosts_aux(*pdata, U);
 }
 
+void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor& U) const
+{
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(*pdata, U);
+}
+
 void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U) const
 {
   DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(*pdata, U);
+}
+
+void GhostCommunicator_full_blocks::reduce_ghosts( UserData::FieldAccessor_fulltree& U) const
+{
   reduce_ghosts_aux(*pdata, U);
 }
 
@@ -510,9 +532,20 @@ GhostCommunicator_full_blocks_OctSubset::GhostCommunicator_full_blocks_OctSubset
 GhostCommunicator_full_blocks_OctSubset::~GhostCommunicator_full_blocks_OctSubset()
 {}
 
+void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::FieldAccessor& U, const OctSubset& subset ) const
+{
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(subset.pdata->pdata_subset, U);
+}
+
 void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
 {
   DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  exchange_ghosts_aux(subset.pdata->pdata_subset, U);
+}
+
+void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::FieldAccessor_fulltree& U, const OctSubset& subset ) const
+{
   exchange_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
@@ -521,9 +554,20 @@ void GhostCommunicator_full_blocks::exchange_ghosts_subset( const UserData::Fiel
   exchange_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
+void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor& U, const OctSubset& subset ) const
+{
+  DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(subset.pdata->pdata_subset, U);
+}
+
 void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>& U, const OctSubset& subset ) const
 {
   DYABLO_ASSERT_HOST_RELEASE( !this->has_intermediates(), "Trying to exchange intermediates with FieldAccessor without intermediates" );
+  reduce_ghosts_aux(subset.pdata->pdata_subset, U);
+}
+
+void GhostCommunicator_full_blocks::reduce_ghosts_subset( UserData::FieldAccessor_fulltree& U, const OctSubset& subset ) const
+{
   reduce_ghosts_aux(subset.pdata->pdata_subset, U);
 }
 
