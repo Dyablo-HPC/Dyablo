@@ -1,7 +1,8 @@
 #pragma once
 
 #include "ForeachCell.h"
-#include "foreach_cell/Binned_iOcts.hpp"
+#include "amr/AMRmesh.h"
+#include "amr/OctantsByLevel.h"
 
 namespace dyablo {
 
@@ -75,8 +76,8 @@ public:
 class IterationSpace_levels
 {
 public:
-  IterationSpace_levels(const LightOctree& lmesh, int level_max)
-    : binned_iOcts_levels(lmesh, level_max)
+  IterationSpace_levels(AMRmesh& amr_mesh)
+    : octantsByLevel(amr_mesh.getOctantsByLevel())
   {/*Empty*/}
 
   /***
@@ -95,10 +96,10 @@ public:
       uint32_t nbFields = shape.nbFields;
 
       Kokkos::View<uint32_t*> iOcts_locals, iOcts_ghosts, iOcts_intermediates, iOcts_intermediate_ghosts;
-      if( leaves_local ) iOcts_locals = binned_iOcts_levels.get_iOcts_leaves(level);
-      if( leaves_ghost ) iOcts_ghosts = binned_iOcts_levels.get_iOcts_ghost_leaves(level);
-      if( intermediates_local ) iOcts_intermediates = binned_iOcts_levels.get_iOcts_intermediates(level);
-      if( intermediates_ghost ) iOcts_intermediate_ghosts = binned_iOcts_levels.get_iOcts_ghost_intermediates(level);
+      if( leaves_local ) iOcts_locals = octantsByLevel->leaves(level);
+      if( leaves_ghost ) iOcts_ghosts = octantsByLevel->ghost_leaves(level);
+      if( intermediates_local ) iOcts_intermediates = octantsByLevel->intermediates(level);
+      if( intermediates_ghost ) iOcts_intermediate_ghosts = octantsByLevel->ghost_intermediates(level);
       
       ForeachCell::CellArray_shape iter_space{
           .bx=bx, .by=by, .bz=bz, 
@@ -113,7 +114,7 @@ public:
   }
 
 private:
-  Binned_iOcts_levels binned_iOcts_levels;
+  std::shared_ptr<OctantsByLevel> octantsByLevel;
 
 };
 
