@@ -192,6 +192,19 @@ public:
   {}
 
   KOKKOS_INLINE_FUNCTION
+  CellIndex( LightOctree::OctantIndex iOct, uint32_t iCell, uint32_t bx, uint32_t by, uint32_t bz, Status status = Status::LOCAL_TO_BLOCK )
+  : _iOct(iOct),
+  #ifdef DYABLO_SEPARATE_ICELL_IJK
+    _iCell( iCell ),
+  #endif
+    _i(iCell%bx),
+    _j((iCell/bx)%by),
+    _k((iCell/bx)/by),
+    _bx(bx),_by(by),_bz(bz),
+    _status(status)  
+  {}
+
+  KOKKOS_INLINE_FUNCTION
   CellIndex( LightOctree::OctantIndex iOct, uint32_t iCell, uint32_t i, uint32_t j, uint32_t k, uint32_t bx, uint32_t by, uint32_t bz, Status status = Status::LOCAL_TO_BLOCK )
   : _iOct(iOct),
   #ifdef DYABLO_SEPARATE_ICELL_IJK
