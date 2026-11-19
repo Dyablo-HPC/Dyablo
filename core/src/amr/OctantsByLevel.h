@@ -19,7 +19,7 @@ namespace dyablo {
 class OctantsByLevel
 {
 public:
-  using iOcts_t = Kokkos::View<const uint32_t*>;
+  using iOcts_t = Kokkos::View<uint32_t*>;
 
   /// Prefer AMRmesh::getOctantsByLevel(). lmesh is copied : later modifications of the mesh are never seen
   explicit OctantsByLevel( const LightOctree& lmesh );
