@@ -177,11 +177,8 @@ struct FieldManager_ArrayPtr{
 template<>
 class FieldAccessor_FieldManager<DYNAMIC_FIELD_COUNT>
 {
-    
-
     template< int > friend class FieldAccessor_FieldManager; // For conversions from/to FieldAccessor_FieldManager<MAX_FIELD_COUNT>
 private:
-    static constexpr int MAX_FIELD_COUNT = 3;
     using FieldInfo = UserData_FieldAccessor_FieldInfo;
     using ArrayPtr = FieldManager_ArrayPtr;
 
