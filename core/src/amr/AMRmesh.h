@@ -14,6 +14,7 @@ class ConfigMap;
 namespace dyablo{
 
 class UserData;
+class OctantsByLevel;
 
 class AMRmesh{
 public:
@@ -151,6 +152,12 @@ public:
 
   /// Version of the mesh, incremented each time the mesh is modified (adapt(), loadBalance())
   unsigned int getEpoch() const;
+  
+  /**
+   * Lists of the octants of each level for the current mesh, shared by all its users
+   * A new instance is created when the mesh is modified (adapt(), loadBalance()) : call getOctantsByLevel() again.
+   **/
+  std::shared_ptr<OctantsByLevel> getOctantsByLevel();
 };
 
 } // namespace dyablo

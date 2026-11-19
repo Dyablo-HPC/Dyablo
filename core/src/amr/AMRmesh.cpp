@@ -4,6 +4,7 @@
 
 #include "amr/LightOctree.h"
 #include "mpi/ViewCommunicator.h"
+#include "amr/OctantsByLevel.h"
 #include "utils/config/ConfigMap.h"
 #include "user_data/UserData.h"
 
@@ -22,6 +23,7 @@ struct MeshCache
 {
   unsigned int epoch = 0; ///< Version of the mesh, incremented each time the mesh is modified
   std::shared_ptr<const LightOctree> lmesh;
+  std::shared_ptr<OctantsByLevel> octants_by_level;
 
   /// The mesh was modified : release cached objects (still alive while users hold them) and increment epoch
   void next_epoch()
@@ -1366,6 +1368,14 @@ std::shared_ptr<const AMRmesh::GhostMap_t> AMRmesh::getGhostMap() const
 unsigned int AMRmesh::getEpoch() const
 {
   return pdata->cache.epoch;
+}
+
+std::shared_ptr<OctantsByLevel> AMRmesh::getOctantsByLevel()
+{
+  // New instance when the mesh was modified
+  if( !pdata->cache.octants_by_level )
+    pdata->cache.octants_by_level = std::make_shared<OctantsByLevel>( this->getLightOctree() );
+  return pdata->cache.octants_by_level;
 }
 
 } // namespace dyablo
