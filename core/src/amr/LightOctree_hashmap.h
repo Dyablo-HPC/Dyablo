@@ -47,6 +47,16 @@ public:
     uint32_t getNumIntermediateGhosts() const
     {return storage.getNumIntermediateGhosts();}
 
+    /// Coarsest level of the mesh (AMRmesh configuration, not the coarsest level present)
+    KOKKOS_INLINE_FUNCTION
+    level_t get_level_min() const
+    {return min_level;}
+
+    /// Finest level of the mesh (AMRmesh configuration, not the finest level present)
+    KOKKOS_INLINE_FUNCTION
+    level_t get_level_max() const
+    {return max_level;}
+    
     KOKKOS_INLINE_FUNCTION
     pos_t getCenter(const OctantIndex& iOct)  const
     {return storage.getCenter(iOct);}
