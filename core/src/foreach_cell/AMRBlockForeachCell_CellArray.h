@@ -1077,7 +1077,7 @@ public:
     auto i = iCell.iCell();
     auto iOct = iCell.iOct().isGhost ? 
                   iCell.iOct().iOct + shape.nbOcts
-                : iCell.iOct().iOct % shape.nbOcts;
+                : iCell.iOct().iOct;
     return &_U(i, ivar, iOct);
   }
 

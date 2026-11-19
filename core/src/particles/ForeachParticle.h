@@ -18,14 +18,36 @@ public:
   using ParticleArray = dyablo::ParticleArray;
   using ParticleIndex = ParticleArray::ParticleIndex;
 
-  ForeachParticle(AMRmesh &pmesh, ConfigMap &configMap) 
+  struct Params{
+    real_t xmin, ymin, zmin;
+    real_t xmax, ymax, zmax;
+  };
+  
+  static Params getParams( ConfigMap &configMap )
+  {
+    return Params{
+      .xmin = configMap.getValue<real_t>("mesh", "xmin", 0),
+      .ymin = configMap.getValue<real_t>("mesh", "ymin", 0),
+      .zmin = configMap.getValue<real_t>("mesh", "zmin", 0),
+      .xmax = configMap.getValue<real_t>("mesh", "xmax", 1),
+      .ymax = configMap.getValue<real_t>("mesh", "ymax", 1),
+      .zmax = configMap.getValue<real_t>("mesh", "zmax", 1),
+    };
+  }
+
+
+  ForeachParticle(AMRmesh &pmesh, ConfigMap &configMap)
+  : ForeachParticle(pmesh, getParams(configMap))
+  {}
+  
+  ForeachParticle(AMRmesh &pmesh, const Params& params) 
     : pmesh(pmesh),
-      xmin( configMap.getValue<real_t>("mesh", "xmin", 0) ),
-      ymin( configMap.getValue<real_t>("mesh", "ymin", 0) ),
-      zmin( configMap.getValue<real_t>("mesh", "zmin", 0) ),
-      xmax( configMap.getValue<real_t>("mesh", "xmax", 1) ),
-      ymax( configMap.getValue<real_t>("mesh", "ymax", 1) ),
-      zmax( configMap.getValue<real_t>("mesh", "zmax", 1) )
+      xmin( params.xmin ),
+      ymin( params.ymin ),
+      zmin( params.zmin ),
+      xmax( params.xmax ),
+      ymax( params.ymax ),
+      zmax( params.zmax )
   {}
 
   template <typename Function>

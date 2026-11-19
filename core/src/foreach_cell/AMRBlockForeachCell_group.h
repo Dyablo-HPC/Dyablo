@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AMRBlockForeachCell.h"
+#include "user_data/FieldAccessor_impl.h"
 
 #define PATCH_LAMBDA [&]
 #define CELL_LAMBDA KOKKOS_LAMBDA
@@ -15,13 +16,66 @@ using CData = AMRBlockForeachCell_CData;
 
 class PatchManager;
 
-class CellArray_patch : public CellArray_global
+template< int MAX_FIELD_COUNT >
+class CellArray_patch_Ref_impl;
+
+/**
+ * FieldAccessor to the temporary array of the current patch
+ * Get it with Patch::allocate_tmp() from the Ref returned by reserve_patch_tmp()
+ * @tparam MAX_FIELD_COUNT as in UserData::FieldAccessor_impl (DYNAMIC_FIELD_COUNT for any number of fields)
+ **/
+template< int MAX_FIELD_COUNT >
+class CellArray_patch_impl : public UserData_Impl::UserData_FieldAccessor_impl<false, MAX_FIELD_COUNT>
+{
+  friend CellArray_patch_Ref_impl<MAX_FIELD_COUNT>;
+  using Base = UserData_Impl::UserData_FieldAccessor_impl<false, MAX_FIELD_COUNT>;
+public:
+  using Ref = CellArray_patch_Ref_impl<MAX_FIELD_COUNT>;
+
+  CellArray_patch_impl() = default;
+
+private:
+  /// Accessor to `storage` (nbOctsPerGroup octants) for the group starting at octant iOct_begin
+  CellArray_patch_impl( const CellArray_global& storage, uint32_t iOct_begin )
+  {
+    this->shape = storage.getShape();
+    this->layout_leaves = {
+      .octStride = this->shape.bx*this->shape.by*this->shape.bz*this->shape.nbFields,
+      .nbOcts = this->shape.nbOcts,
+      .nbGhosts = 0,
+      .iOct_begin = iOct_begin,
+    };
+    this->fm_leaves = typename Base::FieldManager( storage._U );
+  }
+};
+
+using CellArray_patch = CellArray_patch_impl<DEFAULT_MAX_FIELD_COUNT>;
+
+/**
+ * Temporary array reserved with reserve_patch_tmp(), owns the storage shared by all patches
+ **/
+template< int MAX_FIELD_COUNT >
+class CellArray_patch_Ref_impl
 {
 public:
-  using Ref = CellArray_patch;
+  CellArray_patch_Ref_impl() = default;
+  CellArray_patch_Ref_impl( const CellArray_global& storage )
+  : storage(storage),
+    accessor_0(storage, 0)
+  {}
 
-  CellArray_patch(){};
-  CellArray_patch(const CellArray_global& a) : CellArray_global(a) {}
+  /// Accessor for the group starting at octant iOct_begin
+  CellArray_patch_impl<MAX_FIELD_COUNT> get_accessor( uint32_t iOct_begin ) const
+  {
+    // Copy the prebuilt accessor (building a dynamic accessor allocates and fills a device View)
+    CellArray_patch_impl<MAX_FIELD_COUNT> res = accessor_0;
+    res.layout_leaves.iOct_begin = iOct_begin;
+    return res;
+  }
+
+private:
+  CellArray_global storage; /// Owns the memory for all the accessors
+  CellArray_patch_impl<MAX_FIELD_COUNT> accessor_0; /// Prebuilt accessor for the group starting at octant 0
 };
 
 /**
@@ -83,10 +137,14 @@ public:
     //_pdata.member.team_barrier();
   }
 
-  KOKKOS_INLINE_FUNCTION
-  CellArray_patch allocate_tmp( const CellArray_patch::Ref& array_ref ) const
+  /**
+   * Accessor to the temporary array reserved as `array_ref`, for the octants of this patch
+   * @tparam MAX_FIELD_COUNT as in UserData::FieldAccessor_impl (DYNAMIC_FIELD_COUNT for any number of fields)
+   **/
+  template< int MAX_FIELD_COUNT >
+  CellArray_patch_impl<MAX_FIELD_COUNT> allocate_tmp( const CellArray_patch_Ref_impl<MAX_FIELD_COUNT>& array_ref ) const
   {
-    return array_ref;
+    return array_ref.get_accessor( pdata.group_begin );
   }
 };
 
@@ -94,6 +152,8 @@ class PatchManager{
 public:
   using Patch = AMRBlockForeachCell_group_impl::Patch;
   using CellArray_patch = AMRBlockForeachCell_group_impl::CellArray_patch;
+  template< int MAX_FIELD_COUNT >
+  using CellArray_patch_impl = AMRBlockForeachCell_group_impl::CellArray_patch_impl<MAX_FIELD_COUNT>;
 
 private:
   const CData cdata;
@@ -104,7 +164,8 @@ public:
   : cdata(cdata), pmesh(pmesh)
   {}
 
-  CellArray_patch::Ref reserve_patch_tmp(std::string name, int gx, int gy, int gz, int nvars)
+  template<int MAX_FIELD_COUNT = DEFAULT_MAX_FIELD_COUNT>
+  CellArray_patch_impl<MAX_FIELD_COUNT>::Ref reserve_patch_tmp(std::string name, int gx, int gy, int gz, int nvars)
   {
     const CData& cdata = this->cdata;
     uint32_t bx = cdata.bx+2*gx;
@@ -114,7 +175,7 @@ public:
     DYABLO_ASSERT_HOST_RELEASE( cdata.ndim != 2 || bz==1, "bz should be 1 in 2D" );
 
     // Do not initialize View to improve first-touch behavior
-    return CellArray_patch(CellArray_global(Kokkos::ViewAllocateWithoutInitializing(name), CellArray_patch::Shape_t{ bx, by, bz, (uint32_t)nvars, nbOctsPerGroup }));
+    return { CellArray_global(Kokkos::ViewAllocateWithoutInitializing(name), CellArray_patch::Shape_t{ bx, by, bz, (uint32_t)nvars, nbOctsPerGroup }) };
   }  
   
   template <typename Function>

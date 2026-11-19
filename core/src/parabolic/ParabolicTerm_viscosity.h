@@ -9,7 +9,7 @@ namespace dyablo {
 
 namespace{
 
-using GhostedArray = ForeachCell::CellArray_global_ghosted;
+using FieldAccessor = UserData::FieldAccessor;
 using GlobalArray  = ForeachCell::CellArray_global;
 using PatchArray   = ForeachCell::CellArray_patch;
 using CellIndex    = ForeachCell::CellIndex;
@@ -63,7 +63,7 @@ public:
   void compute_rhs(const U_t&           Uin,
                    const PatchArray&    Ugroup,
                    const PatchArray&    Qgroup,
-                   const GhostedArray&  rhs,
+                   const FieldAccessor&  rhs,
                    const CellIndex&     iCell_Uout,
                    const CellIndex&     iCell_Qgroup,
                    const CellMetaData&  cellmetadata) const

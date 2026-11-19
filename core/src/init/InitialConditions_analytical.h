@@ -69,7 +69,10 @@ public:
     // Reallocate and fill U
     auto fill_U = [&]()
     {
-        U.backup_and_realloc();
+        
+        auto all_fields = U.getEnabledFields();
+        U.reshape();
+        U.new_fields( all_fields );
 
         ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
         const UserData::FieldAccessor Uout = U.getAccessor( fields_info );

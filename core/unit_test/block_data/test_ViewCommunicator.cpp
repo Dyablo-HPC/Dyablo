@@ -315,7 +315,10 @@ void run_test_reduce()
 
   ForeachCell foreach_cell( *amr_mesh, configMap );
   enum VarIndex_U{ IU,IV,IW, COUNT };
-  typename ForeachCell::CellArray_global_ghosted U = foreach_cell.allocate_ghosted_array("U", VarIndex_U::COUNT);
+  using CellArray = ForeachCell::CellArray_global_ghosted;
+  CellArray U( "U", CellArray::Shape_t{
+    foreach_cell.blockSize()[IX], foreach_cell.blockSize()[IY], foreach_cell.blockSize()[IZ],
+    (uint32_t)VarIndex_U::COUNT, (uint32_t)amr_mesh->getNumOctants(), (uint32_t)amr_mesh->getNumGhosts(), 0 } );
 
   using CellIndex = typename ForeachCell::CellIndex;
 

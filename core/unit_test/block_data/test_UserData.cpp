@@ -160,7 +160,7 @@ int count_position_errors( ForeachCell& foreach_cell, const IterSpace_t& iter_sp
   return error_count;
 }
 
-/// Conversions to accessors with a dynamic number of fields (MAX_FIELD_COUNT == DYNAMIC_FIELD_COUNT)
+/// Conversions between accessors with different MAX_FIELD_COUNT (static or DYNAMIC_FIELD_COUNT)
 void test_accessor_conversions()
 {
   std::string configmap_str = "";
@@ -235,9 +235,28 @@ void test_accessor_conversions()
     EXPECT_EQ( 0, count_position_errors( foreach_cell, iter_space_fulltree, U_static8, PX, PY, PZ ) );
   }
 
+  // Static -> larger static, with intermediates and leaves only
+  {
+    UserData::FieldAccessor_fulltree_impl<3> U_static3 = U.getAccessor_fulltree<3>( { {"px",PX}, {"py",PY}, {"pz",PZ} } );
+    UserData::FieldAccessor_fulltree U_default = U_static3;
+    EXPECT_EQ( 3, U_default.nbFields() );
+    EXPECT_EQ( 0, count_position_errors( foreach_cell, iter_space_fulltree, U_default, PX, PY, PZ ) );
+
+    UserData::FieldAccessor U_default_leaves = U.getAccessor<3>( { {"px",PX}, {"py",PY}, {"pz",PZ} } );
+    EXPECT_EQ( 3, U_default_leaves.nbFields() );
+    EXPECT_EQ( 0, count_position_errors( foreach_cell, U.getShape(), U_default_leaves, PX, PY, PZ ) );
+
+    static_assert( !std::is_convertible_v<UserData::FieldAccessor, UserData::FieldAccessor_impl<3>>, "Static accessor must not convert to a smaller MAX_FIELD_COUNT" );
+  }
+
   // CellArray -> accessor : VarIndex i are field i of the array
   {
-    ForeachCell::CellArray_global_ghosted A = foreach_cell.allocate_ghosted_array( "A", 3 );
+    // This tests CellArray itself : construct it directly instead of using temporary fields
+    ForeachCell::CellArray_global_ghosted::Shape_t A_shape = U.getShape();
+    A_shape.nbFields = 3;
+    A_shape.nbIntermediateOcts = 0;
+    A_shape.nbIntermediateGhosts = 0;
+    ForeachCell::CellArray_global_ghosted A( "A", A_shape );
     foreach_cell.foreach_cell( "Init A", A.getShape(),
       KOKKOS_LAMBDA( const ForeachCell::CellIndex& iCell )
     {

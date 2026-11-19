@@ -281,8 +281,9 @@ public:
 
     // Reallocate and fill U
     {
+      U.reshape();
       auto fields = restart_file.list_fields("fields/");
-      
+
       for( std::string field : fields )
       {
         U.new_fields({field});

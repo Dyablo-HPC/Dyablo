@@ -8,7 +8,6 @@
 namespace dyablo {
 namespace{
 
-using GhostedArray = ForeachCell::CellArray_global_ghosted;
 using GlobalArray = ForeachCell::CellArray_global;
 using PatchArray = ForeachCell::CellArray_patch;
 using CellIndex = ForeachCell::CellIndex;
@@ -112,7 +111,8 @@ public:
     // Note : Should that be 2, 2, 2 ? or 1, 1, 1 ? or parabolic-term-type dependent ?
     PatchArray::Ref Ugroup_ = foreach_cell.reserve_patch_tmp("Ugroup", 2, 2, (ndim == 3)?2:0, State::N);
     PatchArray::Ref Qgroup_ = foreach_cell.reserve_patch_tmp("Qgroup", 2, 2, (ndim == 3)?2:0, State::N);
-    GhostedArray rhs = foreach_cell.allocate_ghosted_array("rhs", State::N);
+    // Temporary fields
+    auto rhs_tmp = U.new_temporary_fields( "parabolic_rhs", State::N );
 
     ParabolicTerm parabolic_term{configMap};
 
@@ -128,6 +128,7 @@ public:
     for( auto& p : fields_info_next )
       p.name += "_next";
     UserData::FieldAccessor Uout = U.getAccessor( fields_info_next );
+    UserData::FieldAccessor rhs = rhs_tmp.getAccessor();
 
     // Iteration over all the patches
     ForeachCell::CellMetaData cellmetadata = foreach_cell.getCellMetaData();
@@ -139,7 +140,7 @@ public:
       PatchArray Qgroup = patch.allocate_tmp(Qgroup_);
 
       // 1- Copy non ghosted array Uin into temporary ghosted Ugroup with two ghosts
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const CellIndex& iCell_Ugroup)
       {
           copyGhostBlockCellData<ndim, State>(
           Uin, iCell_Ugroup, 
@@ -149,7 +150,7 @@ public:
       });
 
       // 2- Convert to primitives
-      patch.foreach_cell(Ugroup, CELL_LAMBDA(const CellIndex& iCell_Ugroup)
+      patch.foreach_cell(Ugroup.getShape(), CELL_LAMBDA(const CellIndex& iCell_Ugroup)
       { 
         compute_primitives<ndim, State>(gamma0, Ugroup, iCell_Ugroup, Qgroup);
       });
@@ -173,7 +174,7 @@ public:
       ConsState u, rhs_val;
       getConservativeState<ndim>(Uout, iCell_Uout, u);
       getConservativeState<ndim>(rhs, iCell_Uout, rhs_val);
-      setConservativeState<ndim>(Uout, iCell_Uout, u+dt*rhs_val); 
+      setConservativeState<ndim>(Uout, iCell_Uout, u+dt*rhs_val);
     });
 
     timers.get(kernel_name).stop();

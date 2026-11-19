@@ -56,10 +56,13 @@ public:
     const Policy policy( this->policy_params, scalar_data );
 
     timers.get("HyperbolicUpdate_RK2").start();
+
+    // Temporary fields
+    auto Ustar_tmp = U.new_temporary_fields( "RK2_Ustar", State_traits<ConsState>::nvars );
+
     FieldAccessor Uin = policy.getUin(U);
     FieldAccessor Uout = policy.getUout(U);
- 
-    auto Ustar = foreach_cell.allocate_ghosted_array("U*",  State_traits<ConsState>::nvars);
+    FieldAccessor Ustar = Ustar_tmp.getAccessor();
 
     // Performing two steps
     real_t old_t = scalar_data.get<real_t>("time");
@@ -142,7 +145,7 @@ public:
     {
       PatchArray Qpatch = patch.allocate_tmp(Qpatch_);
 
-      patch.foreach_cell( Qpatch, 
+      patch.foreach_cell( Qpatch.getShape(), 
         CELL_LAMBDA( const CellIndex& iCell_Qpatch )
       {
         ForeachCell::SearchMode_neighbor search_neighbor_origin( cellmetadata.getLightOctree(), ForeachCell::SearchMode_neighbor::ORIGIN );

@@ -28,7 +28,7 @@ void copyGhostBlockCellData(const Uin_t& Uin,
   using ConsState = typename State::ConsState;
   using CellIndex = ForeachCell::CellIndex;
 
-  GhostedArray::Shape_t Uin_shape = Uin.getShape();
+  auto Uin_shape = Uin.getShape();
 
   const auto& lmesh = patch.getLightOctree();
   ForeachCell::SearchMode_neighbor search_neighbor_origin( lmesh, ForeachCell::SearchMode_neighbor::ORIGIN );

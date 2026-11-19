@@ -68,7 +68,6 @@ GravitySolver_cg::~GravitySolver_cg()
 namespace{
 
 using GlobalArray = typename ForeachCell::CellArray_global;
-using GhostedArray = typename ForeachCell::CellArray_global_ghosted;
 using CellIndex = typename ForeachCell::CellIndex;
 
 
@@ -227,18 +226,19 @@ void GravitySolver_cg::update_gravity_field( UserData& U, ScalarSimulationData& 
 
   real_t eps = pdata->CG_eps;
 
+  // Temporary fields
+  enum VarIndex_CG_tmp {CG_IP, CG_IR, CG_PHI, COUNT};
+  auto CGdata_tmp = U.new_temporary_fields( "CGdata", VarIndex_CG_tmp::COUNT );
+
   UserData::FieldAccessor Uin = U.getAccessor( {{"rho", Irho_Uin}, {"gphi", Igphi_Uin}} );
+  UserData::FieldAccessor CGdata = CGdata_tmp.getAccessor();
 
   ForeachCell::CellMetaData cells = foreach_cell.getCellMetaData();
-
-  // Allocate global array
-  enum VarIndex_CG_tmp {CG_IP, CG_IR, CG_PHI, COUNT};
-  GhostedArray CGdata = foreach_cell.allocate_ghosted_array( "CGdata", VarIndex_CG_tmp::COUNT );
 
   pdata->timers.get("GravitySolver_cg").start();
 
   real_t rho_mean = 0;
-  foreach_cell.reduce_cell( "Gravity_cg::rho_mean", CGdata, 
+  foreach_cell.reduce_cell( "Gravity_cg::rho_mean", CGdata.getShape(),
     KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_rhomean)
   {
     ForeachCell::CellMetaData::pos_t size = cells.getCellSize(iCell_CGdata);
@@ -256,7 +256,7 @@ void GravitySolver_cg::update_gravity_field( UserData& U, ScalarSimulationData& 
 
   // Compute initial residual
   real_t R=0, B=0, r_dot_z=0;
-  foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata, 
+  foreach_cell.reduce_cell( "Gravity_cg::init_gc", CGdata.getShape(), 
     KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_r, real_t& update_b, real_t& update_r_dot_z )
   {
     ForeachCell::SearchMode_neighbor search_neighbor( cells.getLightOctree(), ForeachCell::SearchMode_neighbor::CLOSEST );
@@ -292,7 +292,7 @@ void GravitySolver_cg::update_gravity_field( UserData& U, ScalarSimulationData& 
 
     // Compute p'Ap for alpha    
     real_t pAp = 0;    
-    foreach_cell.reduce_cell( "Gravity_cg::pAp", CGdata, 
+    foreach_cell.reduce_cell( "Gravity_cg::pAp", CGdata.getShape(), 
       KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& pAp)
     {
       ForeachCell::SearchMode_neighbor search_neighbor( cells.getLightOctree(), ForeachCell::SearchMode_neighbor::CLOSEST );
@@ -311,7 +311,7 @@ void GravitySolver_cg::update_gravity_field( UserData& U, ScalarSimulationData& 
     // r     <- r   - alpha * Ap
     // Rnext <- ||r||
     real_t Rnext = 0, r_dot_z_next = 0;
-    foreach_cell.reduce_cell( "Gravity_cg::alpha", CGdata, 
+    foreach_cell.reduce_cell( "Gravity_cg::alpha", CGdata.getShape(), 
       KOKKOS_LAMBDA(const CellIndex& iCell_CGdata, real_t& update_Rnext, real_t& update_r_dot_z_next)
     {
       ForeachCell::SearchMode_neighbor search_neighbor( cells.getLightOctree(), ForeachCell::SearchMode_neighbor::CLOSEST );
@@ -329,7 +329,7 @@ void GravitySolver_cg::update_gravity_field( UserData& U, ScalarSimulationData& 
     r_dot_z_next = MPI_Allreduce_scalar(r_dot_z_next);
 
     // Update p <- z + r_dot_z_next/r_dot_z * p
-    foreach_cell.foreach_cell( "Gravity_cg::beta", CGdata, 
+    foreach_cell.foreach_cell( "Gravity_cg::beta", CGdata.getShape(), 
       KOKKOS_LAMBDA(const CellIndex& iCell_CGdata)
     {
       auto cell_size = cells.getCellSize(iCell_CGdata);

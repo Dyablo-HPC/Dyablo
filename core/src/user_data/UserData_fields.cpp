@@ -1,8 +1,15 @@
 #include "FieldAccessor.h"
 
+#include <algorithm>
 #include <map>
+#include <memory>
+#include <sstream>
+#include <utility>
 #include <vector>
 
+#include "misc/Dyablo_assert.h"
+#include "user_data/FieldAccessor_impl.h"
+#include "user_data/UserData.h"
 #include "utils/config/ConfigMap.h"
 #include "foreach_cell/ForeachCell.h"
 
@@ -10,170 +17,195 @@ namespace dyablo {
 
 namespace UserData_Impl{
 
+/**
+ * Recycles field allocations from deleted fields to new fields.
+ * A backup (backup_and_reshape()) shares the pool of the new UserData : it doesn't allocate,
+ * but the old fields it releases (remap, load balancing) are reused for the new fields.
+ * Only views that fit the current target size (set by reshape()) are kept, others are deallocated.
+ * Also counts the views in use (acquired and not released yet) and the highwater of this count.
+ **/
+class FieldPool
+{
+public:
+    /// Set the size of the views to keep, deallocate views that don't fit anymore
+    void set_target( uint32_t nbCellsPerOct, uint32_t nbOcts_tot )
+    {
+      this->nbCellsPerOct = nbCellsPerOct;
+      this->nbOcts_tot = nbOcts_tot;
+      std::erase_if( views, [&](const FieldView_t& v){ return !fits_target(v); } );
+    }
+
+    /// Get a view with at least nbOcts_tot octants (recycled when possible), 0-initialized if zero_init
+    FieldView_t acquire( const std::string& label, uint32_t nbCellsPerOct, uint32_t nbOcts_tot, bool zero_init )
+    {
+      nb_in_use++;
+      nb_in_use_highwater = std::max( nb_in_use_highwater, nb_in_use );
+
+      auto it = std::find_if( views.begin(), views.end(), [&](const FieldView_t& v){
+        return v.extent(0) == nbCellsPerOct
+            && v.extent(1) >= nbOcts_tot
+            && v.use_count() == 1; // Don't recycle views still referenced elsewhere
+      });
+
+      if( it == views.end() )
+      {
+        // ~5% overallocation so that views can be recycled when the mesh grows slightly
+        uint32_t nbOcts_alloc = nbOcts_tot + nbOcts_tot/20 + 1;
+        if( zero_init )
+          return FieldView_t( Kokkos::view_alloc(label, Kokkos::DefaultExecutionSpace()), nbCellsPerOct, nbOcts_alloc );
+        else
+          return FieldView_t( Kokkos::view_alloc(label, Kokkos::WithoutInitializing), nbCellsPerOct, nbOcts_alloc );
+      }
+
+      FieldView_t res = *it;
+      views.erase(it);
+      if(zero_init)
+        Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(), res, 0);
+      return res;
+    }
+
+    /// Give back a view from acquire() that is not used anymore. It is deallocated if it doesn't fit the current target.
+    void release( const FieldView_t& view )
+    {
+      DYABLO_ASSERT_HOST_DEBUG( nb_in_use > 0, "FieldPool::release() : more views released than acquired" );
+      nb_in_use--;
+
+      if( fits_target(view) )
+        views.push_back(view);
+    }
+
+    /// Highest number of views in use at the same time
+    uint32_t get_nb_in_use_highwater() const
+    {
+      return nb_in_use_highwater;
+    }
+
+private:
+    bool fits_target( const FieldView_t& v ) const
+    {
+      return v.extent(0) == nbCellsPerOct
+          && v.extent(1) >= nbOcts_tot
+          && v.extent(1) <= nbOcts_tot + nbOcts_tot/4 + 1; // Don't keep views that waste too much memory
+    }
+
+    uint32_t nbCellsPerOct = 0;
+    uint32_t nbOcts_tot = 0;
+    std::vector<FieldView_t> views;
+    uint32_t nb_in_use = 0;
+    uint32_t nb_in_use_highwater = 0;
+};
+
 struct UserData_Fields_Pdata
 {
-  struct field_index_t
-  {
-      int index;
-  };
 public:
-    using FieldView_t = ForeachCell::CellArray_global_ghosted;
+    using FieldView_t = UserData::FieldView_t;
+    using Shape_t = UserData::Shape_t;
+private:
+    using FieldMap_t =  std::map<std::string, FieldView_t>;
 
-    UserData_Fields_Pdata( const UserData_Fields_Pdata& ) = default;
+public:
+    UserData_Fields_Pdata( const UserData_Fields_Pdata& ) = delete; // Copies would share fields and release them twice
     UserData_Fields_Pdata( UserData_Fields_Pdata&& ) = default;
 
-    UserData_Fields_Pdata( ConfigMap& configMap, ForeachCell& foreach_cell )
-    :   foreach_cell(foreach_cell)
-    {}
-
-    /***
-     * @brief Return a CellArray_global_ghosted::Shape_t instance 
-     * with the same size as all fields in current UserData_fields
-     * UserData_fields must have at least one active field
-     * WARNING : resulting shape doesn't account for intermediates
-     ***/
-    const FieldView_t::Shape_t getShape() const
+    ~UserData_Fields_Pdata()
     {
-        DYABLO_ASSERT_HOST_RELEASE( field_index.size() > 0, "Cannot getShape() of an empty UserData_fields" );
-        return fields.getShape();
+      // Release remaining fields to keep the pool's count of views in use right (pools are null when moved-from)
+      if( this->pool_leaves )
+        for( const auto& [name, view] : this->fields )
+          this->pool_leaves->release( view );
+      if( this->pool_intermediates )
+        for( const auto& [name, view] : this->fields_intermediate )
+          this->pool_intermediates->release( view );
     }
 
-    void extend_fields( )
-    {
-        int nbOcts = this->foreach_cell.get_amr_mesh().getNumOctants();
-        int nbGhosts = this->foreach_cell.get_amr_mesh().getNumGhosts();
-        extend_fields_aux(foreach_cell, fields, nbOcts, nbGhosts, max_field_count);
-    }
-
-    static void initialise_new_aux(FieldView_t& fields, const int index)
-    {
-        const auto& U = fields._U;
-        const uint32_t extent_0 = U.extent(0);
-        const uint32_t extent_2 = U.extent(2);
-
-        Kokkos::parallel_for( "zero_new_field", Kokkos::RangePolicy<>(0, extent_0*extent_2),
-            KOKKOS_LAMBDA( const uint32_t i )
-        {
-            const uint32_t iCell = i%extent_0;
-            const uint32_t iOct  = i/extent_0;
-            U(iCell, index, iOct) = 0;
-        });
-    }
-
-    static void extend_fields_aux( ForeachCell& foreach_cell, FieldView_t& fields, uint32_t nbOcts, uint32_t nbGhosts, uint32_t max_field_count )
-    {
-        int allocated_field_count = fields.nbfields();
-        FieldView_t::Shape_t shape{
+    UserData_Fields_Pdata( ForeachCell& foreach_cell )
+    :   foreach_cell(foreach_cell),
+        shape {
           .bx = foreach_cell.blockSize()[IX],
           .by = foreach_cell.blockSize()[IY],
           .bz = foreach_cell.blockSize()[IZ],
-          .nbFields = max_field_count,
-          .nbOcts = nbOcts,
-          .nbGhosts = nbGhosts,
-        };
-        FieldView_t fields_new( "UserData_fields", shape );
-        
-        if( allocated_field_count != 0 )
-        {
-            Kokkos::deep_copy( 
-                Kokkos::subview(fields_new._U, Kokkos::ALL(), std::pair(0,allocated_field_count), Kokkos::ALL() ),
-                fields._U
-            );
-        }
-        fields = fields_new;
+          .nbFields = 0, /// This is never updated, do not use! (getShape() returns a copy with the right count)
+          .nbOcts = foreach_cell.get_amr_mesh().getNumOctants(),
+          .nbGhosts = foreach_cell.get_amr_mesh().getNumGhosts(),
+          .nbIntermediateOcts = foreach_cell.get_amr_mesh().getNumIntermediates(),
+          .nbIntermediateGhosts = foreach_cell.get_amr_mesh().getNumIntermediateGhosts(),
+        },
+        pool_leaves( std::make_shared<FieldPool>() ),
+        pool_intermediates( std::make_shared<FieldPool>() )
+    {
+      update_pool_targets();
+    }
+
+    /// Shape of all fields, nbFields is the number of leaf fields
+    const Shape_t getShape() const
+    {
+      Shape_t res = this->shape;
+      res.nbFields = this->nbFields();
+      return res;
     }
 
     static void new_fields_aux( const std::set<std::string>& names,
-                                const size_t nbOcts,
-                                const size_t nbGhosts,
-                                int& max_field_count,
-                                std::map<std::string, field_index_t>& field_index,
-                                FieldView_t& fields,
-                                ForeachCell& foreach_cell)
+                                const Shape_t& shape,
+                                bool intermediates,
+                                FieldMap_t& fields,
+                                FieldPool& pool,
+                                ForeachCell& foreach_cell,
+                                bool zero_init)
     {
-        if( field_index.size() != 0 )
-        {
-            DYABLO_ASSERT_HOST_RELEASE( fields._U.extent(2) == nbOcts+nbGhosts, "UserData_fields internal error : mismatch between allocated size and octant count" );
-        }
-        
-        int needed_field_count = field_index.size() + names.size();
-        max_field_count = std::max( max_field_count, needed_field_count );
-        int allocated_field_count = fields.nbfields();
-        if( needed_field_count > allocated_field_count )
-        {   // Not enough fields : resize to add fields
-            std::cout << "Reallocate : add fields " << allocated_field_count << " -> " << max_field_count << std::endl;
-            extend_fields_aux(foreach_cell, fields, nbOcts, nbGhosts, max_field_count);
-        }
+      {
+        const AMRmesh& mesh = foreach_cell.get_amr_mesh();
+        uint32_t nbOcts      = intermediates ? shape.nbIntermediateOcts   : shape.nbOcts;
+        uint32_t nbGhosts    = intermediates ? shape.nbIntermediateGhosts : shape.nbGhosts;
+        uint32_t nbOcts_mesh   = intermediates ? mesh.getNumIntermediates()      : mesh.getNumOctants();
+        uint32_t nbGhosts_mesh = intermediates ? mesh.getNumIntermediateGhosts() : mesh.getNumGhosts();
+        DYABLO_ASSERT_HOST_RELEASE( nbOcts == nbOcts_mesh && nbGhosts == nbGhosts_mesh,
+          "UserData_fields::new_fields() - UserData size doesn't match AMR mesh ("
+          << nbOcts << "+" << nbGhosts << " octants, mesh has " << nbOcts_mesh << "+" << nbGhosts_mesh
+          << ") : call UserData::reshape() after modifying the mesh" );
+      }
 
-        for( const std::string& name : names )
-        {
-            if( 1 == field_index.count(name) )
-                throw std::runtime_error(std::string("UserData_fields::new_fields() - field already exists : ") + name);
-            /// Find first free ivar in `fields` view
-            auto first_free = [&]() -> int
-            {
-                for(int i=0; i<fields.nbfields(); i++)
-                {
-                    bool free = true;
-                    for( auto& p : field_index )
-                    {
-                        if(p.second.index == i)
-                            free = false;
-                    }
-                    if( free ) return i;
-                }
-                DYABLO_ASSERT_HOST_RELEASE(false, "UserData_fields internal error : not enough fields allocated");
-                return -1;
-            };
-            
-            int index = first_free();
-            field_index[name].index = index;
-            initialise_new_aux(fields, index);
-        }
+      uint32_t nbOcts_tot = intermediates ? shape.nbIntermediateOcts + shape.nbIntermediateGhosts
+                                          : shape.nbOcts + shape.nbGhosts;
+      uint32_t nbCellsPerOct = shape.bx*shape.by*shape.bz;
+
+      for( const std::string& name : names )
+      {
+        DYABLO_ASSERT_HOST_RELEASE( !fields.contains(name), "UserData_fields::new_fields() - field already exists : " << name );
+
+        fields[name] = pool.acquire( "UserData_field", nbCellsPerOct, nbOcts_tot, zero_init );
+      }
     }
 
     /**
      * Add new fields with unique identifiers 
      * names should not be already present
      **/
-    void new_fields( const std::set<std::string>& names)
+    void new_fields( const std::set<std::string>& names, bool zero_init)
     {
-        size_t nbOcts = this->foreach_cell.get_amr_mesh().getNumOctants();
-        size_t nbGhosts = this->foreach_cell.get_amr_mesh().getNumGhosts();
-        int& max_field_count = this->max_field_count;
-        std::map<std::string, field_index_t>& field_index = this->field_index;
-        FieldView_t& fields = this->fields;
-
-        new_fields_aux(names,nbOcts,nbGhosts,max_field_count,field_index,fields,this->foreach_cell);
+      new_fields_aux(names,getShape(),false,this->fields,*this->pool_leaves,this->foreach_cell, zero_init);
     }
 
-    void new_intermediate_fields( const std::set<std::string>& names)
+    void new_intermediate_fields( const std::set<std::string>& names, bool zero_init)
     {
-        size_t nbOcts = this->foreach_cell.get_amr_mesh().getNumIntermediates();
-        size_t nbGhosts = this->foreach_cell.get_amr_mesh().getNumIntermediateGhosts();
-        int& max_field_count = this->max_field_count_intermediate;
-        std::map<std::string, field_index_t>& field_index = this->field_index_intermediate;
-        FieldView_t& fields = this->fields_intermediate;
-
-        new_fields_aux(names,nbOcts,nbGhosts,max_field_count,field_index,fields,this->foreach_cell);
+      new_fields_aux(names,getShape(),true,this->fields_intermediate,*this->pool_intermediates,this->foreach_cell, zero_init);
     }
 
     /// Check if field exists
     bool has_field(const std::string& name) const
     {
-        return field_index.end() != field_index.find(name);
+      return this->fields.contains(name);
     }
 
     /// Check if field exists
     bool has_intermediate_field(const std::string& name) const
     {
-        return field_index_intermediate.end() != field_index_intermediate.find(name);
+      return this->fields_intermediate.contains(name);
     }
 
     std::set<std::string> getEnabledFields() const
     {
         std::set<std::string> res;
-        for( const auto& p : field_index )
+        for( const auto& p : this->fields )
         {
             res.insert( p.first );
         }
@@ -183,72 +215,130 @@ public:
     // Get View associated with field name
     const ForeachCell::CellArray_global getFieldCopy(const std::string& name) const
     {
-        if( !this->has_field(name)  )
-            throw std::runtime_error(std::string("UserData_fields::getFieldCopy() - field doesn't exist : ") + name);
-        
-        int index = field_index.at(name).index;
+      if( !this->has_field(name)  )
+        throw std::runtime_error(std::string("UserData_fields::getFieldCopy() - field doesn't exist : ") + name);
+      
+      ForeachCell::CellArray_global::Shape_t shape{this->getShape().bx, this->getShape().by, this->getShape().bz, 1, this->getShape().nbOcts};
+      ForeachCell::CellArray_global res( name+"_copy", shape);
 
-        ForeachCell::CellArray_global::Shape_t shape{this->getShape().bx, this->getShape().by, this->getShape().bz, 1, this->getShape().nbOcts};
-        ForeachCell::CellArray_global res( name+"_copy", shape);
+      const auto& field_view = this->fields.at(name);
 
-        Kokkos::deep_copy( 
-            res.subview_U(),
-            Kokkos::subview(fields.subview_U(), Kokkos::ALL(), std::pair(index, index+1) , Kokkos::ALL() )
-        );
+      Kokkos::deep_copy( 
+        Kokkos::subview( res.subview_U(), Kokkos::ALL(), 0, Kokkos::ALL() ),
+        Kokkos::subview( field_view, Kokkos::ALL(), std::make_pair((uint32_t)0, shape.nbOcts) ) // Without ghosts
+      );
 
-        return res;
+      return res;
     }
 
     /// Change field name from src to dest. If dest already exist it is replaced
     void move_field( const std::string& dest, const std::string& src )
     {
-        DYABLO_ASSERT_HOST_RELEASE( this->has_field(src), "UserData_fields::move_field() - field doesn't exist : " << src);
+      DYABLO_ASSERT_HOST_RELEASE( this->has_field(src), "UserData_fields::move_field() - field doesn't exist : " << src);
 
-        field_index[ dest ] = field_index.at( src );
-        field_index.erase( src );
+      if( dest == src )
+        return;
+      if( this->has_field(dest) )
+        this->delete_field(dest);
+
+      this->fields[ dest ] = this->fields.at( src );
+      this->fields.erase(src);
     }
 
     void delete_field( const std::string& name )
     {
-        field_index.erase( name );
+      DYABLO_ASSERT_HOST_RELEASE( this->has_field(name), "UserData_fields::delete_field() - field doesn't exist : " << name);
+
+      auto& field = this->fields.at(name);
+      this->pool_leaves->release(field);
+      this->fields.erase(name);
     }
 
     void clear_intermediates()
     {
-        this->fields_intermediate = FieldView_t(); // Reset intermediate fields
-        this->field_index_intermediate.clear(); // Clear the index
+      for( const auto& [name, view] : this->fields_intermediate )
+        this->pool_intermediates->release( view );
+      this->fields_intermediate.clear();
     }
 
     /// Get the number of active fields in UserData_fields
     int nbFields() const
     {
-        return field_index.size();
+      return this->fields.size();
     }
 
-    int nbFields_intermediates()
+    int nbFields_intermediates() const
     {
-      return field_index_intermediate.size();
+      return this->fields_intermediate.size();
+    }
+
+    uint32_t max_allocated_nbFields() const
+    {
+      return this->pool_leaves->get_nb_in_use_highwater();
+    }
+
+    /// Update shape to match updated AMRmesh, clear allocations
+    void reshape()
+    {
+      DYABLO_ASSERT_HOST_RELEASE( 0 == this->nbFields_intermediates(), "UserData::reshape : Keeping intermediates between iterations is not supported yet" );
+
+      this->shape.nbOcts = foreach_cell.get_amr_mesh().getNumOctants();
+      this->shape.nbGhosts = foreach_cell.get_amr_mesh().getNumGhosts();
+      this->shape.nbIntermediateOcts = foreach_cell.get_amr_mesh().getNumIntermediates();
+      this->shape.nbIntermediateGhosts = foreach_cell.get_amr_mesh().getNumIntermediateGhosts();
+      update_pool_targets();
+
+      for( const auto& [name, view] : this->fields )
+        this->pool_leaves->release( view );
+      this->fields.clear();
+      this->fields_intermediate.clear();
+    }
+
+    UserData_Fields_Pdata backup_and_reshape()
+    {
+      DYABLO_ASSERT_HOST_RELEASE( 0 == this->nbFields_intermediates(), "UserData::backup_and_reshape : Keeping intermediates between iterations is not supported yet" );
+
+      UserData_Fields_Pdata pdata_old(std::move(*this));
+      // Moved-from maps are unspecified : make sure reshape() doesn't release fields now owned by the backup
+      this->fields.clear();
+      this->fields_intermediate.clear();
+      // Backup only releases into the pools : old fields it deletes are recycled for the new fields if they fit the new shape
+      this->pool_leaves = pdata_old.pool_leaves;
+      this->pool_intermediates = pdata_old.pool_intermediates;
+      this->reshape();
+
+      return pdata_old;
     }
 
     void exchange_loadbalance( const ViewCommunicator& ghost_comm )
     {
-      DYABLO_ASSERT_HOST_RELEASE( 0 == nbFields_intermediates(), "UserData::exchange_loadbalance : Keeping intermediates between interations is not supported yet" );
-      {  
-        UserData::FieldAccessor fields_old = this->backup_and_realloc();
-        int nb_fields = this->nbFields();
-        auto old_fields_View = Kokkos::subview( fields_old.fields.subview_U(), 
-                                                Kokkos::ALL(),
-                                                std::make_pair(0, nb_fields),
-                                                Kokkos::ALL()  );
-        auto new_fields_View = Kokkos::subview(this->fields.subview_U(), 
-                                                Kokkos::ALL(),
-                                                std::make_pair(0, nb_fields),
-                                                Kokkos::ALL()  );
-        
-        ghost_comm.exchange_ghosts<2>(old_fields_View, new_fields_View );
-      }// This block is important to deallocate fields_old before extend_fields()
+      UserData_Fields_Pdata pdata_old = this->backup_and_reshape();
+      UserData_Fields_Pdata& pdata_new = *this;
 
-      this->extend_fields();
+      Shape_t shape_old = pdata_old.getShape();   
+      Shape_t shape_new = pdata_new.getShape();
+
+      // Loadbalance fields one by one to avoid all old and new fields living in memory at the same time
+      while( !pdata_old.fields.empty() )
+      {
+        // Old field is removed from pdata_old so that it is not released again when pdata_old is destroyed
+        auto node_old = pdata_old.fields.extract( pdata_old.fields.begin() );
+        const std::string& name = node_old.key();
+        FieldView_t& view_old = node_old.mapped();
+
+        this->new_fields({name}, false);
+        FieldView_t& view_new = this->fields.at( name );
+
+        {
+          auto Uold = Kokkos::subview( view_old, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_old.nbOcts) );
+          auto Unew = Kokkos::subview( view_new, Kokkos::ALL(), std::make_pair((uint32_t)0, shape_new.nbOcts) );
+
+          ghost_comm.exchange_ghosts<1>(Uold, Unew);
+        }
+
+        // Recycle old view for the next field (or deallocate it if it doesn't fit the new shape)
+        pdata_old.pool_leaves->release( view_old );
+      }
     }
 
     UserData::FieldAccessor getAccessor( const std::vector<UserData::FieldAccessor_FieldInfo>& fields_info ) const
@@ -261,42 +351,26 @@ public:
       return UserData::FieldAccessor_fulltree(*this, fields_info);
     }
 
-    UserData::FieldAccessor backup_and_realloc()
-    {
-      DYABLO_ASSERT_HOST_RELEASE( 0 == nbFields_intermediates(), "UserData::backup_and_realloc : Keeping intermediates between interations is not supported yet" );
 
-      using FieldAccessor = UserData::FieldAccessor;
-      std::vector<FieldAccessor::FieldInfo> all_fields;
-      int i=0;
-      for( const std::string& field : this->getEnabledFields() )
-        all_fields.push_back({field, i++});
-      FieldAccessor fields_old = this->getAccessor( all_fields );
-
-      this->fields = foreach_cell.allocate_ghosted_array( "UserData_fields", this->field_index.size() );
-      // Reorder fields to reduce fragmentation
-      std::map<std::string, field_index_t> field_index_new;
-      {
-        int new_index = 0;
-        for( const auto& [field_name, old_index] : this->field_index )
-        {
-          field_index_new[field_name].index = new_index;
-          new_index++;
-        }
-      }
-      this->field_index = field_index_new;
-
-      return fields_old;
-    }
 
 //private:
     ForeachCell& foreach_cell;
-    FieldView_t fields;
-    std::map<std::string, field_index_t> field_index;
-    int max_field_count = 0;
 
-    FieldView_t fields_intermediate;
-    std::map<std::string, field_index_t> field_index_intermediate;
-    int max_field_count_intermediate = 0;
+    Shape_t shape; /// nbFields is not updated, use getShape()
+    
+    FieldMap_t fields;
+    FieldMap_t fields_intermediate;
+
+    std::shared_ptr<FieldPool> pool_leaves;
+    std::shared_ptr<FieldPool> pool_intermediates;
+
+private:
+    void update_pool_targets()
+    {
+      uint32_t nbCellsPerOct = shape.bx*shape.by*shape.bz;
+      this->pool_leaves->set_target( nbCellsPerOct, shape.nbOcts + shape.nbGhosts );
+      this->pool_intermediates->set_target( nbCellsPerOct, shape.nbIntermediateOcts + shape.nbIntermediateGhosts );
+    }
 };
 
 } //namespace UserData_Impl
@@ -308,26 +382,34 @@ using FieldView_t = UserData::FieldView_t;
 
 }
 
-UserData::Fields::Fields(ConfigMap& configMap, ForeachCell& foreach_cell)
-  : pdata( std::make_unique<Pdata>(configMap, foreach_cell) )
+UserData::Fields::Fields(ForeachCell& foreach_cell)
+  : pdata( std::make_unique<Pdata>(foreach_cell) )
 {}
+
+UserData::Fields::Fields(std::unique_ptr<Pdata> pdata)
+  : pdata( std::move(pdata) )
+{}
+
+UserData::Fields::Fields(Fields&& fields) = default;
+
+UserData::Fields& UserData::Fields::operator=(Fields&& fields) = default;
 
 UserData::Fields::~Fields()
 {}
 
-const FieldView_t::Shape_t UserData::getShape() const
+const UserData::Shape_t UserData::getShape() const
 {
   return this->fields.pdata->getShape();
 }
 
-void UserData::new_fields( const std::set<std::string>& names)
+void UserData::new_fields( const std::set<std::string>& names, bool zero_init)
 {
-  this->fields.pdata->new_fields(names);
+  this->fields.pdata->new_fields(names, zero_init);
 }
 
-void UserData::new_intermediate_fields( const std::set<std::string>& names)
+void UserData::new_intermediate_fields( const std::set<std::string>& names, bool zero_init)
 {
-  this->fields.pdata->new_intermediate_fields(names);
+  this->fields.pdata->new_intermediate_fields(names, zero_init);
 }
 
 bool UserData::has_field(const std::string& name) const
@@ -355,6 +437,44 @@ void UserData::delete_field( const std::string& name )
   this->fields.pdata->delete_field(name);
 }
 
+UserData_Impl::UserData_TemporaryFields::UserData_TemporaryFields( UserData& user_data, const std::string& prefix, int nbFields )
+  : user_data( &user_data )
+{
+  std::set<std::string> names;
+  for( int i=0; i<nbFields; i++ )
+  {
+    std::string name = prefix + std::to_string(i);
+    fields_info.push_back( {name, i} );
+    names.insert( name );
+  }
+  user_data.new_fields( names );
+}
+
+UserData_Impl::UserData_TemporaryFields::UserData_TemporaryFields( UserData_TemporaryFields&& o )
+  : user_data( std::exchange(o.user_data, nullptr) ),
+    fields_info( std::move(o.fields_info) )
+{}
+
+UserData_Impl::UserData_TemporaryFields::~UserData_TemporaryFields()
+{
+  this->free();
+}
+
+void UserData_Impl::UserData_TemporaryFields::free()
+{
+  if( !user_data )
+    return; // Already freed, or moved
+  for( const auto& [name, id] : fields_info )
+    user_data->delete_field(name);
+  user_data = nullptr;
+  fields_info.clear();
+}
+
+UserData::TemporaryFields UserData::new_temporary_fields( const std::string& prefix, int nbFields )
+{
+  return TemporaryFields( *this, prefix, nbFields );
+}
+
 void UserData::clear_intermediates()
 {
   this->fields.pdata->clear_intermediates();
@@ -370,14 +490,21 @@ int UserData::nbFields() const
   return this->fields.pdata->nbFields();
 }
 
-UserData::FieldAccessor UserData::backup_and_realloc()
+uint32_t UserData::max_allocated_nbFields() const
 {
-  return this->fields.pdata->backup_and_realloc();
+  return this->fields.pdata->max_allocated_nbFields();
 }
 
-void UserData::extend_fields()
+UserData UserData::backup_and_reshape()
 {
-  this->fields.pdata->extend_fields();
+  Fields fields_old( std::make_unique<Pdata>( this->fields.pdata->backup_and_reshape() ) );
+
+  return UserData( std::move(fields_old), Particles(this->particles) );
+}
+
+void UserData::reshape()
+{
+  this->fields.pdata->reshape();
 }
 
 [[deprecated]] UserData::FieldAccessor_fulltree UserData::getAccessor_intermediates( const std::vector<UserData::FieldAccessor_FieldInfo>& fields_info ) const
@@ -389,77 +516,14 @@ namespace UserData_Impl {
 
 using FieldInfo = UserData_FieldAccessor_FieldInfo;
 
-void FieldAccessor_init( const UserData_Fields_Pdata& user_data, const std::vector<FieldInfo>& fields_info,
-                        int max_field_count, bool has_intermediates,
-                        FieldView_t& fields,
-                        FieldView_t& fields_intermediates
-                      )
+const UserData::Shape_t& user_data_getShape( const UserData_Fields_Pdata& user_data )
 {
-  fields = user_data.fields;
-  if( has_intermediates )
-  {
-    fields_intermediates = user_data.fields_intermediate;
-  }
+  return user_data.shape;
 }
 
-
-void FieldAccessor_FieldManager_init_static( const UserData_Fields_Pdata& user_data, const std::vector<FieldInfo>& fields_info,
-                        int max_field_count, bool has_intermediates,
-                        int& _nbFields,
-                        int* var_to_arrayindex
-                      )
+const std::map<std::string, UserData::FieldView_t>& user_data_getMap( const UserData_Fields_Pdata& user_data, bool intermediate )
 {
-    DYABLO_ASSERT_HOST_RELEASE( fields_info.size() > 0, "fields_info cannot be empty" );
-
-    auto unknown_field_error = [&](std::string field_name)
-    {
-        std::stringstream s;
-        s << "Could not find field '" << field_name << "' in UserData" << std::endl;
-        s << "Available fields are :" << std::endl;
-        for( auto& p : user_data.field_index )
-        {
-            s << " - '" << p.first << "'" << std::endl;
-        }
-        return s.str();
-    };
-
-    _nbFields = fields_info.size();
-
-    DYABLO_ASSERT_HOST_RELEASE( _nbFields <= max_field_count, "Too many fields for FieldAccessor, use getAccessor<MAX_FIELD_COUNT>() to increase number of fields." );
-    for( [[maybe_unused]] const FieldInfo& info : fields_info )
-    {
-      DYABLO_ASSERT_HOST_RELEASE( info.id >= 0 && info.id < max_field_count, "VarIndex must be included in [0,MAX_FIELD_COUNT[. "
-                                                                             "VarIndex is " << info.id << ", MAX_FIELD_COUNT is " << max_field_count  );
-    }
-
-    for(int i=0; i<max_field_count; i++)
-    {
-      var_to_arrayindex[i] = -1;
-    }
-
-    for( const FieldInfo& info : fields_info )
-    {
-        DYABLO_ASSERT_HOST_RELEASE( has_intermediates ? user_data.has_intermediate_field(info.name) : user_data.has_field(info.name), 
-                                    unknown_field_error(info.name) );
-        int index = has_intermediates ? 
-                        user_data.field_index_intermediate.at(info.name).index 
-                      : user_data.field_index.at(info.name).index;
-        var_to_arrayindex[info.id] = index;
-    }
-}
-
-FieldAccessor_FieldManager<DYNAMIC_FIELD_COUNT>::FieldAccessor_FieldManager( const UserData_Fields_Pdata& user_data, const std::vector<FieldInfo>& fields_info, bool has_intermediates )
-  : var_to_arrayindex_device("var_to_arrayindex", fields_info.size()),
-    var_to_arrayindex_host(Kokkos::create_mirror_view(var_to_arrayindex_device))
-{
-  check_consecutive_varindex(fields_info);
-
-  int dummy;
-  FieldAccessor_FieldManager_init_static( user_data, fields_info,
-    fields_info.size(), has_intermediates,
-    dummy, var_to_arrayindex_host.data() );
-
-  Kokkos::deep_copy( var_to_arrayindex_device, var_to_arrayindex_host );
+  return intermediate ? user_data.fields_intermediate : user_data.fields;
 }
 
 
