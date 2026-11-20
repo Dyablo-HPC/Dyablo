@@ -37,7 +37,7 @@ public:
   void initialise_rhs(UserData& U_, IterationSpace_levels& iterationspace_levels, const GhostCommPair& ghost_comms, Subset_levels& subset_levels, ScalarSimulationData& scalar_data);
   template <Target target> void initialise_lhs_from_rhs(const level_t level, IterationSpace_levels& iterationspace_levels);
   KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> uniform_stencil_coeff();
-  template <bool isCoarserOnLeft> KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> nonuniform_stencil_coeff();
+  KOKKOS_INLINE_FUNCTION static constexpr Kokkos::Array<real_t,3> nonuniform_stencil_coeff();
   KOKKOS_INLINE_FUNCTION static Kokkos::Array<real_t,3> asymmetric_stencil_coeff(const real_t& a, const real_t& b);
 
   struct Data;

@@ -169,16 +169,11 @@ template <Target target>
 constexpr bool has_intermediates_ghost()
 {return (target == Target::INTERMEDIATES_GHOST || target == Target::GHOSTS || target == Target::INTERMEDIATES || target == Target::ALL);};
 
-constexpr int nLeaves_MG = 13;
-constexpr int nIntermediates_MG = 7;
 enum VarIndex_MG
 {
   Irho, Iphi, Ifield, Isolution, Irhs, Iresidual, Imask, // leaves + inter
   Igx, Igy, Igz, Iphix, Iphiy, Iphiz // Only on leaves
 };
-
-//using FieldAccessor_MG = typename UserData_Impl::UserData_FieldAccessor_impl<false, nLeaves_MG>;
-//using FieldAccessor_fulltree_MG = typename UserData_Impl::UserData_FieldAccessor_impl<true, nIntermediates_MG>;
 
 enum Boundary{UNIGRID, INTERIOR, LEFT, RIGHT};
 
@@ -1554,7 +1549,7 @@ public:
   {
     return this->periodic;
   }
-  Kokkos::Array<int,3> getBoundary(const int level) const
+  Kokkos::Array<int32_t,3> getBoundary(const int level) const
   {
     return this->boundary[level];
   }
@@ -2542,12 +2537,10 @@ private:
   {
     return Kokkos::Array<real_u_t,3>{1.0, -2.0, 1.0};
   };
-  template <bool isNonPeriodicOnLeft>
   KOKKOS_INLINE_FUNCTION
   static constexpr Kokkos::Array<real_u_t,3> nonuniform_stencil_coeff()
   {
-    return isNonPeriodicOnLeft ?  Kokkos::Array<real_u_t,3>{8.0/3.0, -4.0, 4.0/3.0}
-                                : Kokkos::Array<real_u_t,3>{4.0/3.0, -4.0, 8.0/3.0};  // Is Dirichlet on right
+    return Kokkos::Array<real_u_t,3>{8.0/3.0, -4.0, 4.0/3.0};
   };
   KOKKOS_INLINE_FUNCTION
   static const Kokkos::Array<real_u_t,3> asymmetric_stencil_coeff(const real_u_t& a, const real_u_t& b)
@@ -2578,7 +2571,7 @@ private:
       real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const int32_t boundary)
   {
     constexpr auto coeff_uniform = uniform_stencil_coeff();
-    constexpr auto coeff_nonuniform = nonuniform_stencil_coeff<true>();
+    constexpr auto coeff_nonuniform = nonuniform_stencil_coeff();
 
     if constexpr (periodic)
     {
@@ -2625,7 +2618,7 @@ private:
     real_u_t& phi_L, real_u_t& phi_R, real_u_t& f_L, real_u_t& f_C, real_u_t& f_R, const real_u_t mask, const int32_t boundary)
   {
     constexpr auto coeff_uniform = uniform_stencil_coeff();
-    constexpr auto coeff_nonuniform = nonuniform_stencil_coeff<true>();
+    constexpr auto coeff_nonuniform = nonuniform_stencil_coeff();
 
     bool is_left(false), is_right(false);
     if (((boundary == Boundary::UNIGRID) && (indices[dir] == 0)) || ((boundary == Boundary::LEFT) && (indices[dir] == 1)))
@@ -3452,41 +3445,6 @@ void exchange_ghosts_at_level(FieldAccessor& Uexchange, const level_t level, con
     ghostcomm.exchange_ghosts_subset( Uexchange, subset_level );
   }
 };  
-
-/**
-* @brief Reduce ghost cell data across neighboring MPI ranks.
-*
-* Accumulates or averages ghost cell values shared between domains to ensure
-* consistency after multigrid operations or restriction steps.
-*
-* @param[in] level Grid level to perform the reduction on.
-* @param[in] ghost_comm Ghost communicator handling MPI data reduction.
-*/
-template <Target target >
-void reduce_ghosts_at_level(UserData& U_, const level_t level, const std::vector< std::string >& exchange_vars, const GhostCommPair& ghost_comm, Subset_levels& subset_levels, const MpiComm& mpi_comm)
-{
-  const bool is_single_MPI_process = (mpi_comm.MPI_Comm_size() == 1);
-  if (is_single_MPI_process) return;
-
-  std::vector<UserData::FieldAccessor::FieldInfo> field_info;
-  for(uint8_t i(0); i < exchange_vars.size(); i++)
-    field_info.push_back( {exchange_vars[i], i} );
-
-  auto Uexchange = U_.getAccessor_fulltree(field_info);
-  if constexpr (target == Target::LEAVES_LOCAL || target == Target::LOCALS) 
-  {
-    const auto ghostcomm = ghost_comm.leaves;
-    const auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
-    ghostcomm.reduce_ghosts_subset( Uexchange, subset_level );
-
-  }
-  if constexpr (target == Target::INTERMEDIATES_LOCAL || target == Target::LOCALS) 
-  {
-    const auto ghostcomm = ghost_comm.intermediates;
-    const auto subset_level = subset_levels.getGhostCommunicatorSubset_level(level, ghostcomm);
-    ghostcomm.reduce_ghosts_subset( Uexchange, subset_level );
-  }
-};
 
 /**
 * @brief Initialize ghost cell communicators for all grid levels.
@@ -5398,7 +5356,7 @@ StencilRow Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array
   constexpr int32_t dy = (dir==IY);
   constexpr int32_t dz = (dir==IZ);
   constexpr auto coeff_uniform = Theory_impl::uniform_stencil_coeff();
-  constexpr auto coeff_nonuniform = Theory_impl::template nonuniform_stencil_coeff<true>();
+  constexpr auto coeff_nonuniform = Theory_impl::template nonuniform_stencil_coeff();
 
   if constexpr ( (KernelMode::UNIFORM == kernel_mode) && periodic && zero_neighbors )
     return {0, coeff_uniform[1]*invsize2};

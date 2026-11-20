@@ -555,12 +555,10 @@ constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::uniform_stencil_coeff
  * @tparam isCoarserOnLeft boolean compile-time flag selecting the coefficient ordering.
  * @return Kokkos::Array<real_t,3> The non-uniform stencil coefficients.
  */
-template <bool isCoarserOnLeft = true>
 KOKKOS_INLINE_FUNCTION
 constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::nonuniform_stencil_coeff() 
 {
-  return isCoarserOnLeft ?  Kokkos::Array<real_t,3>{8.0/3.0, -4.0, 4.0/3.0}
-                          : Kokkos::Array<real_t,3>{4.0/3.0, -4.0, 8.0/3.0};  // Is Coarser on right
+  return Kokkos::Array<real_t,3>{8.0/3.0, -4.0, 4.0/3.0};
 }
 
 /**
