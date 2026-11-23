@@ -444,10 +444,10 @@ public:
   static constexpr uint8_t max_tmp_fields = 2; // Maximum number of fields which can be transfered at once to the Uniform grid
   UniformGrid() = default;
   UniformGrid(IterationSpace_levels& iterationspace_levels, const level_t level_coarse, const level_t level_nompi, const Shape_t& iter_space, const Kokkos::Array<bool, 3>& periodic, 
-    const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, 
+    const real_u_t xmin, const real_u_t xmax, const real_u_t ymin, const real_u_t ymax, const real_u_t zmin, const real_u_t zmax, const bool verbose,
     const MpiComm& mpi_comm)
-   :  periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), level_nompi(level_nompi),
-      mpi_comm(mpi_comm), comm_coarse_to_unigrid(mpi_comm), comm_unigrid_to_coarse(mpi_comm)
+   :  periodic(periodic), xmin(xmin), xmax(xmax), ymin(ymin), ymax(ymax), zmin(zmin), zmax(zmax), level_nompi(level_nompi), 
+      verbose(verbose), mpi_comm(mpi_comm), comm_coarse_to_unigrid(mpi_comm), comm_unigrid_to_coarse(mpi_comm)
   {
     const uint32_t bx = iter_space.bx;
     DYABLO_ASSERT_HOST_DEBUG( bx % 2 == 0, "bx should be even" );
@@ -470,7 +470,7 @@ public:
         nCells_1d = nCells_1d/std::cbrt(ntasks_per_level[level]) + 2;
 
       uniform_grids[level] = UniformView_t("UniformGrid", nCells_1d, nCells_1d, nCells_1d, VarIndex_uniform::COUNT_uniform );
-      if (mpi_rank == 0) printf("UniformGrid: Level %d ncells_1d %d ntasks %d\n", level, nCells_1d, ntasks_per_level[level]);
+      if (mpi_rank == 0 && verbose) printf("UniformGrid: Level %d ncells_1d %d ntasks %d\n", level, nCells_1d, ntasks_per_level[level]);
     }
     this->uniform_grids = uniform_grids;
   
@@ -2517,6 +2517,7 @@ private:
   std::vector<Kokkos::Array<int32_t,3>> boundary;
   real_u_t xmin, xmax, ymin, ymax, zmin, zmax;
   level_t level_nompi;
+  bool verbose;
   MpiComm mpi_comm;
   level_t level_max; // Max cell level
   // MPI
@@ -3507,6 +3508,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_max = amr_mesh.get_level_max();
   const real_t epsilon = pdata->MG_eps;
+  const bool verbose = pdata->verbose;
   // Pre-compute accessors for MPI ghost exchanges
   this->Usolution = U_.getAccessor_fulltree({{"solution",0}});
   this->Uresidual = U_.getAccessor_fulltree({{"res",0}});
@@ -3519,16 +3521,16 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     const bool periodic_z = amr_mesh.getPeriodic(IZ);
     const Kokkos::Array<bool, 3> periodic{periodic_x, periodic_y, periodic_z};
     pdata->uniform_grid = std::make_unique<UniformGrid>(iterationspace_levels, level_coarse, pdata->level_nompi, pdata->U.getShape(), periodic, 
-              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, mpi_comm);
+              pdata->xmin, pdata->xmax, pdata->ymin, pdata->ymax, pdata->zmin, pdata->zmax, verbose, mpi_comm);
   }
   UniformGrid& uniform_grid = *pdata->uniform_grid;
   uniform_grid.reset_mask();
   if (has_MPI)
     uniform_grid.update_amr_to_unigrid_indices<Target::LOCALS>(foreach_cell, iterationspace_levels, pdata->U.getShape());
   
-  if (mpi_rank == 0) printf("Coarse Multigrid\n");
+  if (mpi_rank == 0 && verbose) printf("Coarse Multigrid\n");
   real_t residual_value = residual_and_norm<KernelMode::UNIFORM>(level_coarse, iterationspace_levels);
-  if (mpi_rank == 0) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
+  if (mpi_rank == 0 && verbose) printf("Level %d Initial residual %.8e\n", level_coarse, residual_value);
   constexpr bool without_mask_filter = false; 
   
   // Truncation error
@@ -3546,13 +3548,13 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
     residual_value += residual_sqr_color<KernelMode::UNIFORM, is_red>(level_coarse, iterationspace_levels);
     if (has_MPI) mpi_comm.MPI_Allreduce( &residual_value, &residual_value, 1, MpiComm::MPI_Op_t::SUM );
     residual_value = Kokkos::sqrt(residual_value);
-    if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
+    if (mpi_rank == 0 && verbose) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", level_coarse, residual_value, threshold);
   } while (residual_value > threshold);
   multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level_coarse, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));
   if (has_MPI)
     uniform_grid.update_amr_to_unigrid_indices<Target::INTERMEDIATES_LOCAL>(foreach_cell, iterationspace_levels, pdata->U.getShape()); // TODO: Adapt to mask filtering
 
-  if (mpi_rank == 0) printf("AMR Multigrid\n");
+  if (mpi_rank == 0 && verbose) printf("AMR Multigrid\n");
   for (level_t ilevel = level_coarse+1; ilevel <= level_max; ilevel++) 
   {
     const int coarsest_amr_level = - 1 + ilevel - pdata->mg_amr_level_range;
@@ -3576,7 +3578,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
       residual_value += residual_sqr_color<KernelMode::AMR, is_red>(ilevel, iterationspace_levels);
       if (has_MPI) mpi_comm.MPI_Allreduce( &residual_value, &residual_value, 1, MpiComm::MPI_Op_t::SUM );
       residual_value = Kokkos::sqrt(residual_value);
-      if (mpi_rank == 0) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
+      if (mpi_rank == 0 && verbose) printf("Level %d, | Residual = %.8e | Threshold = %.8e |\n", ilevel, residual_value, threshold);
     } while (residual_value > threshold);
 
     multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, ilevel, iterationspace_levels, kokkos_array<int>(Isolution), kokkos_array<int>(Ifield));

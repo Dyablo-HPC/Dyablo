@@ -30,6 +30,7 @@ struct GravitySolver_multigrid::Data{
   uint32_t level_nompi;
   int mg_amr_level_range;
   uint32_t Npre, Npost;
+  bool verbose;
 
   UserData::FieldAccessor U;
   UserData::FieldAccessor_fulltree Ufulltree;
@@ -61,6 +62,7 @@ GravitySolver_multigrid::GravitySolver_multigrid(
       configMap.getValue<int>("gravity", "mg_amr_level_range", 3),
       configMap.getValue<uint32_t>("gravity", "Npre", 2),
       configMap.getValue<uint32_t>("gravity", "Npost", 1),
+      configMap.getValue<bool>("gravity", "verbose", false),
     }))
 {
   int ndim = configMap.getValue<int>("mesh", "ndim", 3);
@@ -429,7 +431,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = amr_mesh.get_level_min();
   const level_t level_max = amr_mesh.get_level_max();
-
+  const bool verbose = pdata->verbose;
   // Compute rho mean
   real_t rho_mean = 0.;
   const real_t xmin(pdata->xmin), ymin(pdata->ymin), zmin(pdata->zmin);
@@ -453,7 +455,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   if (has_MPI)
     mpi_comm.MPI_Allreduce( &rho_mean, &rho_mean, 1, MpiComm::MPI_Op_t::SUM );
   rho_mean /= Vtot;
-  if (mpi_rank == 0) printf("rhomean = %.5e\n", rho_mean);
+  if (mpi_rank == 0 && verbose) printf("rhomean = %.5e\n", rho_mean);
 
   const bool cosmo_run = pdata->cosmo_run;
   real_t aexp = 1.;
@@ -610,17 +612,18 @@ void GravitySolver_multigrid::initialise_solution( UserData& U_, IterationSpace_
   const MpiComm& mpi_comm = amr_mesh.getMpiComm();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = amr_mesh.get_level_min();
+  const bool verbose = pdata->verbose; 
   // If not initial step, read potential from last step
   int step = 0;
   try 
   {
     const int iter = scalar_data.get<int>("iter");
     step = iter;
-    if (mpi_rank == 0) printf("Step = %d\n", step);
+    if (mpi_rank == 0 && verbose) printf("Step = %d\n", step);
   } 
   catch (const std::runtime_error& e) 
   {
-    if (mpi_rank == 0) std::cerr << "Warning: Could not retrieve 'iter' from scalar_data.\n";
+    if (mpi_rank == 0 && verbose) std::cerr << "Warning: Could not retrieve 'iter' from scalar_data.\n";
   }
 
   if (step == 0)
@@ -652,6 +655,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   const level_t level_max = amr_mesh.get_level_max();  
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const int mpi_rank = amr_mesh.getMpiComm().MPI_Comm_rank();
+  const bool verbose = pdata->verbose;
 
   pdata->timers.get("Prepare Multigrid").start();
 
@@ -706,7 +710,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   for (level_t level = level_coarse; level <= level_max; level++)
     multigrid_utils::copy_fields<Target::ALL>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
-  if (mpi_rank == 0) printf("Now compute Force\n");
+  if (mpi_rank == 0 && verbose) printf("Now compute Force\n");
 
   //TODO: Check this
   const bool has_mpi = amr_mesh.getMpiComm().MPI_Comm_size() > 1;
@@ -734,7 +738,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->Ufulltree = UserData::FieldAccessor_fulltree();
 
 
-  if (mpi_rank == 0) printf("Out of multigrid\n");
+  if (mpi_rank == 0 && verbose) printf("Out of multigrid\n");
 
   pdata->timers.get("GravitySolver_multigrid").stop();
 }

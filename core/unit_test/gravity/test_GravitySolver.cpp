@@ -160,6 +160,7 @@ void test_GravitySolver( std::shared_ptr<AMRmesh> amr_mesh )
     "[gravity]\n"
     "gravity_type=field\n"
     "G=1\n"
+    "verbose=true\n"
     "\n";
   ConfigMap configMap(configmap_str);
   ForeachCell foreach_cell( *amr_mesh, configMap );
