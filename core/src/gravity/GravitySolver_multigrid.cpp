@@ -548,11 +548,9 @@ constexpr Kokkos::Array<real_t,3> GravitySolver_multigrid::uniform_stencil_coeff
 /**
  * @brief Returns non-uniform finite-difference stencil coefficients for a 3-point second derivative.
  *
- * Template parameter `isCoarserOnLeft` toggles which side of the stencil has the coarser spacing.
  * The returned array has the form {c_{i-1}, c_i, c_{i+1}} and corresponds to a compact
- * 3-point formula appropriate when the neighboring cell sizes are not symmetric, given by [-0.5,0,1] or [-1,0,0.5].
+ * 3-point formula appropriate when the neighboring cell sizes are not symmetric, given by [-0.5,0,1].
  *
- * @tparam isCoarserOnLeft boolean compile-time flag selecting the coefficient ordering.
  * @return Kokkos::Array<real_t,3> The non-uniform stencil coefficients.
  */
 KOKKOS_INLINE_FUNCTION

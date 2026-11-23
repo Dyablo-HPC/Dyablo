@@ -3078,18 +3078,21 @@ void fill_fields(const ForeachCell& foreach_cell, Array& U, const level_t level,
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
+template< real_t coeff, bool has_bigger_neighbors, 
+bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
   CellIndex::Status status;
   auto Ifield_neighbour = Ifield_parent;
-  if constexpr (has_bigger_neighbors)
+  if constexpr (has_bigger_neighbors || !periodic_x || !periodic_y || !periodic_z)
   {
     status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
     if (status == CellIndex::Status::BIGGER)
       Ifield_neighbour = Ifield_child;
+    if constexpr (!periodic_x || !periodic_y || !periodic_z)
+    if (CellIndex::is_boundary(status)) return;
   }
   else
   {
@@ -3108,7 +3111,7 @@ void accumulate_cic(real_t& result, const int32_t dx, const int32_t dy, const in
   result += coeff * U.at(iCell_n, Ifield_neighbour);
 }
 
-template< bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool has_bigger_neighbors, bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3124,13 +3127,13 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   auto values = U.at(iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic<f111, has_bigger_neighbors, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, periodic_x, false, false, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, false, periodic_y, false, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, false, false, periodic_z, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, periodic_x, periodic_y, false, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, periodic_x, false, periodic_z, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, false, periodic_y, periodic_z, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f111, has_bigger_neighbors, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3155,16 +3158,20 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   * @return Interpolated value for the fine cell.
   */
 
-template< real_t coeff, bool mask_filter, bool has_bigger_neighbors, int Ifield_parent, typename Array_t >
+template< real_t coeff, bool mask_filter, bool has_bigger_neighbors, 
+      bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor)
 {
   CellIndex::Status status;
-  if constexpr (has_bigger_neighbors)
+  if constexpr (has_bigger_neighbors || !periodic_x || !periodic_y || !periodic_z)
   {
     constexpr auto BIGGER_CELL = CellIndex::Status::INVALID;
     status = iCell.getNeighborStatus(dx, dy, dz, search_neighbor);
+    if constexpr (!periodic_x || !periodic_y || !periodic_z)
+    if (CellIndex::is_boundary(status)) return;
+
     if (status == BIGGER_CELL) return;
   }
   else
@@ -3193,7 +3200,7 @@ void accumulate_cic_correction(real_t& result, const int32_t dx, const int32_t d
     result += coeff * U.at(iCell_n, Ifield_parent);
 }
 
-template< bool mask_filter, bool has_bigger_neighbors, int Ifield_parent, int Ifield_child, typename Array_t >
+template< bool mask_filter, bool has_bigger_neighbors, bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, int Ifield_child, typename Array_t >
 KOKKOS_INLINE_FUNCTION
 void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lmesh, const CellIndex& iCell) 
 {
@@ -3214,13 +3221,13 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   auto values = U.at( iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f111, mask_filter, has_bigger_neighbors, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, periodic_x, false, false, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, false, periodic_y, false, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, false, false, periodic_z, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, periodic_y, false, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, false, periodic_z, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, false, periodic_y, periodic_z, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f111, mask_filter, has_bigger_neighbors, periodic_x, periodic_y, periodic_z, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
 
@@ -3328,7 +3335,7 @@ void injection_correction_from_children(const ForeachCell& foreach_cell, Array& 
   * @brief Apply Linear prolongation (interpolation) from coarse to fine levels.
   *
   */
-template <Target target, int Ifield_parent, int Ifield_child, typename Array>
+template <Target target, bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, int Ifield_child, typename Array>
 void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = has_leaves_local<target>();
@@ -3346,7 +3353,7 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
     foreach_cell.foreach_cell( "Interpolation", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_kernel<true, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_kernel<true, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
   if (intermediates_local)
@@ -3355,13 +3362,21 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
     foreach_cell.foreach_cell( "Interpolation", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_kernel<false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_kernel<false, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
 }
 
+template <Target target, int Ifield_parent, int Ifield_child, typename Array>
+void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<bool,3>& periodic) 
+{
+  if (periodic[IX] && periodic[IY] && periodic[IZ])
+    prolongation<target,true,true,true,Ifield_parent,Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
+  else
+    prolongation<target,false,false,false,Ifield_parent,Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
+} 
 
-template <KernelMode kernel_mode, int Ifield_parent, int Ifield_child, typename Array>
+template <KernelMode kernel_mode, bool periodic_x, bool periodic_y, bool periodic_z, int Ifield_parent, int Ifield_child, typename Array>
 void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels) 
 {
   constexpr bool leaves_local = (kernel_mode != KernelMode::MASKED_UNIFORM);
@@ -3380,7 +3395,7 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
     foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
       KOKKOS_LAMBDA( const CellIndex& iCell )
     {
-      cic_interpolation_correction_kernel<false, has_bigger_neighbors, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+      cic_interpolation_correction_kernel<false, has_bigger_neighbors, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(U, lmesh, iCell);
     });
   }
   // On intermediates (no bigger neighbour)
@@ -3388,9 +3403,18 @@ void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const Li
   foreach_cell.foreach_cell( "Interpolation correction", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
   {
-    cic_interpolation_correction_kernel<mask_filter, false, Ifield_parent, Ifield_child>(U, lmesh, iCell);
+    cic_interpolation_correction_kernel<mask_filter, false, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(U, lmesh, iCell);
   });
 }
+
+template <KernelMode kernel_mode, int Ifield_parent, int Ifield_child, typename Array>
+void prolongation_correction(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, IterationSpace_levels& iterationspace_levels, const Kokkos::Array<bool,3>& periodic) 
+{
+  if (periodic[IX] && periodic[IY] && periodic[IZ])
+    prolongation_correction<kernel_mode,true,true,true,Ifield_parent,Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
+  else
+    prolongation_correction<kernel_mode,false,false,false,Ifield_parent,Ifield_child>(foreach_cell, U, lmesh, level, iterationspace_levels);
+} 
 
 /**
 * @brief Exchange ghost cell data between neighboring MPI ranks at a given level.
@@ -3657,10 +3681,12 @@ void Multigrid<Theory_impl>::Prolongation_correction(const level_t level, Iterat
   ForeachCell& foreach_cell = pdata->foreach_cell;
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   const MpiComm& mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
+  auto& amr_mesh = pdata->foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)};
   
   multigrid_utils::injection_correction_from_children<kernel_mode, Isolution, Iresidual>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level, ghost_comms, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
+  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, periodic);
 }
 
 template<class Theory_impl> 
@@ -3899,6 +3925,8 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
   MpiComm mpi_comm = foreach_cell.get_amr_mesh().getMpiComm();
   const LightOctree& lmesh = foreach_cell.get_amr_mesh().getLightOctree();
   auto Ufulltree = pdata->Ufulltree;
+  auto& amr_mesh = pdata->foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)};
   const int ntasks = uniform_grids.ntasks_at_level(uniform_grids.get_level_max());
   if (ntasks == 1)
     injection_from_single_rank_uniform_grid<kernel_mode>(uniform_grids, iterationspace_levels);
@@ -3906,7 +3934,7 @@ void Multigrid<Theory_impl>::prolongation_from_uniform_grid(
     injection_from_distributed_uniform_grid<kernel_mode>(uniform_grids, iterationspace_levels, ghost_comm, subset_levels);
 
   multigrid_utils::exchange_ghosts_at_level<target>(this->Uresidual, level_coarse, ghost_comm, subset_levels, mpi_comm);
-  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels);
+  multigrid_utils::prolongation_correction<kernel_mode, Iresidual, Isolution>(foreach_cell, Ufulltree, lmesh, level_coarse, iterationspace_levels, periodic);
 }
 
 template<class Theory_impl>
@@ -4271,11 +4299,16 @@ KOKKOS_INLINE_FUNCTION
 void accumulate_cic_leaves(real_t& result, const int32_t dx, const int32_t dy, const int32_t dz, 
                       const Array_t& U, const CellIndex& iCell, const ForeachCell::SearchMode_intermediates& search_neighbor, bool* bigger = nullptr)
 {
-  auto iCell_n_status = iCell.getNeighborStatus( dx, dy, dz, search_neighbor);
-  bool is_bigger = (iCell_n_status == CellIndex::Status::BIGGER);
+  auto status = iCell.getNeighborStatus( dx, dy, dz, search_neighbor);
+  if (CellIndex::is_boundary(status))
+  {
+    result = 0;
+    return;
+  }
+  bool is_bigger = (status == CellIndex::Status::BIGGER);
   auto Ifield_neighbour = is_bigger ? Ifield_child : Ifield_parent;
   using StatusFilter_t = CellIndex::StatusFilter<CellIndex::Status::BIGGER, CellIndex::Status::SAME_SIZE, CellIndex::Status::LOCAL_TO_BLOCK>;
-  const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, iCell_n_status);
+  const CellIndex iCell_n = iCell.getNeighbor<StatusFilter_t>(dx, dy, dz, search_neighbor, status);
   result = U.at( iCell_n, Ifield_neighbour );
   if (bigger)
     *bigger = is_bigger;
@@ -4356,7 +4389,9 @@ void Multigrid<Theory_impl>::prolongation_and_coarse_fine_transition(level_t lev
             + f3*(neighbour_values[3] + neighbour_values[7]);
     }
   });
-  multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL, Ifield_parent, Ifield_child>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels);
+  auto& amr_mesh = pdata->foreach_cell.get_amr_mesh();
+  const Kokkos::Array<bool, 3> periodic{amr_mesh.getPeriodic(IX), amr_mesh.getPeriodic(IY), amr_mesh.getPeriodic(IZ)};
+  multigrid_utils::prolongation<Target::INTERMEDIATES_LOCAL, Ifield_parent, Ifield_child>(foreach_cell, pdata->Ufulltree, lmesh, level, iterationspace_levels, periodic);
 }
 
 
