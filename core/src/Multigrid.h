@@ -4871,7 +4871,6 @@ template<class Theory_impl>
 template<bool periodic_x, bool periodic_y, bool periodic_z>
 real_t Multigrid<Theory_impl>::truncation_and_norm(const level_t level, IterationSpace_levels& iterationspace_levels) 
 {  
-  //TODO: Maybe simplify masked_uniform because no need to check for mask values, just if neighbour is leaf  
   auto& U = pdata->U;
   auto& Ufulltree = pdata->Ufulltree;
   const auto iter_space = Ufulltree.getShape();
@@ -5452,11 +5451,11 @@ StencilRow Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array
   if (!skip_ext)
   {
     const uint32_t iCell_same = is_edge ? iCell.iCell() - shift*stride*last_coord : iCell.iCell() - stride;
-    iCell_ext = CellIndex{iOct_n, iCell_same, 0,0,0, iCell.bx(), iCell.by(), iCell.bz(), CellIndex::Status::SAME_SIZE};
+    iCell_ext = CellIndex{iOct_n, iCell_same, iCell.bx(), iCell.by(), iCell.bz(), CellIndex::Status::SAME_SIZE};
   }
 
   // Get Internal neighbour iCell
-  const CellIndex iCell_int{iCell.iOct(), iCell.iCell() - shift*stride, 0, 0, 0, iCell.bx(), iCell.by(), iCell.bz()};
+  const CellIndex iCell_int{iCell.iOct(), iCell.iCell() - shift*stride, iCell.bx(), iCell.by(), iCell.bz()};
   
   // Finalise: Load neighbour values
   if constexpr (kernel_mode == KernelMode::MASKED_UNIFORM)
