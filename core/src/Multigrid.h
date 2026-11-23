@@ -5356,7 +5356,7 @@ StencilRow Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array
   constexpr int32_t dy = (dir==IY);
   constexpr int32_t dz = (dir==IZ);
   constexpr auto coeff_uniform = Theory_impl::uniform_stencil_coeff();
-  constexpr auto coeff_nonuniform = Theory_impl::template nonuniform_stencil_coeff();
+  constexpr auto coeff_nonuniform = Theory_impl::nonuniform_stencil_coeff();
 
   if constexpr ( (KernelMode::UNIFORM == kernel_mode) && periodic && zero_neighbors )
     return {0, coeff_uniform[1]*invsize2};
