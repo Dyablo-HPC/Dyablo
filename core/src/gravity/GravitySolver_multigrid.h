@@ -23,7 +23,7 @@ namespace dyablo {
 class GravitySolver_multigrid : public GravitySolver{
 public: 
   using level_t = uint8_t;
-  using Shape_t = UserData::FieldView_t::Shape_t;
+  using Shape_t = UserData::Shape_t;
 
   GravitySolver_multigrid( ConfigMap& configMap, ForeachCell& foreach_cell, Timers& timers );
   ~GravitySolver_multigrid();

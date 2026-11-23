@@ -178,7 +178,7 @@ struct GhostCommPair {
 };
 
 using level_t = uint8_t;
-using Shape_t = UserData::FieldView_t::Shape_t;
+using Shape_t = UserData::Shape_t;
 using CellIndex = typename ForeachCell::CellIndex;
 using UniformIndices_t = Kokkos::Array<int, 3>; // TODO: merge with offset type?
 using real_u_t = real_t; // Floating point type for the uniform grid.
@@ -2710,7 +2710,6 @@ template<class Theory_impl>
 class Multigrid {
 public: 
   using level_t = uint8_t;
-  using Shape_t = UserData::FieldView_t::Shape_t;
   using Data = typename Theory_impl::Data;
   Multigrid() = default;
   Multigrid(Theory_impl& theory) : m_theory(theory)
