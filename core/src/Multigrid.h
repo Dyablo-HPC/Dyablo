@@ -3127,12 +3127,12 @@ void cic_interpolation_kernel(const Array_t& U, const LightOctree& lmesh, const 
   auto values = U.at(iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic<f001, has_bigger_neighbors, periodic_x, false, false, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, has_bigger_neighbors, false, periodic_y, false, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f001, has_bigger_neighbors, false, false, periodic_z, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, periodic_x, periodic_y, false, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, periodic_x, false, periodic_z, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic<f011, has_bigger_neighbors, false, periodic_y, periodic_z, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, periodic_x, true, true, Ifield_parent, Ifield_child>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, true, periodic_y, true, Ifield_parent, Ifield_child>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f001, has_bigger_neighbors, true, true, periodic_z, Ifield_parent, Ifield_child>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, periodic_x, periodic_y, true, Ifield_parent, Ifield_child>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, periodic_x, true, periodic_z, Ifield_parent, Ifield_child>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic<f011, has_bigger_neighbors, true, periodic_y, periodic_z, Ifield_parent, Ifield_child>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic<f111, has_bigger_neighbors, periodic_x, periodic_y, periodic_z, Ifield_parent, Ifield_child>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
@@ -3221,12 +3221,12 @@ void cic_interpolation_correction_kernel(const Array_t& U, const LightOctree& lm
   auto values = U.at( iCell, Ifield_child, Ifield_parent);
   real_t& out = dyablo_tuple_get<0>(values);
   real_t result = f000 * dyablo_tuple_get<1>(values);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, periodic_x, false, false, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, false, periodic_y, false, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, false, false, periodic_z, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, periodic_y, false, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, false, periodic_z, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
-  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, false, periodic_y, periodic_z, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, periodic_x, true, true, Ifield_parent>(result, dx, 0, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, true, periodic_y, true, Ifield_parent>(result, 0, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f001, mask_filter, has_bigger_neighbors, true, true, periodic_z, Ifield_parent>(result, 0, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, periodic_y, true, Ifield_parent>(result, dx, dy, 0, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, periodic_x, true, periodic_z, Ifield_parent>(result, dx, 0, dz, U, iCell, search_neighbor);
+  accumulate_cic_correction<f011, mask_filter, has_bigger_neighbors, true, periodic_y, periodic_z, Ifield_parent>(result, 0, dy, dz, U, iCell, search_neighbor);
   accumulate_cic_correction<f111, mask_filter, has_bigger_neighbors, periodic_x, periodic_y, periodic_z, Ifield_parent>(result, dx, dy, dz, U, iCell, search_neighbor);
   out += result;
 }
