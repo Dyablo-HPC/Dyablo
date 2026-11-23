@@ -515,9 +515,9 @@ void test_Prolongation_AMR()
   ForeachCell foreach_cell(*amr_mesh, configMap);  
   UserData U ( configMap, foreach_cell );
 
-  U.new_fields({"dummy", "px", "py", "pz", "px_tmp", "py_tmp", "pz_tmp"} );
+  U.new_fields({"px", "py", "pz", "px_tmp", "py_tmp", "pz_tmp"} );
   U.new_intermediate_fields( {"px","py","pz", "px_tmp", "py_tmp", "pz_tmp"} );
-  enum VarIndex_test{Dummy,Px,Py,Pz,Px_tmp,Py_tmp,Pz_tmp};
+  enum VarIndex_test{Px,Py,Pz,Px_tmp,Py_tmp,Pz_tmp};
   UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree( 
     {{"px", Px}, {"py", Py}, {"pz", Pz}, {"px_tmp",Px_tmp}, {"py_tmp",Py_tmp}, {"pz_tmp",Pz_tmp}});
 
@@ -1093,11 +1093,11 @@ void test_Multigrid_utils()
   UserData U ( configMap, foreach_cell );
 
   // ICx: Initialised by hand. Px: Prolongated. Rx: Restricted.
-  U.new_fields({"px", "dummy", "py", "pz", "px_tmp", "icx", "icy", "icz", "py_tmp", "pz_tmp", "rx", "ry", "rz"} );
+  U.new_fields({"px", "py", "pz", "px_tmp", "icx", "icy", "icz", "py_tmp", "pz_tmp", "rx", "ry", "rz"} );
   U.new_intermediate_fields( {"px","py","pz", "px_tmp", "py_tmp", "pz_tmp", "icx", "icy", "icz", "rx", "ry", "rz"} );
 
 
-  enum VarIndex_test{Px,Py,Pz,Px_tmp,Py_tmp,ICx, ICy, ICz,Pz_tmp,Dummy,Rx,Ry,Rz};
+  enum VarIndex_test{Px,Py,Pz,Px_tmp,Py_tmp,ICx, ICy, ICz,Pz_tmp,Rx,Ry,Rz};
   enum VarIndex_grid{Px_grid,Py_grid,Pz_grid,Rx_grid,Ry_grid,Rz_grid, COUNT};
 
   UserData::FieldAccessor_fulltree Ua = U.getAccessor_fulltree( 
