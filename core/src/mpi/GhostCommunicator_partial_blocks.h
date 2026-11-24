@@ -51,7 +51,8 @@ public:
     template< FieldAccessor_dynamic_convertible Array_t >
     void exchange_ghosts( const Array_t& U ) const
     {
-      exchange_ghosts( FieldAccessor_default_or_dynamic_t<Array_t>( U ) );
+      FieldAccessor_default_or_dynamic_t<Array_t> U_converted( U );
+      exchange_ghosts( U_converted );
     }
     void exchange_ghosts( const UserData::FieldAccessor& U ) const;
     void exchange_ghosts( const UserData::FieldAccessor_fulltree& U ) const;
@@ -63,7 +64,8 @@ public:
     template< FieldAccessor_dynamic_convertible Array_t >
     void exchange_ghosts_subset( const Array_t& U, const OctSubset& subset ) const
     {
-      exchange_ghosts_subset( FieldAccessor_default_or_dynamic_t<Array_t>( U ), subset );
+      FieldAccessor_default_or_dynamic_t<Array_t> U_converted( U );
+      exchange_ghosts_subset( U_converted, subset );
     }
     void exchange_ghosts_subset( const UserData::FieldAccessor& U, const OctSubset& subset ) const;
     void exchange_ghosts_subset( const UserData::FieldAccessor_fulltree& U, const OctSubset& subset ) const;
