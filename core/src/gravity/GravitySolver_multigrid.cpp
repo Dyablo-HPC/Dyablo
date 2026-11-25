@@ -31,6 +31,7 @@ struct GravitySolver_multigrid::Data{
   int mg_amr_level_range;
   uint32_t Npre, Npost;
   bool verbose;
+  uint32_t global_level_max_found;
 
   UserData::FieldAccessor U;
   UserData::FieldAccessor_fulltree Ufulltree;
@@ -430,7 +431,7 @@ void GravitySolver_multigrid::initialise_rhs(UserData& U_, IterationSpace_levels
   const LightOctree& lmesh = amr_mesh.getLightOctree();
   const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const level_t level_coarse = amr_mesh.get_level_min();
-  const level_t level_max = amr_mesh.get_level_max();
+  const level_t level_max = pdata->global_level_max_found;
   const bool verbose = pdata->verbose;
   // Compute rho mean
   real_t rho_mean = 0.;
@@ -652,9 +653,9 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   ForeachCell& foreach_cell = pdata->foreach_cell;
   auto& amr_mesh = foreach_cell.get_amr_mesh();
   const level_t level_coarse = amr_mesh.get_level_min();
-  const level_t level_max = amr_mesh.get_level_max();  
   const LightOctree& lmesh = amr_mesh.getLightOctree();
-  const int mpi_rank = amr_mesh.getMpiComm().MPI_Comm_rank();
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
+  const int mpi_rank = mpi_comm.MPI_Comm_rank();
   const bool verbose = pdata->verbose;
 
   pdata->timers.get("Prepare Multigrid").start();
@@ -690,13 +691,26 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
 
   // Compute ghost communicators
   auto ghost_comms = multigrid_utils::make_ghost_comms(amr_mesh, U.getShape(), 1);
-  
-  Subset_levels subset_levels( lmesh, amr_mesh.get_level_max() );
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh.get_level_max() );
 
+  // Get max level available in AMR
+  uint32_t local_level_max_found(0);
+  const size_t numOctants = lmesh.getNumOctants();
+  Kokkos::parallel_reduce ("Get max level in AMR", numOctants,
+    KOKKOS_LAMBDA (const uint32_t iOct, uint32_t& level_max_tmp) 
+  {
+    const level_t level = lmesh.getLevel({iOct, false});
+    if ( level > level_max_tmp ) level_max_tmp = level;
+  }, Kokkos::Max<uint32_t>(local_level_max_found));
+  uint32_t global_level_max_found;
+  mpi_comm.MPI_Allreduce( &local_level_max_found, &global_level_max_found, 1, MpiComm::MPI_Op_t::MAX );
+  pdata->global_level_max_found = global_level_max_found;
+ 
+  // Per-level grids
+  Subset_levels subset_levels( lmesh, global_level_max_found );
+  IterationSpace_levels iterationspace_levels( lmesh, global_level_max_found );
 
   initialise_rhs(U_, iterationspace_levels, ghost_comms, subset_levels, scalar_data);
-  for (level_t level = level_coarse; level <= level_max; level++)
+  for (level_t level = level_coarse; level <= global_level_max_found; level++)
     multigrid_utils::copy_fields<Target::ALL>(foreach_cell, pdata->Ufulltree, level, iterationspace_levels, kokkos_array<int>(Iphi), kokkos_array<int>(Ifield));
   
   initialise_solution(U_, iterationspace_levels, ghost_comms, subset_levels, scalar_data);
@@ -707,7 +721,7 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   mg.solve(U_, iterationspace_levels, ghost_comms, subset_levels);
   pdata->timers.get("Multigrid").stop();
   // Update force field in U from potential
-  for (level_t level = level_coarse; level <= level_max; level++)
+  for (level_t level = level_coarse; level <= global_level_max_found; level++)
     multigrid_utils::copy_fields<Target::ALL>(foreach_cell, Ufulltree, level, iterationspace_levels, kokkos_array<int>(Ifield), kokkos_array<int>(Iphi));
 
   if (mpi_rank == 0 && verbose) printf("Now compute Force\n");

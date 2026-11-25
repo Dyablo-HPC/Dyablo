@@ -3507,7 +3507,7 @@ void Multigrid<Theory_impl>::solve(UserData& U_, IterationSpace_levels& iteratio
   const int mpi_size = mpi_comm.MPI_Comm_size();
   const bool has_MPI = (mpi_size > 1);
   const level_t level_coarse = amr_mesh.get_level_min();
-  const level_t level_max = amr_mesh.get_level_max();
+  const level_t level_max = pdata->global_level_max_found;
   const real_t epsilon = pdata->MG_eps;
   const bool verbose = pdata->verbose;
   // Pre-compute accessors for MPI ghost exchanges
