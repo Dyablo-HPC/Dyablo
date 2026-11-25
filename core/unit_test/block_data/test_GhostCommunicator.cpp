@@ -423,7 +423,7 @@ void test_GhostCommunicator_subset()
   enum VarIndex_level{Level};
   UserData::FieldAccessor Ulevel = U.getAccessor( {{"level", Level}} );
 
-  Subset_levels level_subsets( lmesh, amr_mesh->get_level_max() );
+  Subset_levels level_subsets( *amr_mesh );
 
   for( int level=amr_mesh->get_level_min(); level<=amr_mesh->get_level_max(); level++ )
   {
