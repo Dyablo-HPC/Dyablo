@@ -93,7 +93,7 @@ public:
       DYABLO_ASSERT_HOST_RELEASE( H0 == H0_ini, 
           ".ini parameter does not match grafic file : \n"
           << ".ini cosmology/H0 : " << H0_ini << "\n"
-          << "grafic file : `" << this->H0 << "`"
+          << "grafic file : `" << Impl::to_string(this->H0) << "`"
            );
     }
 
