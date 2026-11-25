@@ -1733,11 +1733,12 @@ public:
       foreach_gauss_seidel_exterior<is_red, true>(kernel_name, level, f);
   }
 
+  using MDRange3D = Kokkos::MDRangePolicy<Kokkos::Rank<3, Kokkos::Iterate::Left>>;
   template <bool has_ghosts, typename Function>
   void reduce_cell(const std::string& kernel_name, const int level, const Function& f, real_u_t& result) const
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
-    Kokkos::parallel_reduce( kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
+    Kokkos::parallel_reduce( kernel_name, MDRange3D({0, 0, 0}, {N, N, N}),
       KOKKOS_LAMBDA( const int32_t i, const int32_t j, const int32_t k, real_u_t& update )
     {
       f( i + has_ghosts, j + has_ghosts, k + has_ghosts, update );
@@ -1748,7 +1749,7 @@ public:
   void foreach_cell(const std::string& kernel_name, const int level, const Function& f) const
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N, N, N}),
+    Kokkos::parallel_for(kernel_name, MDRange3D({0, 0, 0}, {N, N, N}),
       KOKKOS_LAMBDA(const int32_t i, const int32_t j, const int32_t k)
     { 
       f( i + has_ghosts, j + has_ghosts, k + has_ghosts );
@@ -1760,7 +1761,7 @@ public:
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     const int32_t M = N - 2; // size of update region
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M, M, M}),
+    Kokkos::parallel_for(kernel_name, MDRange3D({0, 0, 0}, {M, M, M}),
       KOKKOS_LAMBDA(const int32_t i, const int32_t j, const int32_t k)
     { 
       f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts );
@@ -1771,7 +1772,7 @@ public:
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     const int32_t M = N - 2; // size of update region
-    Kokkos::parallel_reduce( kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M, M, M}),
+    Kokkos::parallel_reduce( kernel_name, MDRange3D({0, 0, 0}, {M, M, M}),
       KOKKOS_LAMBDA( const int32_t i, const int32_t j, const int32_t k, real_u_t& update )
     {
       f( i + 1 + has_ghosts, j + 1 + has_ghosts, k + 1 + has_ghosts, update );
@@ -1875,7 +1876,7 @@ public:
   void foreach_gauss_seidel(const std::string& kernel_name, const int level, const Function& f) const
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {N/2, N, N}),
+    Kokkos::parallel_for(kernel_name, MDRange3D({0, 0, 0}, {N/2, N, N}),
       KOKKOS_LAMBDA(int32_t i, const int32_t j, const int32_t k)
     { 
       const int32_t parity = ((j + k) & 1);
@@ -1891,7 +1892,7 @@ public:
   {
     const int32_t N = this->uniform_grids[level].extent(0) - 2*has_ghosts;
     const int32_t M = N - 2; // size of update region
-    Kokkos::parallel_for(kernel_name, Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {M/2, M, M}),
+    Kokkos::parallel_for(kernel_name, MDRange3D({0, 0, 0}, {M/2, M, M}),
       KOKKOS_LAMBDA(int32_t i, const int32_t j, const int32_t k)
     { 
       const int32_t parity = ((j + k) & 1);
@@ -2193,7 +2194,7 @@ public:
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
-    Kokkos::parallel_for("Restriction", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nc, Nc, Nc}),
+    Kokkos::parallel_for("Restriction", MDRange3D({0, 0, 0}, {Nc, Nc, Nc}),
       KOKKOS_LAMBDA(const int32_t i, const int32_t j, const int32_t k)
     { 
       if (masked_cell<mask_filter, parent_gather>(grid_coarse, i, j, k))
@@ -2285,7 +2286,7 @@ public:
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 std::make_pair(has_ghosts_fine, Nf + has_ghosts_fine), 
                 Kokkos::ALL()); 
-    Kokkos::parallel_for("Injection", Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {Nf, Nf, Nf}),
+    Kokkos::parallel_for("Injection", MDRange3D({0, 0, 0}, {Nf, Nf, Nf}),
       KOKKOS_LAMBDA(const int32_t i, const int32_t j, const int32_t k)
     { 
       if (masked_cell<mask_filter>(sub_grid_fine, i, j, k))
@@ -2636,32 +2637,32 @@ private:
 
     const int32_t offset = is_right ? 1 : -1;
     // Masks
-    real_u_t neighbor_mask_L;
+    real_u_t mask_L(0);
     int32_t index = indices[dir] - offset;
-    const real_u_t neighbor_mask_R = get_value<dir, Mask>(grid, indices, index);
+    const real_u_t mask_R = get_value<dir, Mask>(grid, indices, index);
     if (boundary == Boundary::UNIGRID &&  (is_left || is_right))
     {
       if constexpr (periodic)
       {
         index = (indices[dir] == 0) ? grid.extent(0) - 1 : 0;
-        neighbor_mask_L = get_value<dir, Mask>(grid, indices, index);
+        mask_L = get_value<dir, Mask>(grid, indices, index);
       }
     }
     else
     {
       index = indices[dir] + offset;
-      neighbor_mask_L = get_value<dir, Mask>(grid, indices, index);
+      mask_L = get_value<dir, Mask>(grid, indices, index);
     }
 
-    if (neighbor_mask_L > 0 && neighbor_mask_R > 0)
+    if (mask_L > 0 && mask_R > 0)
     {
       f_L = coeff_uniform[0]; f_C = coeff_uniform[1]; f_R = coeff_uniform[2];
       if constexpr (zero_neighbors) return;
     }
     else
     {
-      const real_u_t a = (neighbor_mask_L > 0) ? 1 : mask / (mask - neighbor_mask_L);
-      const real_u_t b = (neighbor_mask_R > 0) ? 1 : mask / (mask - neighbor_mask_R);
+      const real_u_t a = (mask_L > 0) ? 1 : mask / (mask - mask_L);
+      const real_u_t b = (mask_R > 0) ? 1 : mask / (mask - mask_R);
       const auto coeff = asymmetric_stencil_coeff(a, b);
       f_L = coeff[0]; f_C = coeff[1]; f_R = coeff[2];
       if constexpr (zero_neighbors) return;
@@ -2669,7 +2670,7 @@ private:
 
     // Stencil
     index = indices[dir] - offset;
-    phi_R = (neighbor_mask_R > 0) ? get_value<dir, Sol>(grid, indices, index) : 0;
+    phi_R = (mask_R > 0) ? get_value<dir, Sol>(grid, indices, index) : 0;
     if (boundary == Boundary::UNIGRID && (is_left || is_right))
     {
       if constexpr (periodic)
@@ -2678,7 +2679,7 @@ private:
     else
       index = indices[dir] + offset;
 
-    phi_L = (neighbor_mask_L <= 0 || (!periodic && (is_left || is_right))) ? 0 : get_value<dir, Sol>(grid, indices, index);
+    phi_L = (mask_L <= 0 || (!periodic && (is_left || is_right))) ? 0 : get_value<dir, Sol>(grid, indices, index);
   }
 
   template <KernelMode kernel_mode, ComponentIndex3D dir, bool periodic, bool zero_neighbors = false>
@@ -5467,13 +5468,13 @@ StencilRow Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array
       if (skip_ext)
         return {0, coeff_nonuniform[1] * invsize2 };
 
-      const real_t neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
-      const real_t neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
-      if (neighbor_mask_L > 0 && neighbor_mask_R > 0)
+      const real_t mask_L = Ufulltree.at(iCell_ext, Imask);
+      const real_t mask_R = Ufulltree.at(iCell_int, Imask);
+      if (mask_L > 0 && mask_R > 0)
         return { 0, coeff_uniform[1] * invsize2 };
 
-      const real_t a = (neighbor_mask_L > 0) ? 1 : mask / (mask - neighbor_mask_L);
-      const real_t b = (neighbor_mask_R > 0) ? 1 : mask / (mask - neighbor_mask_R);
+      const real_t a = (mask_L > 0) ? 1 : mask / (mask - mask_L);
+      const real_t b = (mask_R > 0) ? 1 : mask / (mask - mask_R);
       const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
       return { 0, coeff[1] * invsize2 };
     }
@@ -5484,15 +5485,15 @@ StencilRow Multigrid<Theory_impl>::stencil_kernel(const Array1_t& U, const Array
         const real_t phi_R = Ufulltree.at(iCell_int, Isolution);
         return {coeff_nonuniform[2]*phi_R*invsize2, coeff_nonuniform[1] * invsize2};
       }
-      const real_t neighbor_mask_L = Ufulltree.at(iCell_ext, Imask);
-      const real_t neighbor_mask_R = Ufulltree.at(iCell_int, Imask);
-      const real_t phi_L = (neighbor_mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
-      const real_t phi_R = (neighbor_mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
-      if (neighbor_mask_L > 0 && neighbor_mask_R > 0)
+      const real_t mask_L = Ufulltree.at(iCell_ext, Imask);
+      const real_t mask_R = Ufulltree.at(iCell_int, Imask);
+      const real_t phi_L = (mask_L > 0) ? Ufulltree.at(iCell_ext, Isolution) : 0;
+      const real_t phi_R = (mask_R > 0) ? Ufulltree.at(iCell_int, Isolution) : 0;
+      if (mask_L > 0 && mask_R > 0)
         return {(coeff_uniform[0]*phi_L + coeff_uniform[2]*phi_R)*invsize2, coeff_uniform[1]*invsize2};
 
-      const real_t a = (neighbor_mask_L > 0) ? 1 : mask / (mask - neighbor_mask_L);
-      const real_t b = (neighbor_mask_R > 0) ? 1 : mask / (mask - neighbor_mask_R);
+      const real_t a = (mask_L > 0) ? 1 : mask / (mask - mask_L);
+      const real_t b = (mask_R > 0) ? 1 : mask / (mask - mask_R);
       const auto coeff = Theory_impl::asymmetric_stencil_coeff(a, b);
       return {(coeff[0]*phi_L + coeff[2]*phi_R)*invsize2, coeff[1]*invsize2};
     }
@@ -5544,26 +5545,26 @@ KOKKOS_INLINE_FUNCTION
 void Multigrid<Theory_impl>::stencil_kernel_masked_uniform(const Array_t& Ufulltree, const real_t mask, const CellIndex& iCell_L, const CellIndex& iCell_R, real_t& phi_L, real_t& phi_R, real_t& f_L, real_t& f_C, real_t& f_R) 
 {
   real_t a(1), b(1);
-  const real_t neighbor_mask_L = Ufulltree.at(iCell_L, Imask);
-  const real_t neighbor_mask_R = Ufulltree.at(iCell_R, Imask);
-  if (neighbor_mask_L <= 0) 
+  const real_t mask_L = Ufulltree.at(iCell_L, Imask);
+  const real_t mask_R = Ufulltree.at(iCell_R, Imask);
+  if (mask_L <= 0) 
   {
-    a = mask / (mask - neighbor_mask_L);
+    a = mask / (mask - mask_L);
     if constexpr (!zero_neighbors)
       phi_L = 0;
-  } //else if (neighbor_mask_L < 1) a = 1;  // First-order reconstruction 
+  } //else if (mask_L < 1) a = 1;  // First-order reconstruction 
   else 
   {
     a = 1;
     if constexpr (!zero_neighbors)
       phi_L = Ufulltree.at(iCell_L, Isolution);
   }
-  if (neighbor_mask_R <= 0) 
+  if (mask_R <= 0) 
   {
-    b = mask / (mask - neighbor_mask_R);
+    b = mask / (mask - mask_R);
     if constexpr (!zero_neighbors)
       phi_R = 0;
-  } //else if (neighbor_mask_R < 1) b = 1;  // First-order reconstruction 
+  } //else if (mask_R < 1) b = 1;  // First-order reconstruction 
   else 
   {
     b = 1;
