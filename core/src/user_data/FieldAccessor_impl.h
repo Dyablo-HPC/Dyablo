@@ -549,4 +549,28 @@ concept FieldAccessor_dynamic_convertible = UserData_Impl::converts_to_FieldAcce
 template< FieldAccessor_dynamic_convertible Array_t >
 using FieldAccessor_dynamic_t = UserData_Impl::FieldAccessor_dynamic< UserData_Impl::converts_to_FieldAccessor_dynamic<Array_t, true> >;
 
+namespace UserData_Impl {
+
+template< typename Array_t >
+struct FieldAccessor_default_or_dynamic
+{
+    using type = FieldAccessor_dynamic_t<Array_t>;
+};
+
+template< bool has_intermediates, int MAX_FIELD_COUNT >
+requires ( MAX_FIELD_COUNT >= 0 && MAX_FIELD_COUNT <= DEFAULT_MAX_FIELD_COUNT )
+struct FieldAccessor_default_or_dynamic< UserData_FieldAccessor_impl<has_intermediates, MAX_FIELD_COUNT> >
+{
+    using type = UserData_FieldAccessor_impl<has_intermediates, DEFAULT_MAX_FIELD_COUNT>;
+};
+
+} //namespace UserData_Impl
+
+/**
+ * Accessor to convert Array_t to : the accessor with DEFAULT_MAX_FIELD_COUNT if Array_t is an
+ * accessor with a static MAX_FIELD_COUNT <= DEFAULT_MAX_FIELD_COUNT, FieldAccessor_dynamic_t<Array_t> otherwise
+ **/
+template< FieldAccessor_dynamic_convertible Array_t >
+using FieldAccessor_default_or_dynamic_t = typename UserData_Impl::FieldAccessor_default_or_dynamic< std::remove_cvref_t<Array_t> >::type;
+
 } //namespace dyablo

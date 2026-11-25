@@ -249,6 +249,13 @@ void test_accessor_conversions()
     static_assert( !std::is_convertible_v<UserData::FieldAccessor, UserData::FieldAccessor_impl<3>>, "Static accessor must not convert to a smaller MAX_FIELD_COUNT" );
   }
 
+  // Accessor used to communicate an array : default static accessor when MAX_FIELD_COUNT fits, dynamic otherwise
+  static_assert( std::is_same_v<FieldAccessor_default_or_dynamic_t<UserData::FieldAccessor_impl<3>>, UserData::FieldAccessor> );
+  static_assert( std::is_same_v<FieldAccessor_default_or_dynamic_t<const UserData::FieldAccessor_fulltree_impl<DEFAULT_MAX_FIELD_COUNT>>, UserData::FieldAccessor_fulltree> );
+  static_assert( std::is_same_v<FieldAccessor_default_or_dynamic_t<UserData::FieldAccessor_impl<DEFAULT_MAX_FIELD_COUNT+1>>, UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>> );
+  static_assert( std::is_same_v<FieldAccessor_default_or_dynamic_t<UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>>, UserData::FieldAccessor_fulltree_impl<DYNAMIC_FIELD_COUNT>> );
+  static_assert( std::is_same_v<FieldAccessor_default_or_dynamic_t<ForeachCell::CellArray_global_ghosted>, UserData::FieldAccessor_impl<DYNAMIC_FIELD_COUNT>> );
+
   // CellArray -> accessor : VarIndex i are field i of the array
   {
     // This tests CellArray itself : construct it directly instead of using temporary fields
