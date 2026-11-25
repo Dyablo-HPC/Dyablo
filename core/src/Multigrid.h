@@ -2369,7 +2369,6 @@ public:
     std::vector<int> send_sizes( mpi_size ), recv_sizes( mpi_size );
     Kokkos::View<int*> send_sizes_d( "send_sizes", ntasks );
     Kokkos::View<int*> send_octs( "send_octs", nbOcts );
-    Kokkos::deep_copy(send_sizes_d, 0);
     Kokkos::parallel_for("Count number of octs per coarse ranks", nbOcts,
       KOKKOS_LAMBDA (const int i)
     {
