@@ -1,6 +1,7 @@
 #include "gtest/gtest.h"
 
 #include "amr/AMRmesh.h"
+#include "amr/OctantsByLevel.h"
 #include "utils/mpi/GlobalMpiSession.h"
 #include "utils/monitoring/Timers.h"
 #include "io/IOManager.h"
@@ -206,7 +207,93 @@ void run_test(const Test_data& test_data)
   timers.print();
 }
 
+/**
+ * Errors in the lists of one kind of octants : lists must be strictly increasing, contain octants of their level only,
+ * and contain all nbOcts octants of this kind.
+ **/
+int count_octants_by_level_errors( OctantsByLevel& octants, const LightOctree& lmesh, bool ghost, bool intermediate, uint32_t nbOcts )
+{
+  int level_min = lmesh.get_level_min();
+  int level_max = lmesh.get_level_max();
+  auto get = [&]( int level )
+  {
+    return ghost ? ( intermediate ? octants.ghost_intermediates(level) : octants.ghost_leaves(level) )
+                 : ( intermediate ? octants.intermediates(level) : octants.leaves(level) );
+  };
+
+  int errors = 0;
+  uint32_t total = 0;
+  for( int level = level_min; level <= level_max; level++ )
+  {
+    OctantsByLevel::iOcts_t iOcts = get( level );
+    total += iOcts.size();
+    int level_errors = 0;
+    Kokkos::parallel_reduce( "check_octants_by_level", iOcts.size(),
+      KOKKOS_LAMBDA( uint32_t i, int& errors )
+    {
+      if( (int)lmesh.getLevel( LightOctree::OctantIndex{ iOcts(i), ghost, intermediate } ) != level )
+        errors++;
+      if( i > 0 && iOcts(i-1) >= iOcts(i) )
+        errors++;
+    }, level_errors );
+    errors += level_errors;
+  }
+  if( total != nbOcts )
+    errors++;
+  return errors;
+}
+
+int count_octants_by_level_errors( OctantsByLevel& octants, const LightOctree& lmesh )
+{
+  return count_octants_by_level_errors( octants, lmesh, false, false, lmesh.getNumOctants() )
+       + count_octants_by_level_errors( octants, lmesh, true,  false, lmesh.getNumGhosts() )
+       + count_octants_by_level_errors( octants, lmesh, false, true,  lmesh.getNumIntermediates() )
+       + count_octants_by_level_errors( octants, lmesh, true,  true,  lmesh.getNumIntermediateGhosts() );
+}
+
+/// AMRmesh::getOctantsByLevel() : lists match the mesh, new instance after adapt(), copies keep the old mesh
+void test_octants_by_level( int ndim )
+{
+  int level_min = 3;
+  int level_max = 7;
+  AMRmesh amr_mesh( ndim, std::array<bool,3>{false,false,false}, level_min, level_max );
+  const MpiComm& mpi_comm = amr_mesh.getMpiComm();
+  for( int i=0; i<4; i++ )
+  {
+    if( mpi_comm.MPI_Comm_rank() == 0 )
+      amr_mesh.setMarker( amr_mesh.getNumOctants()-1, 1 );
+    amr_mesh.adapt();
+  }
+  amr_mesh.loadBalance(0);
+
+  OctantsByLevel& octants = *amr_mesh.getOctantsByLevel();
+  EXPECT_EQ( &octants, amr_mesh.getOctantsByLevel().get() ); // Same instance while the mesh isn't modified
+  LightOctree lmesh_old = amr_mesh.getLightOctree();
+  EXPECT_EQ( 0, count_octants_by_level_errors( octants, lmesh_old ) );
+
+  // Copy with only leaves built : other lists are built after adapt(), they must still describe the old mesh
+  OctantsByLevel octants_old( lmesh_old );
+  octants_old.leaves( level_min );
+
+  if( mpi_comm.MPI_Comm_rank() == 0 )
+    amr_mesh.setMarker( 0, 1 );
+  amr_mesh.adapt();
+
+  EXPECT_EQ( 0, count_octants_by_level_errors( *amr_mesh.getOctantsByLevel(), amr_mesh.getLightOctree() ) );
+  EXPECT_EQ( 0, count_octants_by_level_errors( octants_old, lmesh_old ) );
+}
+
 } // namespace dyablo
+
+TEST(Test_AMRmesh_OctantsByLevel, octants_3D)
+{
+  dyablo::test_octants_by_level(3);
+}
+
+TEST(Test_AMRmesh_OctantsByLevel, octants_2D)
+{
+  dyablo::test_octants_by_level(2);
+}
 
 using namespace dyablo;
 

@@ -754,7 +754,7 @@ GhostCommunicator_partial_blocks_OctSubset_Pdata init_subset_with_send( const Gh
 } // namespace
 
 GhostCommunicator_partial_blocks::GhostCommunicator_partial_blocks( const AMRmesh& amr_mesh, const ForeachCell::CellArray_global_ghosted::Shape_t& shape, uint32_t ghost_count, bool intermediates, const MpiComm& mpi_comm )
-  : GhostCommunicator_partial_blocks(init( amr_mesh.getGhostMap(), shape, ghost_count, intermediates, mpi_comm) )
+  : GhostCommunicator_partial_blocks(init( *amr_mesh.getGhostMap(), shape, ghost_count, intermediates, mpi_comm) )
 {}
 
 GhostCommunicator_partial_blocks::GhostCommunicator_partial_blocks( const GhostCommunicator_partial_blocks& o )

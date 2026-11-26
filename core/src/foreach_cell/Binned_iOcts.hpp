@@ -1,9 +1,10 @@
 #pragma once
 
-#include <memory>
+#include <vector>
+
+#include <Kokkos_Core.hpp>
 
 #include "utils/misc/Dyablo_assert.h"
-#include "amr/LightOctree_forward.h"
 
 namespace dyablo {
 
@@ -63,34 +64,11 @@ Binned_iOcts bin_iOcts( int bin_max, int nbOcts, const F& gen_bin)
 }
 
 /// Get a subview from all iOcts in a given bin 
-Kokkos::View<uint32_t*> get_bin( const Binned_iOcts& iOcts, uint32_t bin );
-
-/**
- * Class to generate per-level octant lists
- * 
- * This precomputes octant lists for every level to quickly get 
- * per-level octant lists for multiple levels.
- **/
-class Binned_iOcts_levels
+inline Kokkos::View<uint32_t*> get_bin( const Binned_iOcts& iOcts, uint32_t bin )
 {
-public:
-    Binned_iOcts_levels(const LightOctree& lmesh, int level_max);
-    Binned_iOcts_levels( Binned_iOcts_levels&& );
-    ~Binned_iOcts_levels();
+    DYABLO_ASSERT_HOST_DEBUG( bin+1 < iOcts.begin_v.size(), "get_bin : bin out of bounds" );
 
-    /// get list of non-ghost leave iOcts
-    Kokkos::View<uint32_t*> get_iOcts_leaves(int level);
-    /// get list of ghost leave iOcts
-    Kokkos::View<uint32_t*> get_iOcts_ghost_leaves(int level);
-    /// get list of non-ghost intermediate iOcts
-    Kokkos::View<uint32_t*> get_iOcts_intermediates(int level);
-    /// get list of ghost intermediate iOcts
-    Kokkos::View<uint32_t*> get_iOcts_ghost_intermediates(int level);
-
-//private:
-public:
-    struct Pdata;
-    std::unique_ptr<Pdata> pdata;
-};
+    return Kokkos::subview( iOcts.iOcts, std::make_pair( iOcts.begin_v.at(bin), iOcts.begin_v.at(bin+1) ) );
+}
 
 } // namespace dyablo

@@ -1,14 +1,16 @@
 #include "GhostCommunicator_Subset_levels.hpp"
 
+#include "amr/AMRmesh.h"
+#include "amr/LightOctree.h"
+#include "amr/OctantsByLevel.h"
 #include "foreach_cell/Binned_iOcts.hpp"
 
 namespace dyablo{
 
 struct Subset_levels::Pdata
 {
-    int level_max;
-    const LightOctree& lmesh;
-    Binned_iOcts_levels binned_iOcts_levels;
+    LightOctree lmesh;
+    std::shared_ptr<OctantsByLevel> octantsByLevel;
 
     template< typename GhostComm_t >
     using CacheMap_t = std::map< std::pair<bool, int>, 
@@ -46,9 +48,10 @@ typename GhostComm_t::OctSubset getGhostCommunicatorSubset_level_impl(dyablo::Su
             return lmesh.getLevel( {iOct, false, intermediate} );
         };
 
-        Binned_iOcts iOcts_send_binned = bin_iOcts( pdata.level_max, nbOcts, gen_bin); // Not iOcts directly, but indices from iOcts_send_full
+        int level_max = (int)lmesh.get_level_max();
+        Binned_iOcts iOcts_send_binned = bin_iOcts( level_max, nbOcts, gen_bin); // Not iOcts directly, but indices from iOcts_send_full
         auto iOcts_send_level = get_bin( iOcts_send_binned, level );
-        auto iOcts_recv_level = intermediate ? pdata.binned_iOcts_levels.get_iOcts_ghost_intermediates(level) : pdata.binned_iOcts_levels.get_iOcts_ghost_leaves(level);
+        auto iOcts_recv_level = intermediate ? pdata.octantsByLevel->ghost_intermediates(level) : pdata.octantsByLevel->ghost_leaves(level);
         std::unique_ptr<Subset_t> subset = std::make_unique<Subset_t>( comm, iOcts_send_level, iOcts_recv_level );
         cache.emplace( key, std::move(subset) );
     }
@@ -68,13 +71,12 @@ GhostCommunicator_partial_blocks::OctSubset Subset_levels::getGhostCommunicatorS
     return getGhostCommunicatorSubset_level_impl(*pdata, level, comm);
 }
 
-Subset_levels::Subset_levels(const LightOctree& lmesh, int level_max)
+Subset_levels::Subset_levels(AMRmesh& amr_mesh)
     : pdata( std::make_unique<Pdata>(
         Pdata
         {
-            .level_max=level_max,
-            .lmesh=lmesh,
-            .binned_iOcts_levels = Binned_iOcts_levels(lmesh, level_max)
+            .lmesh=amr_mesh.getLightOctree(),
+            .octantsByLevel = amr_mesh.getOctantsByLevel()
         }))
 {/*empty*/}
 

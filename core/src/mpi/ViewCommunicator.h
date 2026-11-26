@@ -27,8 +27,8 @@ class ViewCommunicator
 public: 
     static ViewCommunicator from_mesh( const AMRmesh& mesh, bool intermediates = false, const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world() )
     {
-      auto gm = mesh.getGhostMap();
-      auto& octlist = intermediates ? gm.to_send_intermediates : gm.to_send_leaves;
+      std::shared_ptr<const AMRmesh::GhostMap_t> gm = mesh.getGhostMap();
+      auto& octlist = intermediates ? gm->to_send_intermediates : gm->to_send_leaves;
       return ViewCommunicator( octlist.send_sizes, octlist.send_iOcts, mpi_comm );
     }
 

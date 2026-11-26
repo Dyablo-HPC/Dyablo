@@ -16,7 +16,7 @@ namespace dyablo{
 class Subset_levels
 {
 public:
-    Subset_levels(const LightOctree& lmesh, int level_max);
+    Subset_levels(AMRmesh& amr_mesh);
     ~Subset_levels();
 
     /// Instanciate an OctSubset to perform per-level MPI communication with GhostCommunicator_full_blocks

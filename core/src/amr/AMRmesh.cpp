@@ -4,6 +4,7 @@
 
 #include "amr/LightOctree.h"
 #include "mpi/ViewCommunicator.h"
+#include "amr/OctantsByLevel.h"
 #include "utils/config/ConfigMap.h"
 #include "user_data/UserData.h"
 
@@ -17,6 +18,20 @@ using global_oct_index_t = uint64_t;
 using morton_t = uint64_t;
 using markers_t = Kokkos::View<int*, Storage_t::MemorySpace>;
 
+/// Objects computed from one version of the mesh : built on first use, released when the mesh is modified
+struct MeshCache
+{
+  unsigned int epoch = 0; ///< Version of the mesh, incremented each time the mesh is modified
+  std::shared_ptr<const LightOctree> lmesh;
+  std::shared_ptr<OctantsByLevel> octants_by_level;
+
+  /// The mesh was modified : release cached objects (still alive while users hold them) and increment epoch
+  void next_epoch()
+  {
+    *this = MeshCache{ .epoch = epoch + 1 };
+  }
+};
+
 struct AMRmesh::PData
 {
   int ndim;
@@ -28,12 +43,10 @@ struct AMRmesh::PData
   MpiComm mpi_comm;
   global_oct_index_t total_num_octs, first_local_oct;
 
-  GhostMap_t ghostmap;
+  std::shared_ptr<const GhostMap_t> ghostmap;
   markers_t markers;
 
-  std::unique_ptr<LightOctree> lmesh;
-  int lmesh_epoch = 0;
-  int pmesh_epoch = 1;
+  MeshCache cache;
 };
 
 namespace{
@@ -675,12 +688,12 @@ void private_init(AMRmesh::PData& pdata, const Kokkos::Array<logical_coord_t,3>&
     }
   }
 
-  pdata.ghostmap = init_ghosts( 
+  pdata.ghostmap = std::make_shared<const AMRmesh::GhostMap_t>( init_ghosts( 
       storage_device, 
       morton_intervals_3D, 
       pdata.level_min,pdata.level_min, // This is not an error : mortons are computed a level_min
       pdata.periodic, 
-      pdata.mpi_comm );
+      pdata.mpi_comm ) );
 
   pdata.storage = storage_device.deep_copy<Storage_t::MemorySpace>();
 
@@ -709,9 +722,7 @@ AMRmesh::AMRmesh( int dim, const std::array<bool,3>& periodic, level_t level_min
     .ghostmap{},
     /*
     .markers = 
-    .lmesh = 
-    .lmesh_epoch = 0,
-    .pmesh_epoch = 1
+    .cache = 
     */
   }))
 {
@@ -826,9 +837,8 @@ const Storage_t AMRmesh::getStorage() const
 
 const LightOctree& AMRmesh::getLightOctree()
 {
-  // Update LightOctree if needed
   updateLightOctree();
-  const LightOctree& lmesh = *(pdata->lmesh);
+  const LightOctree& lmesh = *pdata->cache.lmesh;
   DYABLO_ASSERT_HOST_RELEASE( lmesh.getNumOctants() == this->getNumOctants(), "LightOctree::getLightOctree() is outdated pmesh " << this->getNumOctants() << "octs vs lmesh " << lmesh.getNumOctants() << "octs" );
   DYABLO_ASSERT_HOST_RELEASE( lmesh.getNumGhosts() == this->getNumGhosts(), "LightOctree::getLightOctree() is outdated pmesh " << this->getNumGhosts() << "ghosts vs lmesh " << lmesh.getNumGhosts() << "ghosts" );
   return lmesh;
@@ -836,13 +846,8 @@ const LightOctree& AMRmesh::getLightOctree()
 
 void AMRmesh::updateLightOctree()
 {
-  // Update LightOctree if needed
-  if( pdata->pmesh_epoch != pdata->lmesh_epoch )
-  {
-    pdata->lmesh = nullptr;
-    pdata->lmesh = std::make_unique<LightOctree>( this, pdata->level_min, pdata->level_max );
-    pdata->lmesh_epoch = pdata->pmesh_epoch;
-  }
+  if( !pdata->cache.lmesh )
+    pdata->cache.lmesh = std::make_shared<const LightOctree>( this, pdata->level_min, pdata->level_max );
 }
 
 MpiComm AMRmesh::getMpiComm() const
@@ -1019,12 +1024,12 @@ AMRmesh::GhostMap_t AMRmesh::loadBalance(level_t level)
 
   // update misc metadata
   pdata->first_local_oct = new_oct_intervals[mpi_rank];
-  pdata->pmesh_epoch++;
+  pdata->cache.next_epoch();
 
   // Add intermediates to storage_device
   init_intermediates(new_storage_device);
   // Add ghosts to storage_device
-  pdata->ghostmap = init_ghosts(new_storage_device, new_morton_intervals, pdata->level_min, level_max, pdata->periodic, mpi_comm);
+  pdata->ghostmap = std::make_shared<const GhostMap_t>( init_ghosts(new_storage_device, new_morton_intervals, pdata->level_min, level_max, pdata->periodic, mpi_comm) );
 
   storage = new_storage_device.deep_copy<Storage_t::MemorySpace>();
 
@@ -1104,7 +1109,7 @@ void AMRmesh::adapt()
   {
     // Copy CPU markers to markers_device
     Kokkos::deep_copy( markers_device_in, pdata->markers );
-    ViewCommunicator ghost_comm( pdata->ghostmap.to_send_leaves.send_sizes, pdata->ghostmap.to_send_leaves.send_iOcts );
+    ViewCommunicator ghost_comm( pdata->ghostmap->to_send_leaves.send_sizes, pdata->ghostmap->to_send_leaves.send_iOcts );
     
     // Check for 2:1 balance and partially coarsened octants and modify marker to enforce these rules
     // return true if marker was modified, false otherwise
@@ -1332,7 +1337,7 @@ void AMRmesh::adapt()
     // Add intermediates to new_storage_device
     init_intermediates(new_storage_device);
     // Add ghosts to new_storage_device
-    pdata->ghostmap = init_ghosts( new_storage_device, morton_intervals, pdata->level_min, pdata->level_max, pdata->periodic, pdata->mpi_comm );
+    pdata->ghostmap = std::make_shared<const GhostMap_t>( init_ghosts( new_storage_device, morton_intervals, pdata->level_min, pdata->level_max, pdata->periodic, pdata->mpi_comm ) );
     pdata->storage = new_storage_device.deep_copy<Storage_t::MemorySpace>();
   
     // compute total count and global index of first local octant
@@ -1346,7 +1351,7 @@ void AMRmesh::adapt()
     }     
   }
 
-  pdata->pmesh_epoch++;
+  pdata->cache.next_epoch();
 }
 
 void AMRmesh::adaptGlobalRefine()
@@ -1355,9 +1360,22 @@ void AMRmesh::adaptGlobalRefine()
   this->adapt();
 }
 
-const AMRmesh::GhostMap_t& AMRmesh::getGhostMap() const
+std::shared_ptr<const AMRmesh::GhostMap_t> AMRmesh::getGhostMap() const
 {
   return pdata->ghostmap;
+}
+
+unsigned int AMRmesh::getEpoch() const
+{
+  return pdata->cache.epoch;
+}
+
+std::shared_ptr<OctantsByLevel> AMRmesh::getOctantsByLevel()
+{
+  // New instance when the mesh was modified
+  if( !pdata->cache.octants_by_level )
+    pdata->cache.octants_by_level = std::make_shared<OctantsByLevel>( this->getLightOctree() );
+  return pdata->cache.octants_by_level;
 }
 
 } // namespace dyablo

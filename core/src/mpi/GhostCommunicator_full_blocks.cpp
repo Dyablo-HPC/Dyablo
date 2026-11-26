@@ -444,7 +444,7 @@ struct GhostCommunicator_full_blocks_OctSubset_Pdata
 };
 
 GhostCommunicator_full_blocks::GhostCommunicator_full_blocks( const AMRmesh& amr_mesh, const ForeachCell::CellArray_global_ghosted::Shape_t& /*shape*/, uint32_t /*ghost_count*/, bool intermediates, const MpiComm& mpi_comm )
-: pdata( std::make_unique<Pdata>( init( amr_mesh.getGhostMap(), intermediates, mpi_comm ) ) )
+: pdata( std::make_unique<Pdata>( init( *amr_mesh.getGhostMap(), intermediates, mpi_comm ) ) )
 {}
 
 GhostCommunicator_full_blocks::GhostCommunicator_full_blocks( const GhostCommunicator_full_blocks& o )

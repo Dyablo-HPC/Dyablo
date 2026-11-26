@@ -136,8 +136,8 @@ void test_FullTree_average_children(bool getParent_mode)
   constexpr bool without_ghosts = false;
   constexpr bool with_intermediates = true;
   constexpr bool without_intermediates = false;
-  Subset_levels level_subsets( lmesh, amr_mesh->get_level_max() );
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh->get_level_max() );
+  Subset_levels level_subsets( *amr_mesh );
+  IterationSpace_levels iterationspace_levels( *amr_mesh );
 
   if( getChildren_mode )
   {
