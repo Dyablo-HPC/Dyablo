@@ -468,6 +468,12 @@ bool GhostCommunicator_full_blocks::has_intermediates() const
   return pdata->intermediates;
 }
 
+std::string GhostCommunicator_full_blocks::unique_name() const
+{
+  // Block shape and ghost_count are not used : full blocks are always exchanged
+  return "GhostCommunicator_full_blocks(intermediates=" + std::to_string(pdata->intermediates) + ")";
+}
+
 Kokkos::View<uint32_t*> GhostCommunicator_full_blocks::iOcts_send() const
 {
   return pdata->local_iOcts;

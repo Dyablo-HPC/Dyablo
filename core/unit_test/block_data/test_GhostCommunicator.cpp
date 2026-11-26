@@ -25,7 +25,7 @@ void test_GhostCommunicator_partial_block()
   using namespace dyablo;
 
   std::cout << "// =========================================\n";
-  std::cout << "// Testing GhostCommunicator ("<<GhostCommunicator_t::name()<<") ...\n";
+  std::cout << "// Testing GhostCommunicator ...\n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -99,6 +99,7 @@ void test_GhostCommunicator_partial_block()
   UserData::FieldAccessor Udummy = U.getAccessor( {{"dummy", Dummy}} );
 
   GhostCommunicator_t ghost_communicator( *amr_mesh, Ua.getShape(), 2 );
+  std::cout << "Communicator : " << ghost_communicator.unique_name() << std::endl;
   ghost_communicator.exchange_ghosts( Ua );
 
   // test that ghosts have the right value
@@ -199,7 +200,7 @@ void run_test_reduce_partial_blocks()
   using namespace dyablo;
 
   std::cout << "// =========================================\n";
-  std::cout << "// Testing GhostCommunicator reduce (" << GhostCommunicator_t::name() << ") ...\n";
+  std::cout << "// Testing GhostCommunicator reduce ...\n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -313,6 +314,7 @@ void run_test_reduce_partial_blocks()
   UserData::FieldAccessor Udummy = U.getAccessor( {{"dummy", Dummy}} ); 
 
   GhostCommunicator_t ghost_communicator( *amr_mesh, Ua.getShape(), 2 );
+  std::cout << "Communicator : " << ghost_communicator.unique_name() << std::endl;
   ghost_communicator.reduce_ghosts( Ua );
 
   int nerrors = 0;
@@ -366,7 +368,7 @@ void test_GhostCommunicator_subset()
   using namespace dyablo;
 
   std::cout << "// =========================================\n";
-  std::cout << "// Testing GhostCommunicator ("<<GhostCommunicator_t::name()<<") ...\n";
+  std::cout << "// Testing GhostCommunicator ...\n";
   std::cout << "// =========================================\n";
 
   std::cout << "Create mesh..." << std::endl;
@@ -443,6 +445,7 @@ void test_GhostCommunicator_subset()
     }
 
     GhostCommunicator_t ghost_communicator( *amr_mesh, U.getShape(), 2 );
+    std::cout << "Communicator : " << ghost_communicator.unique_name() << std::endl;
 
     using Subset_t = typename GhostCommunicator_t::OctSubset;
     Subset_t subset_level = level_subsets.getGhostCommunicatorSubset_level(level, ghost_communicator);

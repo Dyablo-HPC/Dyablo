@@ -33,12 +33,10 @@ public:
     GhostCommunicator_partial_blocks( const AMRmesh& amr_mesh, const ForeachCell::CellArray_global_ghosted::Shape_t& shape, uint32_t ghost_count, bool intermediates=false, const MpiComm& mpi_comm = GlobalMpiSession::get_comm_world() );
     ~GhostCommunicator_partial_blocks();
 
-    static std::string name()
-    {
-      return "GhostCommunicator_partial_blocks";
-    }
-
     bool has_intermediates() const;
+
+    /// @copydoc GhostCommunicator_impl::unique_name
+    std::string unique_name() const;
 
     Kokkos::View<uint32_t*> iOcts_send() const;
 

@@ -778,6 +778,13 @@ bool GhostCommunicator_partial_blocks::has_intermediates() const
   return pdata->intermediates;
 }
 
+std::string GhostCommunicator_partial_blocks::unique_name() const
+{
+  return "GhostCommunicator_partial_blocks(intermediates=" + std::to_string(pdata->intermediates)
+                + ", block=" + std::to_string(pdata->bx) + "x" + std::to_string(pdata->by) + "x" + std::to_string(pdata->bz)
+                + ", ghost_count=" + std::to_string(pdata->ghost_count) + ")";
+}
+
 Kokkos::View<uint32_t*> GhostCommunicator_partial_blocks::iOcts_send() const
 {
   return pdata->ghostmap_send_iOcts;

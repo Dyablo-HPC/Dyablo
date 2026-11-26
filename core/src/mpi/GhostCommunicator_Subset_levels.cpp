@@ -13,7 +13,7 @@ struct Subset_levels::Pdata
     std::shared_ptr<OctantsByLevel> octantsByLevel;
 
     template< typename GhostComm_t >
-    using CacheMap_t = std::map< std::pair<bool, int>, 
+    using CacheMap_t = std::map< std::pair<std::string, int>, // (comm.unique_name(), level)
                                  std::unique_ptr<typename GhostComm_t::OctSubset> >;
     std::tuple< CacheMap_t<GhostCommunicator_full_blocks>,
                 CacheMap_t<GhostCommunicator_partial_blocks>
@@ -33,7 +33,7 @@ typename GhostComm_t::OctSubset getGhostCommunicatorSubset_level_impl(dyablo::Su
     bool intermediate = comm.has_intermediates();
 
     auto& cache = std::get<Subset_levels::Pdata::CacheMap_t<GhostComm_t>>(pdata.caches_tuple);
-    auto key = std::make_pair( intermediate, level );    
+    auto key = std::make_pair( comm.unique_name(), level );
 
     if( !cache.contains(key) )
     {

@@ -27,11 +27,6 @@ public:
   : Impl(mesh, shape, ghost_count, intermediates, mpi_comm)
   {}
 
-  static std::string name()
-  {
-    return Impl::name();
-  }
-
   /// Number of ghost blocks (possibly partial blocks) for this mesh 
   uint32_t getNumGhosts() const
   {
@@ -41,6 +36,16 @@ public:
   bool has_intermediates() const
   {
     return Impl::has_intermediates();
+  }
+
+  /**
+   * Human readable name of the implementation and of the parameters that select the exchanged cells
+   * (e.g. "GhostCommunicator_partial_blocks(intermediates=0, block=8x8x8, ghost_count=2)").
+   * Communicators built from the same AMRmesh with the same unique_name() exchange the same cells.
+   **/
+  std::string unique_name() const
+  {
+    return Impl::unique_name();
   }
 
   using OctSubset = typename Impl::OctSubset;
