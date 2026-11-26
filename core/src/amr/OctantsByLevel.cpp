@@ -27,11 +27,11 @@ Binned_iOcts bin_octants( const LightOctree& lmesh, bool ghost, bool intermediat
   });
 }
 
-/// List of octants of `level` from `binned` (built on first use), empty for levels outside the mesh
+/// List of octants of `level` from `binned` (built on first use), level must be in the mesh
 OctantsByLevel::iOcts_t get_octants( const LightOctree& lmesh, std::optional<Binned_iOcts>& binned, int level, bool ghost, bool intermediate )
 {
-  if( level < (int)lmesh.get_level_min() || level > (int)lmesh.get_level_max() )
-    return OctantsByLevel::iOcts_t();
+  DYABLO_ASSERT_HOST_RELEASE( level >= (int)lmesh.get_level_min() && level <= (int)lmesh.get_level_max(),
+    "OctantsByLevel : level " << level << " outside of mesh levels [" << (int)lmesh.get_level_min() << ", " << (int)lmesh.get_level_max() << "]" );
 
   if( !binned )
     binned = bin_octants( lmesh, ghost, intermediate );

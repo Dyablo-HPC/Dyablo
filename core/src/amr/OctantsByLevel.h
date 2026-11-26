@@ -29,7 +29,7 @@ public:
   OctantsByLevel& operator=( OctantsByLevel&& );
   ~OctantsByLevel();
 
-  /// Local leaves of `level` (empty when level is outside [level_min, level_max] of the mesh)
+  /// Local leaves of `level`
   iOcts_t leaves( int level );
   /// Ghost leaves of `level`
   iOcts_t ghost_leaves( int level );

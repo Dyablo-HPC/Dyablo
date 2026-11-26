@@ -209,7 +209,7 @@ void run_test(const Test_data& test_data)
 
 /**
  * Errors in the lists of one kind of octants : lists must be strictly increasing, contain octants of their level only,
- * and contain all nbOcts octants of this kind. Levels outside the mesh must be empty.
+ * and contain all nbOcts octants of this kind.
  **/
 int count_octants_by_level_errors( OctantsByLevel& octants, const LightOctree& lmesh, bool ghost, bool intermediate, uint32_t nbOcts )
 {
@@ -239,8 +239,6 @@ int count_octants_by_level_errors( OctantsByLevel& octants, const LightOctree& l
     errors += level_errors;
   }
   if( total != nbOcts )
-    errors++;
-  if( get( level_min - 1 ).size() != 0 || get( level_max + 1 ).size() != 0 )
     errors++;
   return errors;
 }
