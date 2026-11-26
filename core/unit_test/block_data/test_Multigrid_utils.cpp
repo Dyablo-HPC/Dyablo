@@ -89,7 +89,7 @@ void accumulate_up_tree(
   * @param iFields_parents Indices of coarse-level fields to restrict to.
   */
 template< typename Array, size_t N >
-void restriction_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level_stop, const level_t level_start, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
+void restriction_from_children(ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level_stop, const level_t level_start, const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
 
   const auto iter_space = U.getShape();
@@ -99,7 +99,7 @@ void restriction_from_children(const ForeachCell& foreach_cell, Array& U, const 
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
 
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max()  );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level_start, U.getShape());
   foreach_cell.foreach_cell("average_parent_cell", iter_space_level,
     KOKKOS_LAMBDA( CellIndex& iCell)
@@ -113,7 +113,7 @@ void restriction_from_children(const ForeachCell& foreach_cell, Array& U, const 
 }
 
 template< typename Array, size_t N >
-void restriction_from_parent(const ForeachCell& foreach_cell, Array& U, 
+void restriction_from_parent(ForeachCell& foreach_cell, Array& U, 
   const LightOctree& lmesh, const level_t level, 
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
@@ -123,7 +123,7 @@ void restriction_from_parent(const ForeachCell& foreach_cell, Array& U,
   constexpr bool without_intermediates_ghost = false;
   const int ndim = foreach_cell.getDim();
 
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max() );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<without_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell("average_parent_cell", iter_space_level,
     KOKKOS_LAMBDA( CellIndex& iCell)
@@ -171,7 +171,7 @@ void restrict_to_nonMPIlevel_from_children_kernel(
 
 template< typename Array_t, typename View_t, size_t N >
 void restrict_to_nonMPIlevel_from_children(
-  const ForeachCell& foreach_cell, const Array_t& Ua, const LightOctree& lmesh, View_t cell_fields, 
+  ForeachCell& foreach_cell, const Array_t& Ua, const LightOctree& lmesh, View_t cell_fields, 
   const level_t level_min, const level_t first_nonMPI_cell_level, const ForeachCell::CellMetaData& cells, 
   const Kokkos::Array<int, N>& iFields_parents, const Kokkos::Array<int, N>& iFields_children) 
 {
@@ -180,7 +180,7 @@ void restrict_to_nonMPIlevel_from_children(
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max() );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_min, Ua.getShape());
   // Restriction from children to parents at level_min-1
   // Better to iterate over Parents? Difficult to find children then...
@@ -304,7 +304,7 @@ Kokkos::Array<real_t, N> cic_interpolation_kernel(const Array_t& U, const LightO
   * @param Ifield Field index to interpolate.
   */
 template <typename Array, size_t N>
-void injection_from_children(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+void injection_from_children(ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
   constexpr bool with_leaves_local = true;
   constexpr bool without_leaves_ghost = false;
@@ -312,7 +312,7 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
   constexpr bool without_intermediates_ghost = false;
   
   // Straight injection from parent (Zeroth order prolongation)
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max() );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Injection", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell)
@@ -324,7 +324,7 @@ void injection_from_children(const ForeachCell& foreach_cell, Array& U, const Li
 }
 
 template <typename Array, size_t N>
-void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
+void prolongation(ForeachCell& foreach_cell, Array& U, const LightOctree& lmesh, const level_t level, const Kokkos::Array<int, N>& Ifields_parents, const Kokkos::Array<int, N>& Ifields_children) 
 {
   const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
   constexpr bool with_leaves_local = true;
@@ -332,7 +332,7 @@ void prolongation(const ForeachCell& foreach_cell, Array& U, const LightOctree& 
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
   // First-order prolongation
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max() );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level, U.getShape());
   foreach_cell.foreach_cell( "Interpolation", iter_space_level,
     KOKKOS_LAMBDA( const CellIndex& iCell )
@@ -425,7 +425,7 @@ void prolongation_fixed_grid(std::vector<View_t>& cell_fields_per_level, const l
 
 template<typename Array_t, typename View_t, size_t N>
 void prolongation_fixed_grid_to_coarse(
-  const ForeachCell& foreach_cell, Array_t& U, const LightOctree& lmesh, 
+  ForeachCell& foreach_cell, Array_t& U, const LightOctree& lmesh, 
   View_t cell_fields, const level_t level_coarse,
   const Kokkos::Array<int, N>& Ifields_parent, const Kokkos::Array<int, N>& Ifields_children)
 {
@@ -435,7 +435,7 @@ void prolongation_fixed_grid_to_coarse(
   constexpr bool without_intermediates_ghost = false;
   const ForeachCell::CellMetaData& cells = foreach_cell.getCellMetaData();
 
-  IterationSpace_levels iterationspace_levels( lmesh, foreach_cell.get_amr_mesh().get_level_max() );
+  IterationSpace_levels iterationspace_levels( foreach_cell.get_amr_mesh() );
   auto iter_space_level = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, with_intermediates_local, without_intermediates_ghost>(level_coarse, U.getShape());
   const level_t level_cell = level_coarse + Kokkos::log2(iter_space_level.bx());
   foreach_cell.foreach_cell( "Prolong to coarse leaves", iter_space_level,
@@ -536,8 +536,8 @@ void test_Prolongation_AMR()
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
-  Subset_levels level_subsets( lmesh, amr_mesh->get_level_max() );
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh->get_level_max() );
+  Subset_levels level_subsets( *amr_mesh );
+  IterationSpace_levels iterationspace_levels( *amr_mesh );
 
   if (mpi_rank == 0) std::cout << "Initialize Cells at coarse level..." << std::endl;
 
@@ -643,7 +643,7 @@ void test_Restriction_AMR()
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
 
-  Subset_levels level_subsets( lmesh, amr_mesh->get_level_max() );
+  Subset_levels level_subsets( *amr_mesh );
 
   if (mpi_rank == 0) std::cout << "Initialize leaf cells..." << std::endl;
 
@@ -740,7 +740,7 @@ void test_Restriction_to_fixed_grid()
   constexpr bool with_intermediates_local = true;
   constexpr bool without_intermediates_ghost = false;
 
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh->get_level_max() );
+  IterationSpace_levels iterationspace_levels( *amr_mesh );
 
   if (mpi_rank == 0) std::cout << "Initialize Cells at coarse level..." << std::endl;
 
@@ -1038,7 +1038,7 @@ void test_Prolongation_fixed_grid_to_coarse()
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
 
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh->get_level_max() );
+  IterationSpace_levels iterationspace_levels( *amr_mesh );
 
   auto iter_space_level_inter = iterationspace_levels.getIterationSpace<with_leaves_local, without_leaves_ghost, without_intermediates_local, without_intermediates_ghost>(level_min, Ua.getShape());
   const uint32_t total_cells = bx * by * bz * iter_space_level_inter.iOct_count();
@@ -1125,8 +1125,8 @@ void test_Multigrid_utils()
   constexpr bool without_intermediates_local = false;
   constexpr bool without_intermediates_ghost = false;
 
-  Subset_levels level_subsets( lmesh, amr_mesh->get_level_max() );
-  IterationSpace_levels iterationspace_levels( lmesh, amr_mesh->get_level_max() );
+  Subset_levels level_subsets( *amr_mesh );
+  IterationSpace_levels iterationspace_levels( *amr_mesh );
 
   if (mpi_rank == 0) std::cout << "Initialize Cells at coarse level..." << std::endl;
 

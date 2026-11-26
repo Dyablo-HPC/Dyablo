@@ -706,8 +706,8 @@ void GravitySolver_multigrid::update_gravity_field( UserData& U_, ScalarSimulati
   pdata->global_level_max_found = global_level_max_found;
  
   // Per-level grids
-  Subset_levels subset_levels( lmesh, global_level_max_found );
-  IterationSpace_levels iterationspace_levels( lmesh, global_level_max_found );
+  Subset_levels subset_levels( amr_mesh );
+  IterationSpace_levels iterationspace_levels( amr_mesh );
 
   initialise_rhs(U_, iterationspace_levels, ghost_comms, subset_levels, scalar_data);
   for (level_t level = level_coarse; level <= global_level_max_found; level++)
