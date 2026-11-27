@@ -260,7 +260,7 @@ void run_test(int ndim, std::string HyperbolicUpdate_id ) {
       exchange_ghosts( U );
 
       // TODO automatic new fields according to kernel
-      U.new_fields({"rho_next", "e_tot_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});
+      U.new_fields({"rho_next", "e_tot_next", "rho_S_next", "rho_vx_next", "rho_vy_next", "rho_vz_next"});
       if( has_mhd ) {
         U.new_fields({"Bx_next", "By_next", "Bz_next"});
         if ( is_glm ) {
@@ -274,6 +274,7 @@ void run_test(int ndim, std::string HyperbolicUpdate_id ) {
 
       U.move_field( "rho", "rho_next" ); 
       U.move_field( "e_tot", "e_tot_next" ); 
+      U.move_field( "rho_S", "rho_S_next" ); 
       U.move_field( "rho_vx", "rho_vx_next" ); 
       U.move_field( "rho_vy", "rho_vy_next" ); 
       U.move_field( "rho_vz", "rho_vz_next" );

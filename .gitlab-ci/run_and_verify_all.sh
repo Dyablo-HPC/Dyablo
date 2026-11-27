@@ -56,6 +56,7 @@ run_and_verify test_zeldovitch_grafic.ini "../../../settings/cosmo/validate_zeld
 
 run_and_verify test_zeldovitch_dyablo.ini "../../../settings/cosmo/validate_zeldovitch.py zeldovitch_main.xmf 0.2 ../../../zeldovitch_dyablo/zeldovitch_dyablo.png" zeldovitch_dyablo 
 run_and_verify test_zeldovitch_particles_dyablo.ini "../../../settings/cosmo/validate_zeldovitch.py zeldovitch_main.xmf 0.2 ../../../zeldovitch_particles_dyablo/zeldovitch_particles_dyablo.png" zeldovitch_particles_dyablo 
+run_and_verify test_zeldovitch_pure_hydro.ini "../../../settings/cosmo/validate_zeldovitch.py zeldovitch_main.xmf 0.2 ../../../zeldovitch_pure_hydro/zeldovitch_pure_hydro.png" zeldovitch_pure_hydro
 run_and_verify beam.ini "../../../settings/cosmo/validate_beam.py beam_main.xmf 1e-2 ../../../beam/beam.png" beam 
 run_and_verify test_heat_conduction.ini "validate_heat_conduction.py . 0.02 ../../../heat_conduction/heat_conduction.png" heat_conduction
 

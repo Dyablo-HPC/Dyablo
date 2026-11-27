@@ -228,11 +228,13 @@ TEST( Test_Hydro_States, ConsHydroState )
 auto test_eq = [&](const ConsHydroState& state, 
                      real_t rho, 
                      real_t e_tot,
+                     real_t rho_S,
                      real_t rho_u,
                      real_t rho_v,
                      real_t rho_w) {
     EXPECT_DOUBLE_EQ(state.rho,   rho);
     EXPECT_DOUBLE_EQ(state.e_tot, e_tot);
+    EXPECT_DOUBLE_EQ(state.rho_S, rho_S);
     EXPECT_DOUBLE_EQ(state.rho_u, rho_u);
     EXPECT_DOUBLE_EQ(state.rho_v, rho_v);
     EXPECT_DOUBLE_EQ(state.rho_w, rho_w);
@@ -242,6 +244,7 @@ auto test_eq = [&](const ConsHydroState& state,
                         const ConsHydroState& state2) {
     EXPECT_DOUBLE_EQ(state1.rho,   state2.rho);
     EXPECT_DOUBLE_EQ(state1.e_tot, state2.e_tot);
+    EXPECT_DOUBLE_EQ(state1.rho_S, state2.rho_S);
     EXPECT_DOUBLE_EQ(state1.rho_u, state2.rho_u);
     EXPECT_DOUBLE_EQ(state1.rho_v, state2.rho_v);
     EXPECT_DOUBLE_EQ(state1.rho_w, state2.rho_w);
@@ -249,14 +252,14 @@ auto test_eq = [&](const ConsHydroState& state,
 
   // Default constructor
   ConsHydroState state0;
-  test_eq(state0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  test_eq(state0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
   // Init constructor
-  ConsHydroState state1 {393.23, 9.11, 0.023, 0.0001, -1.78e3};
-  test_eq(state1, 393.23, 9.11, 0.023, 0.0001, -1.78e3);
+  ConsHydroState state1 {393.23, 9.11, 1.56, 0.023, 0.0001, -1.78e3};
+  test_eq(state1, 393.23, 9.11, 1.56, 0.023, 0.0001, -1.78e3);
 
   // Copy constructor
-  ConsHydroState state2 {0.001, 2.3e1, 0.323, 0.87, -1.3e2};
+  ConsHydroState state2 {0.001, 2.3e1, 7.24, 0.323, 0.87, -1.3e2};
   ConsHydroState state3{state2};
   test_eq_st(state3, state2);
 
@@ -265,6 +268,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(add, 
           state1.rho + state2.rho,
           state1.e_tot + state2.e_tot,
+          state1.rho_S + state2.rho_S,
           state1.rho_u + state2.rho_u,
           state1.rho_v + state2.rho_v,
           state1.rho_w + state2.rho_w);
@@ -274,6 +278,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(add2,
           state1.rho + q1,
           state1.e_tot + q1,
+          state1.rho_S + q1,
           state1.rho_u + q1,
           state1.rho_v + q1,
           state1.rho_w + q1);
@@ -291,6 +296,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(sub,
           state1.rho - state2.rho,
           state1.e_tot - state2.e_tot,
+          state1.rho_S - state2.rho_S,
           state1.rho_u - state2.rho_u,
           state1.rho_v - state2.rho_v,
           state1.rho_w - state2.rho_w);
@@ -300,6 +306,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(mul,
           state1.rho * state2.rho,
           state1.e_tot * state2.e_tot,
+          state1.rho_S * state2.rho_S,
           state1.rho_u * state2.rho_u,
           state1.rho_v * state2.rho_v,
           state1.rho_w * state2.rho_w);
@@ -309,6 +316,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(mul2,
           state2.rho * q3,
           state2.e_tot * q3,
+          state2.rho_S * q3,
           state2.rho_u * q3,
           state2.rho_v * q3,
           state2.rho_w * q3);
@@ -327,6 +335,7 @@ auto test_eq = [&](const ConsHydroState& state,
   test_eq(div,
           state1.rho / q5,
           state1.e_tot / q5,
+          state1.rho_S / q5,
           state1.rho_u / q5,
           state1.rho_v / q5,
           state1.rho_w / q5);
@@ -354,7 +363,7 @@ void test_ConsHydroState_setget()
   Kokkos::parallel_for("ConsHydroState_set", nbOcts,
     KOKKOS_LAMBDA(uint32_t i)
   {
-    ConsHydroState s{i+0.1,i+0.2,i+0.3,i+0.4,i+0.5};
+    ConsHydroState s{i+0.1,i+0.2,0.0,i+0.4,i+0.5,i+0.6};
     setConservativeState<3>( U, make_iCell(i, 0,0,0), s );
   });
 
@@ -370,14 +379,15 @@ void test_ConsHydroState_setget()
       if( expected != actual )
       {
         errors ++;
-        //printf("Error : %f != %f \n", expected, actual);
+        printf("Error : %d, %f != %f \n", i, expected, actual);
       }
     };
     compare(i+0.1, s.rho);
     compare(i+0.2, s.e_tot);
-    compare(i+0.3, s.rho_u);
-    compare(i+0.4, s.rho_v);
-    compare(i+0.5, s.rho_w);
+    compare(0.0, s.rho_S);
+    compare(i+0.4, s.rho_u);
+    compare(i+0.5, s.rho_v);
+    compare(i+0.6, s.rho_w);
   }, errors);
 
   EXPECT_EQ(0, errors);
