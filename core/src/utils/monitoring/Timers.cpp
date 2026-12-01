@@ -129,7 +129,7 @@ struct Timers_pimpl
 {
   /// Members
   Timers_Timer_pimpl timer_total;
-  Timers_Timer_pimpl* current_timer;
+  Timers_Timer_pimpl* current_timer = nullptr;
 
 
   // Methods
@@ -141,7 +141,12 @@ struct Timers_pimpl
 
   ~Timers_pimpl()
   {
-    timer_total.stop();
+    while( current_timer != nullptr )
+    {
+      if( current_timer != &timer_total )
+        std::cerr << "WARNING : unclosed timer '" << current_timer->name << "'" << std::endl; 
+      current_timer->stop();
+    }
   }
 
   /// Get Timer associated to name
